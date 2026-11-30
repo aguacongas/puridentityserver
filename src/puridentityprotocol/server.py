@@ -36,7 +36,11 @@ from puridentityserver.application.device_authorize import (
     DeviceAuthorizationUseCase,
     DeviceConfig,
 )
-from puridentityserver.application.discovery import DiscoveryConfig, DiscoveryUseCase
+from puridentityserver.application.discovery import (
+    MTLS_TOKEN_ENDPOINT_PATH,
+    DiscoveryConfig,
+    DiscoveryUseCase,
+)
 from puridentityserver.application.dpop import DpopGrantGuard
 from puridentityserver.application.federated_client import TrustChainClientResolver
 from puridentityserver.application.federation import (
@@ -619,6 +623,10 @@ class ProtocolDependencies:
                 access_token_ttl_seconds=settings.access_token_ttl_seconds,
                 refresh_token_ttl_seconds=settings.refresh_token_ttl_seconds,
                 token_endpoint=f"{settings.base_url or settings.issuer}".rstrip("/") + "/token",
+                mtls_token_endpoint=(
+                    f"{(settings.base_url or settings.issuer).rstrip('/')}"
+                    f"{MTLS_TOKEN_ENDPOINT_PATH}"
+                ),
                 secret_cipher=self.secret_cipher,
                 id_token_encrypter=self.id_token_encrypter,
                 subject_seed=settings.subject_pairwise_seed,
@@ -946,7 +954,12 @@ class ProtocolDependencies:
                 self.federated_resolver,
             ),
         )
-        app.include_router(token_router(self.token_usecase, self.client_certificate_headers))
+        protocol_token_router = token_router(self.token_usecase, self.client_certificate_headers)
+        app.include_router(protocol_token_router)
+        # Alias mTLS du token endpoint (RFC 8705 §5) : le même routeur servi
+        # sous ``/mtls/token``, URL publiée dans ``mtls_endpoint_aliases``
+        # (issue #318) — aucune logique dupliquée, seule l'URL change.
+        app.include_router(protocol_token_router, prefix="/mtls")
         app.include_router(device_authorization_router(self.device_usecase))
         app.include_router(device_page_router(self.device_usecase))
         if self.settings.ciba_enabled:

@@ -76,6 +76,7 @@ def token_router(
             dpop_proof=dpop_proof,
             client_attestation=attestation,
             client_attestation_pop=attestation_pop,
+            endpoint_path=request.url.path,
         )
         result = await usecase.execute(token_request)
         if isinstance(result, TokenError):

@@ -277,16 +277,13 @@ request objects est livré — issue #204, le module
 `openid-federation-automatic-client-registration-with-jar-and-encrypted-request-object`
 du plan `federation` y est joué en conditions réelles).
 
-Cinq `-skips.json` (`ciba`, `ciba-ping`, `fapi1`, `fapi2`,
-`fapi2-message-signing`) déclarent le module « …-at-non-alias-token-endpoint »
-apparu en `release-v5.3.5` : il vérifie le `token_endpoint` **hors**
-`mtls_endpoint_aliases` et se skippe lui-même tant que l'OP ne publie pas un
-alias de token endpoint distinct de `token_endpoint`. PurIdentityServer n'en
-publie qu'un seul (le mTLS est terminé par le nginx `op` devant l'uvicorn) :
-l'enforcement est couvert par le module jumeau « …-holder-of-key-required »,
-joué en conditions réelles. Ces entrées sont à purger si l'OP publie un jour un
-deuxième `token_endpoint` (le driver échouerait alors en
-`EXPECTED_SKIPS_NOT_HAPPEN`).
+L'OP publie désormais `mtls_endpoint_aliases.token_endpoint` (RFC 8705 §5,
+chemin dédié `/mtls/token` servi en plus de `/token`, issue #318) : les cinq
+fichiers `-skips.json` qui déclaraient le module « …-at-non-alias-token-endpoint »
+(`ciba`, `ciba-ping`, `fapi1`, `fapi2`, `fapi2-message-signing`, apparu en
+`release-v5.3.5`) ont été **purgés**. Ils ne doivent pas revenir : le driver
+ferait échec en `EXPECTED_SKIPS_NOT_HAPPEN` si un saut déclaré ne se produit
+plus, et en `UNEXPECTED_SKIPS` si l'OP recommençait à sauter ce module.
 
 Le driver classe ces conditions en « expected failure » : le plan ne sort en
 code non nul que pour les écarts **inattendus** — la strictude #130 est

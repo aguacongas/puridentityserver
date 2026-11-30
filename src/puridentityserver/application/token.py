@@ -17,7 +17,8 @@ Traite six grant types :
 - ``urn:ietf:params:oauth:grant-type:jwt-bearer`` (RFC 7523 §2.1) : une
   assertion JWT signée par le client délègue un ``sub`` (l'utilisateur)
   au nom duquel les jetons sont émis — signature vérifiée (HMAC secret
-  partagé ou clé publique enregistrée), ``aud`` = token endpoint.
+  partagé ou clé publique enregistrée), ``aud`` = URL du token endpoint
+  (canonique ou alias mTLS RFC 8705 §5).
 - ``urn:ietf:params:oauth:grant-type:device_code`` (RFC 8628 §3.4) :
   poll du client après autorisation de l'appareil. Tant que l'utilisateur
   n'a pas validé, la réponse est ``authorization_pending`` (ou
@@ -50,6 +51,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
+from urllib.parse import urlsplit
 
 from puridentityserver.application.authorization_details import (
     AuthorizationDetailsError,
@@ -148,6 +150,10 @@ class TokenConfig:
     access_token_ttl_seconds: int = 3600
     refresh_token_ttl_seconds: int = 2592000
     token_endpoint: str = ""
+    # Alias mTLS du token endpoint (RFC 8705 §5) : URL distincte publiée
+    # dans ``mtls_endpoint_aliases`` et servie sous ``/mtls/token`` —
+    # vide quand l'OP n'en publie pas (issue #318).
+    mtls_token_endpoint: str = ""
     secret_cipher: SecretCipher | None = None
     id_token_encrypter: IdTokenEncrypter | None = None
     subject_seed: str = ""
@@ -161,6 +167,10 @@ class TokenRequest:
     sans fragment, encodées en tableau ou en JSON compact) ; le support
     qui a produit les jetons (code, refresh token, demande CIBA) en fixe
     le périmètre — la requête ne peut que le reprendre ou le restreindre.
+
+    ``endpoint_path`` porte le chemin HTTP réellement appelé (``/token``
+    ou ``/mtls/token``) : il détermine le ``htu`` des preuves DPoP
+    (RFC 9449 §4.3, alias mTLS RFC 8705 §5 — issue #318).
     """
 
     grant_type: str
@@ -183,6 +193,7 @@ class TokenRequest:
     dpop_proof: str = ""
     client_attestation: str = ""
     client_attestation_pop: str = ""
+    endpoint_path: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -792,7 +803,7 @@ class TokenUseCase:
         verified = await self._client_assertions.verify(
             token=request.assertion,
             client=client,
-            audience=self._token_endpoint(),
+            audience=self._token_endpoint_audiences(),
             require_iss_eq_sub=False,
         )
         if verified is None:
@@ -1205,7 +1216,7 @@ class TokenUseCase:
         result = await self._dpop.evaluate(
             client=client,
             proof=request.dpop_proof,
-            htu=self._token_endpoint(),
+            htu=self._endpoint_url(request.endpoint_path),
             bound_jkt=bound_jkt,
         )
         if isinstance(result, DpopGuardError):
@@ -1271,13 +1282,43 @@ class TokenUseCase:
     def _assertion_audiences(self, client: Client) -> tuple[str, ...]:
         """Audiences admises de la ``client_assertion`` du token endpoint.
 
-        Issuer seul pour un client FAPI2, issuer et URL du token endpoint
-        sinon (sans doublon ni barre finale).
+        Issuer seul pour un client FAPI2, issuer et URLs du token endpoint
+        (canonique et alias mTLS RFC 8705 §5) sinon (sans doublon ni barre
+        finale) : la suite de certification signe l'assertion avec l'URL
+        du token endpoint réellement appelée — alias compris une fois
+        publié (issue #318).
         """
         if client.fapi2_enabled:
             issuer = self._config.issuer.rstrip("/")
             return (issuer,) if issuer else ()
-        return (self._config.issuer.rstrip("/"), self._token_endpoint())
+        return tuple(
+            dict.fromkeys((self._config.issuer.rstrip("/"), *self._token_endpoint_audiences()))
+        )
+
+    def _token_endpoint_audiences(self) -> tuple[str, ...]:
+        """URLs du token endpoint admises comme ``aud`` d'une assertion.
+
+        L'URL canonique, plus l'alias mTLS (RFC 8705 §5) quand il est
+        publié : les deux désignent ce même endpoint (issue #318).
+        """
+        audiences = [self._token_endpoint()]
+        if self._config.mtls_token_endpoint:
+            audiences.append(self._config.mtls_token_endpoint)
+        return tuple(audiences)
+
+    def _endpoint_url(self, path: str) -> str:
+        """URL du token endpoint réellement appelée (chemin HTTP ``path``).
+
+        Un appel sur l'alias mTLS renvoie l'alias publié ; tout autre
+        chemin (dont ``/token``) l'URL canonique. Le ``htu`` d'une preuve
+        DPoP désigne l'URL appelée (RFC 9449 §4.3) : valider contre
+        l'URL canonique seule rejetterait une preuve valablement adressée
+        à l'alias (issue #318).
+        """
+        alias = self._config.mtls_token_endpoint
+        if path and alias and urlsplit(alias).path == path:
+            return alias
+        return self._token_endpoint()
 
     def _token_endpoint(self) -> str:
         """URL du token endpoint, valeur de ``aud`` attendue des assertions."""

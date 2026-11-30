@@ -36,6 +36,14 @@ from puridentityserver.interfaces.repositories.readers import (
     IdentityResourceReader,
 )
 
+#: Chemin du token endpoint alias mTLS (RFC 8705 §5) : publié dans
+#: ``mtls_endpoint_aliases`` et servi par l'OP en plus de ``/token``. La
+#: suite de certification exige une URL **distincte** de ``token_endpoint``
+#: pour jouer ses modules ``…-at-non-alias-token-endpoint`` ; le chemin est
+#: dérivé de la même base que les autres endpoints, il suit donc le host
+#: initial de l'issuer (issue #318).
+MTLS_TOKEN_ENDPOINT_PATH = "/mtls/token"  # ruff: ignore[hardcoded-password-string]  (chemin d'URL, pas un secret)
+
 
 @dataclass(frozen=True, slots=True)
 class DiscoveryConfig:
@@ -171,6 +179,13 @@ class DiscoveryUseCase:
             "issuer": self._config.issuer,
             "authorization_endpoint": f"{base}/authorize",
             "token_endpoint": f"{base}/token",
+            # RFC 8705 §5 : alias mTLS du token endpoint, URL distincte de
+            # ``token_endpoint`` servie sous ``/mtls/token`` (issue #318) —
+            # l'OP l'annonce ``tls_client_auth`` et des access tokens liés au
+            # certificat, il doit donc publier l'alias exigé §5.
+            "mtls_endpoint_aliases": {
+                "token_endpoint": f"{base}{MTLS_TOKEN_ENDPOINT_PATH}",
+            },
             "userinfo_endpoint": f"{base}/userinfo",
             "jwks_uri": f"{base}/.well-known/jwks.json",
             "introspection_endpoint": f"{base}/introspect",
