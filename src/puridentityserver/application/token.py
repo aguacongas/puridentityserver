@@ -1788,23 +1788,21 @@ def _access_token_additional_claims(
 def _tls_certificate_bound_hash(client: Client, request: TokenRequest) -> str:
     """Empreinte du certificat client liant l'access token émis (RFC 8705 §3.3).
 
-    Le jeton est lié si le client s'authentifie par certificat mTLS
-    (``tls_client_auth`` / ``self_signed_tls_client_auth``) ou s'il est
-    enregistré ``tls_client_certificate_bound_access_tokens`` (RFC 8705
-    §3.1) — auquel cas la présence du certificat est déjà exigée par
-    ``_authenticate_client`` — et si la requête porte réellement ce
-    certificat : ``cnf.x5t#S256`` reprend l'empreinte
-    base64url(SHA-256(DER)). Chaîne vide = jeton porteur classique
-    (aucune autre méthode d'authentification ne voit son jeton lié, y
-    compris derrière un proxy qui poserait des en-têtes TLS).
+    La liaison n'est émise que si le client est enregistré
+    ``tls_client_certificate_bound_access_tokens`` (RFC 8705 §3.1) — auquel
+    cas la présence du certificat est déjà exigée par ``_authenticate_client``
+    — et si la requête porte réellement ce certificat : ``cnf.x5t#S256``
+    reprend l'empreinte base64url(SHA-256(DER)).
+
+    Une simple méthode ``tls_client_auth`` / ``self_signed_tls_client_auth``
+    (RFC 8705 §2.1, liaison un *MAY*) **ne lie pas** le jeton : la suite de
+    certification n'annonce la liaison qu'au travers du flag et ne présente
+    pas de certificat aux endpoints ressources dans ce cas — lier de toute
+    façon rendrait le jeton inutilisable (issue #318). Chaîne vide = jeton
+    porteur classique (aucune autre méthode d'authentification ne voit son
+    jeton lié, y compris derrière un proxy qui poserait des en-têtes TLS).
     """
-    if not client.tls_client_certificate_bound_access_tokens and (
-        client.token_endpoint_auth_method
-        not in (
-            TokenEndpointAuthMethod.TLS_CLIENT_AUTH,
-            TokenEndpointAuthMethod.SELF_SIGNED_TLS_CLIENT_AUTH,
-        )
-    ):
+    if not client.tls_client_certificate_bound_access_tokens:
         return ""
     certificate = request.tls_certificate
     if certificate is None or certificate.der is None:
