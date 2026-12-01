@@ -30,6 +30,7 @@ from puridentityserver.application.scope_registry import ScopeRegistry
 from puridentityserver.domain.authorization import (
     PUSHED_REQUEST_URI_PREFIX,
     Client,
+    ClientCertificate,
     ClientType,
     PushedAuthorization,
     ResponseMode,
@@ -233,6 +234,7 @@ class PushedAuthorizationUseCase:
         self,
         params: dict[str, str],
         *,
+        tls_certificate: ClientCertificate | None = None,
         attestation: str = "",
         attestation_pop: str = "",
     ) -> Client | PushError:
@@ -254,6 +256,11 @@ class PushedAuthorizationUseCase:
         ``attest_jwt_client_auth`` les consomme — les deux sont exigés
         (§6.4 : le ``client_id`` du corps doit valoir le ``sub`` de
         l'attestation, contrôle rendu par le vérificateur).
+
+        ``tls_certificate`` porte le certificat client présenté en mTLS
+        (RFC 8705 §2.1, lu depuis le contexte TLS ou les en-têtes du
+        proxy) : c'est lui qui authentifie un client ``tls_client_auth``
+        ou ``self_signed_tls_client_auth`` au push.
         """
         client_id = params.get("client_id", "")
         assertion = params.get("client_assertion", "")
@@ -280,6 +287,7 @@ class PushedAuthorizationUseCase:
             assertion_type=params.get("client_assertion_type", ""),
             assertion=assertion,
             assertion_audience=self._assertion_audiences(client),
+            tls_certificate=tls_certificate,
             attestation_verifier=self._client_attestations,
             attestation=attestation,
             attestation_pop=attestation_pop,
@@ -297,6 +305,7 @@ class PushedAuthorizationUseCase:
         params: dict[str, str],
         *,
         dpop_proof: str = "",
+        tls_certificate: ClientCertificate | None = None,
         client_attestation: str = "",
         client_attestation_pop: str = "",
     ) -> PushResult | PushError:
@@ -319,6 +328,10 @@ class PushedAuthorizationUseCase:
         ``client_attestation`` / ``client_attestation_pop`` portent les
         en-têtes d'attestation client (§6.1) du push ; leur rejet
         invalide vaut ``invalid_client`` (§6.4).
+
+        ``tls_certificate`` porte le certificat client mTLS présenté au
+        push (RFC 8705 §2.1) — requis pour authentifier un client
+        ``tls_client_auth``, absent pour les autres méthodes.
 
         Paramètres invalides → propagation de l'erreur du validateur
         standard (``invalid_request``, ``invalid_scope``…).
@@ -345,6 +358,7 @@ class PushedAuthorizationUseCase:
 
         authenticated = await self._authenticate_client(
             params,
+            tls_certificate=tls_certificate,
             attestation=client_attestation,
             attestation_pop=client_attestation_pop,
         )

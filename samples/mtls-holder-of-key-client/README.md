@@ -6,7 +6,7 @@ PurIdentityServer. Il lance un serveur en sous-processus avec une
 configuration **spécifique à ce test** (générée par `smoke_common.py` :
 port `8118`, client confidential `sample-hok-client` à clé RSA statique
 et `token_endpoint_auth_method = private_key_jwt`) puis joue le scénario
-complet en 8 étapes.
+complet en 9 étapes.
 
 Particularités de ce sample :
 
@@ -36,7 +36,11 @@ Le scénario vérifie :
    lié **et** refresh token lié au certificat d'émission ;
 8. `grant_type=refresh_token` : même certificat → `200` (jetons rotés) ;
    autre certificat → `400 invalid_grant` ; sans certificat →
-   `400 invalid_client` (RFC 8705 §3.3).
+   `400 invalid_client` (RFC 8705 §3.3) ;
+9. l'alias mTLS du token endpoint (RFC 8705 §5, issue #318) : le
+   discovery publie `mtls_endpoint_aliases.token_endpoint` distinct de
+   `token_endpoint`, servi sous `/mtls/token` → `200` avec le certificat
+   (access token lié), `400 invalid_client` sans.
 
 ## Lancement
 
@@ -44,13 +48,14 @@ Le scénario vérifie :
 uv run python samples/mtls-holder-of-key-client/smoke_test.py
 ```
 
-Sortie attendue (8 × `OK`, 5 à 10 s) :
+Sortie attendue (9 × `OK`, 5 à 10 s) :
 
 ```text
 OP mTLS démarré sur http://127.0.0.1:8118 (en-tête certificat X-Proxy-Client-Cert)
-étape 1/8  discovery : tls_client_certificate_bound_access_tokens  OK
+étape 1/9  discovery : tls_client_certificate_bound_access_tokens  OK
 …
-étape 8/8  refresh : même cert 200, autre 400, aucun 400          OK
+étape 8/9  refresh : même cert 200, autre 400, aucun 400          OK
+étape 9/9  /mtls/token (RFC 8705 §5) : cert 200, sans cert 400    OK
 === PARCOURS mTLS HOLDER-OF-KEY OK en 6.1s ===
 ```
 

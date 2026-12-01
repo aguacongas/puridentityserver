@@ -45,6 +45,8 @@ def test_discovery_usecase_builds_document_from_base_url() -> None:
     assert document["issuer"] == _ISSUER
     assert document["authorization_endpoint"] == f"{_BASE_URL}/authorize"
     assert document["token_endpoint"] == f"{_BASE_URL}/token"
+    # RFC 8705 §5 : alias mTLS distinct, servi sous /mtls/token (issue #318).
+    assert document["mtls_endpoint_aliases"] == {"token_endpoint": f"{_BASE_URL}/mtls/token"}
     assert document["userinfo_endpoint"] == f"{_BASE_URL}/userinfo"
     assert document["userinfo_signing_alg_values_supported"] == ["PS256", "ES256", "RS256"]
     assert document["jwks_uri"] == f"{_BASE_URL}/.well-known/jwks.json"

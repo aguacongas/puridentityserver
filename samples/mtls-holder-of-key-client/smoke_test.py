@@ -7,7 +7,7 @@ noms d'en-têtes mTLS **personnalisés** (``client_certificate_header =
 "X-Proxy-Client-Cert"``) qui simulent un proxy de terminaison TLS — le
 PEM du certificat client est envoyé dans cet en-tête, au format
 ``\\n``-échappé comme nginx / Cloudflare le font. Puis joue le flux
-complet en 8 étapes :
+complet en 9 étapes :
 
 1. discovery : ``tls_client_certificate_bound_access_tokens`` ;
 2. ``POST /token`` (``client_credentials``) **sans** en-tête certificat →
@@ -22,7 +22,10 @@ complet en 8 étapes :
    certificat (``tls_cert_hash``) ;
 8. ``grant_type=refresh_token`` : même certificat → ``200`` (jetons
    rotés) ; autre certificat → ``400 invalid_grant`` ; sans certificat →
-   ``400 invalid_client`` (RFC 8705 §3.3).
+   ``400 invalid_client`` (RFC 8705 §3.3) ;
+9. discovery ``mtls_endpoint_aliases`` (RFC 8705 §5) : alias distinct de
+   ``token_endpoint`` servi sous ``/mtls/token`` → ``200`` avec certificat
+   (jeton lié), ``400 invalid_client`` sans (issue #318).
 
 Le sous-processus est terminé dans tous les cas (``finally``) et un
 garde-fou borne la durée totale.
@@ -151,15 +154,16 @@ def _token(
     issuer: str,
     data: dict[str, str],
     certificate_pem: str | None,
+    path: str = "/token",
 ) -> httpx.Response:
-    """POST /token avec l'assertion ``private_key_jwt`` et le certificat éventuel."""
+    """POST sur ``path`` avec l'assertion ``private_key_jwt`` et le certificat éventuel."""
     form = {
         **data,
         "client_id": CLIENT_ID,
         "client_assertion": _assertion(private, kid, issuer),
         "client_assertion_type": ASSERTION_TYPE,
     }
-    return http.post(f"{SERVER_URL}/token", data=form, headers=_cert_headers(certificate_pem))
+    return http.post(f"{SERVER_URL}{path}", data=form, headers=_cert_headers(certificate_pem))
 
 
 def _resource(http: httpx.Client, access_token: str, certificate_pem: str | None) -> httpx.Response:
@@ -188,7 +192,7 @@ def _authorize(http: httpx.Client) -> str:
 
 
 def _run_scenario() -> None:
-    """Joue les 8 étapes du parcours mTLS holder-of-key."""
+    """Joue les 9 étapes du parcours mTLS holder-of-key."""
     pem, der = _self_signed_pem("sample-hok-client.example")
     other_pem, _ = _self_signed_pem("other-client.example")
     expected_thumbprint = _thumbprint(der)
@@ -225,7 +229,7 @@ def _run_scenario() -> None:
             assert metadata.get("tls_client_certificate_bound_access_tokens") is True, sorted(
                 metadata
             )
-            print("étape 1/8  discovery : tls_client_certificate_bound_access_tokens  OK")
+            print("étape 1/9  discovery : tls_client_certificate_bound_access_tokens  OK")
 
             refused = _token(
                 http,
@@ -238,7 +242,7 @@ def _run_scenario() -> None:
             payload = dict(refused.json())
             assert refused.status_code == 400, (refused.status_code, payload)
             assert payload.get("error") == "invalid_client", payload
-            print("étape 2/8  client_credentials sans certificat -> 400 invalid_client  OK")
+            print("étape 2/9  client_credentials sans certificat -> 400 invalid_client  OK")
 
             issued = _token(
                 http,
@@ -256,19 +260,19 @@ def _run_scenario() -> None:
             cnf = claims.get("cnf")
             assert isinstance(cnf, dict), claims
             assert cnf.get("x5t#S256") == expected_thumbprint, cnf
-            print(f"étape 3/8  cnf.x5t#S256 = {expected_thumbprint[:16]}…            OK")
+            print(f"étape 3/9  cnf.x5t#S256 = {expected_thumbprint[:16]}…            OK")
 
             accepted = _resource(http, access_token, pem)
             assert accepted.status_code == 200, (accepted.status_code, accepted.text[:300])
-            print("étape 4/8  /protected-resource + bon certificat -> 200            OK")
+            print("étape 4/9  /protected-resource + bon certificat -> 200            OK")
 
             mismatched = _resource(http, access_token, other_pem)
             assert mismatched.status_code == 401, (mismatched.status_code, mismatched.text[:300])
-            print("étape 5/8  /protected-resource + autre certificat -> 401          OK")
+            print("étape 5/9  /protected-resource + autre certificat -> 401          OK")
 
             without = _resource(http, access_token, None)
             assert without.status_code == 401, (without.status_code, without.text[:300])
-            print("étape 6/8  /protected-resource sans certificat -> 401             OK")
+            print("étape 6/9  /protected-resource sans certificat -> 401             OK")
 
             code = _authorize(http)
             exchanged = _token(
@@ -286,7 +290,7 @@ def _run_scenario() -> None:
             assert exchanged.status_code == 200, (exchanged.status_code, exchanged.text[:300])
             tokens = dict(exchanged.json())
             assert tokens.get("refresh_token"), sorted(tokens)
-            print("étape 7/8  /authorize + /token(code) avec certificat -> 200       OK")
+            print("étape 7/9  /authorize + /token(code) avec certificat -> 200       OK")
 
             rotated = _token(
                 http,
@@ -325,11 +329,55 @@ def _run_scenario() -> None:
             no_cert_payload = dict(no_cert.json())
             assert no_cert.status_code == 400, (no_cert.status_code, no_cert_payload)
             assert no_cert_payload.get("error") == "invalid_client", no_cert_payload
-            print("étape 8/8  refresh : même cert 200, autre 400, aucun 400          OK")
+            print("étape 8/9  refresh : même cert 200, autre 400, aucun 400          OK")
+
+            # Alias mTLS du token endpoint (RFC 8705 §5, issue #318) : le
+            # document publie une seconde URL du token endpoint, servie par
+            # le même handler — sans certificat elle refuse, avec certificat
+            # elle émet un jeton lié comme /token.
+            alias_metadata = metadata.get("mtls_endpoint_aliases") or {}
+            alias = str(alias_metadata.get("token_endpoint", ""))
+            assert alias == f"{server_url}/mtls/token", (alias, metadata)
+            assert alias != metadata["token_endpoint"], alias
+
+            alias_refused = _token(
+                http,
+                private,
+                "sample-hok-kid",
+                issuer,
+                {"grant_type": "client_credentials", "scope": "openid"},
+                None,
+                path="/mtls/token",
+            )
+            alias_payload = dict(alias_refused.json())
+            assert alias_refused.status_code == 400, (alias_refused.status_code, alias_payload)
+            assert alias_payload.get("error") == "invalid_client", alias_payload
+
+            alias_issued = _token(
+                http,
+                private,
+                "sample-hok-kid",
+                issuer,
+                {"grant_type": "client_credentials", "scope": "openid"},
+                pem,
+                path="/mtls/token",
+            )
+            assert alias_issued.status_code == 200, (
+                alias_issued.status_code,
+                alias_issued.text[:300],
+            )
+            # NOSONAR(S5659) — lecture seule du jeton émis par le OP local
+            alias_claims = pyjwt.decode(
+                str(alias_issued.json()["access_token"]), options={"verify_signature": False}
+            )
+            alias_cnf = alias_claims.get("cnf")
+            assert isinstance(alias_cnf, dict), alias_claims
+            assert alias_cnf.get("x5t#S256") == expected_thumbprint, alias_cnf
+            print("étape 9/9  /mtls/token (RFC 8705 §5) : cert 200, sans cert 400    OK")
 
 
 def main() -> int:
-    """Démarre l'OP, joue les 8 étapes puis termine le serveur (code 0 = OK)."""
+    """Démarre l'OP, joue les 9 étapes puis termine le serveur (code 0 = OK)."""
     started_at = time.monotonic()
     _run_scenario()
     elapsed = time.monotonic() - started_at

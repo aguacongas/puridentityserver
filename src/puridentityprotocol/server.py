@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import cast
 
 from fastapi import FastAPI
@@ -36,7 +37,11 @@ from puridentityserver.application.device_authorize import (
     DeviceAuthorizationUseCase,
     DeviceConfig,
 )
-from puridentityserver.application.discovery import DiscoveryConfig, DiscoveryUseCase
+from puridentityserver.application.discovery import (
+    MTLS_TOKEN_ENDPOINT_PATH,
+    DiscoveryConfig,
+    DiscoveryUseCase,
+)
 from puridentityserver.application.dpop import DpopGrantGuard
 from puridentityserver.application.federated_client import TrustChainClientResolver
 from puridentityserver.application.federation import (
@@ -377,16 +382,32 @@ def _federation_usecase(
     )
 
 
+@dataclass(frozen=True)
+class _ParMountOptions:
+    """Options du sous-système PAR regroupées pour le montage des routeurs.
+
+    Le routeur ``/par`` (issue #318) exige le certificat client mTLS
+    ``tls_certificate`` transmis par ``client_certificate_headers`` ;
+    ``enabled`` / ``required`` pilotent le montage de ``/par`` et le
+    paramètre ``par_required`` de ``/authorize``. Regrouper ces quatre
+    valeurs maintient le nombre de paramètres de
+    ``_mount_authorization_routers`` sous le seuil S107 (13).
+    """
+
+    usecase: PushedAuthorizationUseCase
+    enabled: bool
+    required: bool
+    client_certificate_headers: ClientCertificateHeaderNames | None = None
+
+
 def _mount_authorization_routers(
     app: FastAPI,
     *,
     authorize_usecase: AuthorizeUseCase,
-    par_usecase: PushedAuthorizationUseCase,
+    par: _ParMountOptions,
     client_reader: ClientReader,
     consent_usecase: ConsentUseCase,
     request_object_resolver: RequestObjectResolver,
-    par_enabled: bool,
-    par_required: bool,
     require_login: bool,
     base_url: str,
     jarm_signer: JarmSigner | None = None,
@@ -401,11 +422,11 @@ def _mount_authorization_routers(
     app.include_router(
         authorize_router(
             authorize_usecase,
-            par_usecase=par_usecase if par_enabled else None,
+            par_usecase=par.usecase if par.enabled else None,
             client_repository=client_reader,
             consent_usecase=consent_usecase,
             request_object_resolver=request_object_resolver,
-            par_required=par_required,
+            par_required=par.required,
             require_login=require_login,
             base_url=base_url,
             jarm_signer=jarm_signer,
@@ -418,13 +439,13 @@ def _mount_authorization_routers(
             consent_usecase,
             authorize_usecase,
             client_reader,
-            par_usecase=par_usecase if par_enabled else None,
+            par_usecase=par.usecase if par.enabled else None,
             jarm_signer=jarm_signer,
             issuer=issuer,
         )
     )
-    if par_enabled:
-        app.include_router(par_router(par_usecase))
+    if par.enabled:
+        app.include_router(par_router(par.usecase, par.client_certificate_headers))
 
 
 class ProtocolDependencies:
@@ -619,6 +640,10 @@ class ProtocolDependencies:
                 access_token_ttl_seconds=settings.access_token_ttl_seconds,
                 refresh_token_ttl_seconds=settings.refresh_token_ttl_seconds,
                 token_endpoint=f"{settings.base_url or settings.issuer}".rstrip("/") + "/token",
+                mtls_token_endpoint=(
+                    f"{(settings.base_url or settings.issuer).rstrip('/')}"
+                    f"{MTLS_TOKEN_ENDPOINT_PATH}"
+                ),
                 secret_cipher=self.secret_cipher,
                 id_token_encrypter=self.id_token_encrypter,
                 subject_seed=settings.subject_pairwise_seed,
@@ -931,12 +956,15 @@ class ProtocolDependencies:
         _mount_authorization_routers(
             app,
             authorize_usecase=self.authorize_usecase,
-            par_usecase=self.par_usecase,
+            par=_ParMountOptions(
+                usecase=self.par_usecase,
+                enabled=self.settings.par_enabled,
+                required=self.settings.par_required,
+                client_certificate_headers=self.client_certificate_headers,
+            ),
             client_reader=self.readers.client,
             consent_usecase=self.consent_usecase,
             request_object_resolver=self.request_object_resolver,
-            par_enabled=self.settings.par_enabled,
-            par_required=self.settings.par_required,
             require_login=self.settings.require_login,
             base_url=self.settings.base_url or self.settings.issuer,
             jarm_signer=self.jarm_signer,
@@ -946,7 +974,12 @@ class ProtocolDependencies:
                 self.federated_resolver,
             ),
         )
-        app.include_router(token_router(self.token_usecase, self.client_certificate_headers))
+        protocol_token_router = token_router(self.token_usecase, self.client_certificate_headers)
+        app.include_router(protocol_token_router)
+        # Alias mTLS du token endpoint (RFC 8705 §5) : le même routeur servi
+        # sous ``/mtls/token``, URL publiée dans ``mtls_endpoint_aliases``
+        # (issue #318) — aucune logique dupliquée, seule l'URL change.
+        app.include_router(protocol_token_router, prefix="/mtls")
         app.include_router(device_authorization_router(self.device_usecase))
         app.include_router(device_page_router(self.device_usecase))
         if self.settings.ciba_enabled:

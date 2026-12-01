@@ -17,6 +17,17 @@ from puridentityserver.domain.jwks import (
 )
 
 
+class MtlsEndpointAliases(BaseModel):
+    """Alias mTLS du token endpoint (RFC 8705 §5).
+
+    Un OP qui annonce ``tls_client_auth`` publie ici une seconde URL du
+    token endpoint, exigée par la suite de certification pour jouer ses
+    modules ``…-at-non-alias-token-endpoint`` (issue #318).
+    """
+
+    token_endpoint: str
+
+
 class DiscoveryDocument(BaseModel):
     """Métadonnées publiées sur `/.well-known/openid-configuration`."""
 
@@ -25,6 +36,9 @@ class DiscoveryDocument(BaseModel):
     issuer: str
     authorization_endpoint: str
     token_endpoint: str
+    # RFC 8705 §5 : alias mTLS du token endpoint, distinct de
+    # ``token_endpoint`` — omis (``exclude_none``) si l'OP n'en publie pas.
+    mtls_endpoint_aliases: MtlsEndpointAliases | None = None
     jwks_uri: str
     userinfo_endpoint: str | None = None
     introspection_endpoint: str | None = None

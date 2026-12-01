@@ -7,11 +7,15 @@ from collections.abc import Awaitable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TypeVar
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import jwt as pyjwt
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding
+from cryptography.x509.oid import NameOID
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -24,6 +28,7 @@ from puridentityserver.application.par import (
 )
 from puridentityserver.domain.authorization import (
     Client,
+    ClientCertificate,
     ClientType,
     PushedAuthorization,
     Scope,
@@ -74,6 +79,27 @@ _PARAMS = {
     "state": "st-1",
 }
 
+_MTLS_SUBJECT = "CN=par-tls-client"
+_MTLS_CLIENT_ID = "par-tls"
+
+_MTLS_SEED: dict[str, object] = {
+    "client_id": _MTLS_CLIENT_ID,
+    "redirect_uris": ["https://app.example/callback"],
+    "scopes": "openid",
+    "client_type": "confidential",
+    "token_endpoint_auth_method": "tls_client_auth",
+    "tls_client_auth_subject_dn": _MTLS_SUBJECT,
+}
+
+_TLS_CLIENT = Client(
+    client_id=_MTLS_CLIENT_ID,
+    redirect_uris=frozenset({"https://app.example/callback"}),
+    scopes=frozenset({Scope.OPENID}),
+    client_type=ClientType.CONFIDENTIAL,
+    token_endpoint_auth_method=TokenEndpointAuthMethod.TLS_CLIENT_AUTH,
+    tls_client_auth_subject_dn=_MTLS_SUBJECT,
+)
+
 
 def run(awaitable: Awaitable[_T]) -> _T:
     return asyncio.run(awaitable)
@@ -104,6 +130,28 @@ def _make_usecase(
 def _s256_challenge(verifier: str) -> str:
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def _self_signed_cert(common_name: str) -> tuple[str, bytes, str]:
+    """Génère un certificat auto-signé (PEM, DER, sujet RFC 4514) valide 48 h."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    now = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(hours=1))
+        .not_valid_after(now + timedelta(hours=48))
+        .sign(key, hashes.SHA256())
+    )
+    return (
+        certificate.public_bytes(Encoding.PEM).decode("ascii"),
+        certificate.public_bytes(Encoding.DER),
+        certificate.subject.rfc4514_string(),
+    )
 
 
 def _app(seed: tuple[dict[str, object], ...] | None = None, **settings: object) -> FastAPI:
@@ -902,6 +950,88 @@ class TestParClientAssertion:
     def test_push_rejects_confidential_without_secret(self) -> None:
         uc, _, _ = self._usecase(_CONFIDENTIAL_CLIENT)
         result = run(uc.push({**_PARAMS, "client_id": "par-web"}))
+        assert isinstance(result, PushError)
+        assert result.error == "invalid_client"
+        assert result.status_code == 401
+
+
+class TestParMtlsClientAuth:
+    """Authentification client mTLS au push (RFC 8705 §2, issue #318).
+
+    Un client ``tls_client_auth`` doit être authentifié par le certificat
+    présenté à ``POST /par`` : sans extraction du certificat au routeur,
+    le push est rejeté ``invalid_client`` même en présence d'un certificat
+    valide (modules FAPI2 Security Profile / Message Signing).
+    """
+
+    def test_push_accepts_certificate_header(self) -> None:
+        pem, _, subject_dn = _self_signed_cert("par-tls-client")
+        assert subject_dn == _MTLS_SUBJECT
+        with TestClient(_app((_MTLS_SEED,))) as client:
+            resp = client.post(
+                "/par",
+                data={
+                    "response_type": "code",
+                    "client_id": _MTLS_CLIENT_ID,
+                    "redirect_uri": "https://app.example/callback",
+                    "scope": "openid",
+                    "state": "st-1",
+                },
+                # PEM URL-encodé : c'est la forme qu'nginx transmet
+                # ($ssl_client_escaped_cert, cf. client_tls.py).
+                headers={"X-SSL-Client-Cert": quote(pem)},
+            )
+        assert resp.status_code == 201
+        assert resp.json()["request_uri"].startswith("urn:ietf:params:oauth:request_uri:")
+
+    def test_push_rejects_missing_certificate(self) -> None:
+        with TestClient(_app((_MTLS_SEED,))) as client:
+            resp = client.post(
+                "/par",
+                data={
+                    "response_type": "code",
+                    "client_id": _MTLS_CLIENT_ID,
+                    "redirect_uri": "https://app.example/callback",
+                    "scope": "openid",
+                    "state": "st-1",
+                },
+            )
+        assert resp.status_code == 401
+        body = resp.json()
+        assert body["error"] == "invalid_client"
+        assert body["error_description"] == "Certificat client invalide"
+
+    def test_push_rejects_mismatched_certificate_subject(self) -> None:
+        pem, _, _ = _self_signed_cert("autre-client")
+        with TestClient(_app((_MTLS_SEED,))) as client:
+            resp = client.post(
+                "/par",
+                data={
+                    "response_type": "code",
+                    "client_id": _MTLS_CLIENT_ID,
+                    "redirect_uri": "https://app.example/callback",
+                    "scope": "openid",
+                    "state": "st-1",
+                },
+                headers={"X-SSL-Client-Cert": quote(pem)},
+            )
+        assert resp.status_code == 401
+        assert resp.json()["error"] == "invalid_client"
+
+    def test_push_accepts_presented_certificate(self) -> None:
+        _, der, subject_dn = _self_signed_cert("par-tls-client")
+        uc, _, _ = _make_usecase(_TLS_CLIENT)
+        result = run(
+            uc.push(
+                {**_PARAMS, "client_id": _MTLS_CLIENT_ID},
+                tls_certificate=ClientCertificate(der=der, subject_dn=subject_dn),
+            )
+        )
+        assert isinstance(result, PushResult)
+
+    def test_push_rejects_absent_certificate(self) -> None:
+        uc, _, _ = _make_usecase(_TLS_CLIENT)
+        result = run(uc.push({**_PARAMS, "client_id": _MTLS_CLIENT_ID}))
         assert isinstance(result, PushError)
         assert result.error == "invalid_client"
         assert result.status_code == 401

@@ -42,13 +42,17 @@ selector_for() {
     # request object by_value (défaut conseillé par la suite — l'OP
     # expose aussi PAR, à valider en certification) + réponse plain.
     fapi1) echo 'fapi1-advanced-final-test-plan[fapi_profile=plain_fapi][client_auth_type=private_key_jwt][fapi_auth_request_method=by_value][fapi_response_mode=plain_response]' ;;
-    # FAPI2 Security Profile Final : client_auth_type=private_key_jwt
-    # OBLIGATOIRE (variante sans défaut : la création du plan échoue
-    # sinon — « requires a value for variant client_auth_type »).
-    # L'OP supporte DPoP (RFC 9449, sender_constrain=dpop) et n'a pas
-    # de grant management ; notApplicableWhen n'exclut que
-    # client_attestation avec plain_fapi.
-    fapi2) echo 'fapi2-security-profile-final-test-plan[fapi_profile=plain_fapi][client_auth_type=private_key_jwt][authorization_request_type=simple][openid=openid_connect][sender_constrain=dpop]' ;;
+    # FAPI2 Security Profile Final : client_auth_type=mtls (issue #318) -
+    # variante sans defaut obligatoire (la creation du plan echoue sinon -
+    # « requires a value for variant client_auth_type »). L'authentification
+    # par certificat RFC 8705 s2 est celle qui permet au module
+    # « ...-at-non-alias-token-endpoint » de tourner en conditions reelles :
+    # en private_key_jwt + DPoP, le client ne presente aucun certificat et le
+    # module se saute (« does not present a TLS certificate ... the profile
+    # does not require MTLS on every endpoint »). L'OP supporte DPoP (RFC
+    # 9449, sender_constrain=dpop) et n'a pas de grant management ;
+    # notApplicableWhen n'exclut que client_attestation avec plain_fapi.
+    fapi2) echo 'fapi2-security-profile-final-test-plan[fapi_profile=plain_fapi][client_auth_type=mtls][authorization_request_type=simple][openid=openid_connect][sender_constrain=dpop]' ;;
     # FAPI2 Message Signing Final (issue #164) : meme socle que fapi2 +
     # fapi_response_mode=jarm (response_mode=jwt sur /authorize, reponses
     # d'autorisation enveloppees en JWT signe — reussites ET erreurs).
@@ -56,7 +60,8 @@ selector_for() {
     # defaultValue dans la suite (release-v5.3.3) — la creation du plan
     # echoue sans valeur (« requires a value for variant fapi_request_method ») ;
     # le plan fapi2 ne l'expose que via la reutilisation d'un plan anterieur.
-    fapi2-message-signing) echo 'fapi2-message-signing-final-test-plan[fapi_profile=plain_fapi][client_auth_type=private_key_jwt][fapi_request_method=unsigned][authorization_request_type=simple][openid=openid_connect][sender_constrain=dpop][fapi_response_mode=jarm]' ;;
+    # client_auth_type=mtls : meme motif que fapi2 (issue #318).
+    fapi2-message-signing) echo 'fapi2-message-signing-final-test-plan[fapi_profile=plain_fapi][client_auth_type=mtls][fapi_request_method=unsigned][authorization_request_type=simple][openid=openid_connect][sender_constrain=dpop][fapi_response_mode=jarm]' ;;
     # eKYC (issue #171) : plan "OpenID Connect for Identity Assurance" - HORS
     # programme officiel de certification (a confirmer aupres de l'OIDF), mais
     # rejouable : 12 modules. Le claim `verified_claims` est demande via le

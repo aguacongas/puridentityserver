@@ -67,6 +67,17 @@ _TLS_CLIENT = {
     "client_type": "confidential",
     "token_endpoint_auth_method": "tls_client_auth",
     "tls_client_certificate_hash": _CERT_HASH,
+    # RFC 8705 §3.1 : c'est le flag — et la seule méthode tls_client_auth —
+    # qui déclenche l'émission de cnf.x5t#S256 (issue #318).
+    "tls_client_certificate_bound_access_tokens": True,
+}
+_TLS_UNBOUND_CLIENT = {
+    "client_id": "tls-nobind-app",
+    "redirect_uris": [_REDIRECT_URI],
+    "scopes": "openid",
+    "client_type": "confidential",
+    "token_endpoint_auth_method": "tls_client_auth",
+    "tls_client_certificate_hash": _CERT_HASH,
 }
 _SECRET_CLIENT = {
     "client_id": "web-app",
@@ -83,7 +94,7 @@ def _app(**settings: object) -> FastAPI:
         "issuer": _ISSUER,
         "base_url": _ISSUER,
         "jwks_algorithms": ("RS256",),
-        "clients_seed": (_TLS_CLIENT, _SECRET_CLIENT),
+        "clients_seed": (_TLS_CLIENT, _TLS_UNBOUND_CLIENT, _SECRET_CLIENT),
         "protected_resource_enabled": True,
     }
     values.update(settings)
@@ -129,6 +140,31 @@ class TestCertificateBoundIssuance:
             response = client.post(
                 "/token",
                 data={"grant_type": "client_credentials", "client_id": "tls-app"},
+            )
+
+        assert response.status_code in {400, 401}
+        assert response.json()["error"] == "invalid_client"
+
+    def test_tls_client_without_flag_does_not_bind_token(self) -> None:
+        """Sans ``tls_client_certificate_bound_access_tokens``, pas de liaison.
+
+        La méthode ``tls_client_auth`` seule (RFC 8705 §2.1, liaison un *MAY*)
+        ne lie pas le jeton : un client de ce type n'envoie pas de certificat
+        aux endpoints ressources, un ``cnf.x5t#S256`` le rendrait inutilisable
+        (issue #318, modules FAPI2 de la suite de certification).
+        """
+        with TestClient(_app()) as client:
+            token = _client_credentials_token(
+                client, certificate_pem=_PEM_TEXT, client_id="tls-nobind-app"
+            )
+
+        assert "x5t#S256" not in (_claims(token).get("cnf") or {})
+
+    def test_tls_client_without_flag_still_requires_certificate(self) -> None:
+        with TestClient(_app()) as client:
+            response = client.post(
+                "/token",
+                data={"grant_type": "client_credentials", "client_id": "tls-nobind-app"},
             )
 
         assert response.status_code in {400, 401}

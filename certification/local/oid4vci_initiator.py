@@ -206,6 +206,24 @@ def _send_json(
     return data
 
 
+def _suite_auth_headers() -> dict[str, str]:
+    """En-têtes d'authentification pour l'API de la suite.
+
+    L'API ``certification.openid.net`` exige ``Authorization: Bearer
+    {CONFORMANCE_TOKEN}`` sur ses points ``/api/*`` (le driver de la suite
+    envoie ce jeton par défaut sur tous ses appels, cf.
+    ``conformance.py``) : sans lui, ``GET /api/info/{id}`` répond 401
+    « Full authentication is required » et le module est abandonné.
+
+    Returns:
+        L'en-tête ``Authorization`` si ``CONFORMANCE_TOKEN`` est défini
+        dans l'environnement, sinon un dictionnaire vide (boucle locale
+        sans jeton : comportement inchangé).
+    """
+    token = os.environ.get("CONFORMANCE_TOKEN", "")
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 def _get_json(
     url: str,
     *,
@@ -213,7 +231,7 @@ def _get_json(
     ssl_ctx: ssl.SSLContext | None,
     label: str,
 ) -> object:
-    """GET JSON vers la suite de certification.
+    """GET JSON authentifié vers la suite de certification.
 
     Args:
         url: Endpoint à appeler.
@@ -230,7 +248,7 @@ def _get_json(
         SystemExit: En cas d'échec HTTP autre que 404, de connexion ou de
         corps invalide.
     """
-    request = urllib.request.Request(url, method="GET")
+    request = urllib.request.Request(url, headers=_suite_auth_headers(), method="GET")
     try:
         with urllib.request.urlopen(request, timeout=timeout, context=ssl_ctx) as response:
             body = response.read()

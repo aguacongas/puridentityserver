@@ -316,13 +316,16 @@ redirect_uris = [
 ]
 scopes = "openid profile offline_access"
 client_type = "confidential"
-token_endpoint_auth_method = "private_key_jwt"
+# mTLS (RFC 8705 s2, issue #318) : sujet du certificat client des plans fapi2
+# (certificat de certification/pki/fapi2-client.json, injecte dans les plans) -
+# l'OP compare le sujet RFC 4514 recu du proxy (X-SSL-Client-S-DN).
+token_endpoint_auth_method = "tls_client_auth"
+tls_client_auth_subject_dn = "CN=puridentityserver-fapi2-client"
 fapi2_enabled = true
 require_consent = true
 require_dpop = true
 id_token_signed_response_alg = "PS256"
 authorization_signed_response_alg = "PS256"
-jwks = [{ kty = "RSA", e = "AQAB", kid = "puridentityserver-fapi2-client-20261011", alg = "PS256", n = "uefT_6K_7U6LSwTta9yqKqixqUUGRkCNl9ktqM-BuUCtLXACwjllhobJglWwaOu8fba7EAJZggBEGyXPkSKxFrOwdI9ZTBbFxn_MvGW6NtA4PrwwAfMt0tEPjjSU1p4NeuLR_mY6NWPobxns57rlF2vYpcYfp_ya4VGv1S-hY3RsCdsjZ_r3SuwcpdBYzbgU8VmhYcVXlCOT3oMnF4u01OeUhcgpa80tmXvHCRxIxc55gbMihvUubCWHzfPAoqjiuQvy5KiBy-Ntzxk1d2HFACfxOxGe4G8Dx5BLpzlyX98jlV6rBsQc2-pQYhijzX8safOYMvT6Wm3RKdl2yyVpow" }]
 
 [[settings.clients_seed]]
 client_id = "puridentityserver-fapi2-client2"
@@ -334,13 +337,15 @@ redirect_uris = [
 ]
 scopes = "openid profile offline_access"
 client_type = "confidential"
-token_endpoint_auth_method = "private_key_jwt"
+# mTLS (RFC 8705 s2, issue #318) : meme motif que le client principal, sujet
+# du certificat de certification/pki/fapi2-client2.json.
+token_endpoint_auth_method = "tls_client_auth"
+tls_client_auth_subject_dn = "CN=puridentityserver-fapi2-client2"
 fapi2_enabled = true
 require_consent = true
 require_dpop = true
 id_token_signed_response_alg = "PS256"
 authorization_signed_response_alg = "PS256"
-jwks = [{ kty = "RSA", e = "AQAB", kid = "puridentityserver-fapi2-client2-20261011", alg = "PS256", n = "0ZageizBn1mdYVtlnvfOx7n-J3_MXhgXgttj7WS3OW1nNc0t9DzeRCzNo2ri3sxqZJyLuNWiCQSjZTZnpixqetRwZhMRfEF0LTp3415IJIePJvH32VoKLchVbF-ZZGt7rWFvZRhquDTS7BgjEZGOhT8C8BaSmgcNNI-GfqNWWQZNmsYtGy3X58J2X7XPyEHHyPDFC8SlRzIAp1fJLFYMNW3kH5EQ5PhCF-aa4PNYeaqQswCRXmZLTRkBHvFM7t3IvIxhOLvbDYRXs5bGtsFBy0j5dkYzUpm72uOPwCjhIhlx2MI0XtnXhzE0C_bxkAZ9Mj_oX6ogleKHi6cxVL92dw" }]
 
 # Client statique OID4VCI (issue #172 / #224, bascule HAIP issue #304) : le
 # plan VCI de la suite exige une configuration client statique (condition
