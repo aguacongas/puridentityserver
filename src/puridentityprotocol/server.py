@@ -396,6 +396,7 @@ def _mount_authorization_routers(
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
+    client_certificate_headers: ClientCertificateHeaderNames | None = None,
 ) -> None:
     """Monte ``/authorize`` (+ ``/par`` + ``/consent`` selon la configuration).
 
@@ -428,7 +429,7 @@ def _mount_authorization_routers(
         )
     )
     if par_enabled:
-        app.include_router(par_router(par_usecase))
+        app.include_router(par_router(par_usecase, client_certificate_headers))
 
 
 class ProtocolDependencies:
@@ -953,6 +954,7 @@ class ProtocolDependencies:
                 _TrustChainRedirectResolver | None,
                 self.federated_resolver,
             ),
+            client_certificate_headers=self.client_certificate_headers,
         )
         protocol_token_router = token_router(self.token_usecase, self.client_certificate_headers)
         app.include_router(protocol_token_router)

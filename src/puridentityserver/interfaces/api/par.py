@@ -19,14 +19,28 @@ from fastapi.responses import Response
 
 from puridentityserver.application.par import PushedAuthorizationUseCase, PushError
 from puridentityserver.application.resource_indicators import encode_resource_parameter
+from puridentityserver.infrastructure.client_tls import (
+    ClientCertificateHeaderNames,
+    extract_client_certificate,
+)
 from puridentityserver.interfaces.api.client_attestation import extract_client_attestation
 from puridentityserver.interfaces.api.dpop_proof import extract_dpop_proof
 
 _JSON_MEDIA_TYPE = "application/json"
 
 
-def par_router(usecase: PushedAuthorizationUseCase) -> APIRouter:
-    """Construit le routeur FastAPI exposant ``POST /par`` (RFC 9126)."""
+def par_router(
+    usecase: PushedAuthorizationUseCase,
+    client_certificate_headers: ClientCertificateHeaderNames | None = None,
+) -> APIRouter:
+    """Construit le routeur FastAPI exposant ``POST /par`` (RFC 9126).
+
+    ``client_certificate_headers`` nomme les en-têtes de proxy mTLS lus
+    par ``extract_client_certificate`` (``Settings.client_certificate_header``
+    / ``client_certificate_dn_header``) ; ``None`` utilise les noms par
+    défaut (``X-SSL-Client-Cert`` / ``X-SSL-Client-S-DN``).
+    """
+    certificate_headers = client_certificate_headers or ClientCertificateHeaderNames()
     router = APIRouter(tags=["par"])
 
     @router.post(
@@ -50,6 +64,7 @@ def par_router(usecase: PushedAuthorizationUseCase) -> APIRouter:
         result = await usecase.push(
             params,
             dpop_proof=dpop_proof,
+            tls_certificate=extract_client_certificate(request, certificate_headers),
             client_attestation=attestation,
             client_attestation_pop=attestation_pop,
         )
