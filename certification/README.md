@@ -575,22 +575,25 @@ maintenant dans `samples/oidc_harness/` (habillé par les smoke tests
   (« couldn't find required object … mutual_tls_authentication »). Corriger
   la config du plan (`plans/<plan>.json`, `config.render.toml`) ou le
   sélecteur de `certification.yml`.
-- **`mtls` / `mtls2` obligatoires (plan fapi1)** : la suite FAPI1 Advanced Final
-  valide le certificat client en X.509 à chaque module
+- **`mtls` / `mtls2` obligatoires (plans fapi1 et fapi2)** : la suite FAPI1
+  Advanced Final valide le certificat client en X.509 à chaque module
   (`ValidateMTLSCertificatesAsX509`, precondition = interruption fatale même
   en mode continue) et lit `config.mtls.*` / `config.mtls2.*` — soit les clés
   de **racine** du plan (pas dans `client`) : `fapi1.json` porte `mtls`,
   `mtls2` et `mtls.ca`/`mtls2.ca` (certificats auto-signés PEM, clé PKCS8) ;
-  `fapi2` n'a pas besoin de certs (contrôle conditionnel au variant
-  `client_auth_type=mtls`).
+  les plans `fapi2.json` / `fapi2-message-signing.json` portent aussi `mtls`
+  et `mtls2` depuis l'issue #318 (bascule en `client_auth_type=mtls`, clés
+  RSA 2048 auto-signées mintées par `generate_pki.py`, `mtls.ca` facultatif).
 - **Liaison mTLS des jetons (RFC 8705, issue #127)** : le flag
   `tls_client_certificate_bound_access_tokens` (par client) exige la
   présentation d'un certificat à chaque appel `/token` (et `/bc-authorize`),
   émet `cnf.x5t#S256` sur les access tokens et lie les refresh tokens au
   certificat d'émission. **Les 2 clients statiques FAPI1 de
   `config.render.toml` portent le flag** (issue #144) : la suite FAPI1 impose
-  le sender-constrain mTLS, alors que les clients FAPI2 restent sans flag
-  (DPoP, aucun certificat). L'OP lit le PEM via deux sources : le contexte TLS
+  le sender-constrain mTLS, alors que les clients FAPI2 — sans flag, leur
+  sender-constrain reste DPoP — authentifient en `tls_client_auth` avec le
+  même certificat aux endpoints `/par` et `/token` (issue #318). L'OP lit le
+  PEM via deux sources : le contexte TLS
   direct d'uvicorn, ou — derrière un proxy de terminaison — les en-têtes
   dont les noms sont configurables (`client_certificate_header` /
   `client_certificate_dn_header` dans `config.toml`, défauts
@@ -646,8 +649,8 @@ stricts verts — 475 modules, 0 hors `PASSED`/`REVIEW`/`SKIPPED`.
 | Fichier | Rôle |
 | --- | --- |
 | `render.yaml` / `Dockerfile` / `.dockerignore` | déploiement de l'OP sur Render (SQLite, disque éphémère) |
-| `config.render.toml` | config de l'instance de certification (registre dynamique ouvert, users de démo, `require_login = true`, `subject_pairwise_seed` pour les modules sector du plan dynamic, 4 clients statiques FAPI `private_key_jwt` + JWKS public pour les plans fapi1/fapi2) |
-| `generate_pki.py` / `pki/` | génération idempotente (`--force` pour re-minter) des PKI commises : `pki/credential-pki.json` + `credential-root.pem` (racine/leaf x5c du credential SD-JWT, `credential_pki_path`) et `pki/mdoc-iaca.json` + `mdoc-iaca.pem` (IACA mdoc, `mdoc_pki_path` ; le document signer est minté au démarrage de l'OP) — les PEM servent d'ancre `credential.*_pem` aux plans oid4vci |
+| `config.render.toml` | config de l'instance de certification (registre dynamique ouvert, users de démo, `require_login = true`, `subject_pairwise_seed` pour les modules sector du plan dynamic, 2 clients statiques FAPI1 `private_key_jwt` + JWKS public, 2 clients FAPI2 `tls_client_auth` + `tls_client_auth_subject_dn` — issue #318) |
+| `generate_pki.py` / `pki/` | génération idempotente (`--force` pour re-minter) des PKI commises : `pki/credential-pki.json` + `credential-root.pem` (racine/leaf x5c du credential SD-JWT, `credential_pki_path`), `pki/mdoc-iaca.json` + `mdoc-iaca.pem` (IACA mdoc, `mdoc_pki_path` ; le document signer est minté au démarrage de l'OP) — les PEM servent d'ancre `credential.*_pem` aux plans oid4vci — et `pki/fapi2-client{,2}.json` (certificats client mTLS RSA auto-signés, injectés dans les blocs `mtls`/`mtls2` des plans fapi2, issue #318) |
 | `plans/basic|implicit|hybrid|formpost|dynamic|ciba|ciba-ping|fapi1|fapi2|fapi2-message-signing|ekyc|federation|oid4vci|oid4vci-mdoc|oid4vci-issuer-initiated|oid4vci-mdoc-issuer-initiated|oid4vp.json` | configs des plans de la suite (alias **unique par plan**, discovery, règles navigateur login/consent ; `ciba`/`ciba-ping` partagent le plan `fapi-ciba-id1-test-plan` en variantes `ciba_mode=poll` / `ciba_mode=ping` — alias distincts ; fapi1/fapi2/fapi2-message-signing portent aussi `client`/`client2` en clé privée et `resource` ; `ekyc` porte la configuration eKYC `ekyc.verified_claims_request_list` ; `federation` porte l'Entity Identifier de l'OP, l'ancre de confiance `{SUITEURL}test/a/puridentityserver-federation/trust-anchor` et les clés de test RP/ancre du template officiel ; `oid4vp` porte le `credential.signing_jwk` et l'ancre `client.request_object_trust_anchor_pem` du verifier ; `oid4vci`/`oid4vci-mdoc` portent `resource.resourceUrl` (protected-resource), la section `credential` (PEM ancre x5c + status list, HAIP-6.1) et les `override` navigateur (refus de consentement, `match-limit` PAR) empruntés à `fapi2` ; les variantes `*-issuer-initiated` ajoutent `vci.credential_offer_endpoint`, issue #306) |
 | `conformance-screenshots.patch` | patch du driver : remplit les placeholders REVIEW « capture d'écran » avec la **capture réelle** du module (`SCREENSHOTS_DIR/<testName>.png`) — avec `SCREENSHOTS_DIR` défini (CI), un fichier absent/vide/trop lourd lève une erreur fatale (captures obligatoires, issue #161) ; sans variable (exécution manuelle), le PNG 1x1 de secours, après une période de tolérance `SCREENSHOT_FILL_GRACE` (60 s) pendant laquelle le module a le droit de se terminer seul, pour que les modules Core se terminent sans intervention humaine (mode hébergé) |
 | `capture_screenshots.py` | rejoue les scénarios de relecture (4 Core, 6 dynamic, 2 FAPI1 « page », 1 fédéré, 5 positifs du plan `oid4vp` — 18 PNG, issues #214 et #224) contre l'OP (Playwright/chromium headless) et dépose les PNG `screenshots/<testName>.png` ensuite téléversés par le driver — `--base-url` = OP, `--suite-url` = base des callbacks de la suite (hébergée par défaut, `https://localhost.emobix.co.uk:8443` en local) |
