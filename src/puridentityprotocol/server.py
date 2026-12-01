@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import cast
 
 from fastapi import FastAPI
@@ -381,22 +382,37 @@ def _federation_usecase(
     )
 
 
+@dataclass(frozen=True)
+class _ParMountOptions:
+    """Options du sous-système PAR regroupées pour le montage des routeurs.
+
+    Le routeur ``/par`` (issue #318) exige le certificat client mTLS
+    ``tls_certificate`` transmis par ``client_certificate_headers`` ;
+    ``enabled`` / ``required`` pilotent le montage de ``/par`` et le
+    paramètre ``par_required`` de ``/authorize``. Regrouper ces quatre
+    valeurs maintient le nombre de paramètres de
+    ``_mount_authorization_routers`` sous le seuil S107 (13).
+    """
+
+    usecase: PushedAuthorizationUseCase
+    enabled: bool
+    required: bool
+    client_certificate_headers: ClientCertificateHeaderNames | None = None
+
+
 def _mount_authorization_routers(
     app: FastAPI,
     *,
     authorize_usecase: AuthorizeUseCase,
-    par_usecase: PushedAuthorizationUseCase,
+    par: _ParMountOptions,
     client_reader: ClientReader,
     consent_usecase: ConsentUseCase,
     request_object_resolver: RequestObjectResolver,
-    par_enabled: bool,
-    par_required: bool,
     require_login: bool,
     base_url: str,
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
-    client_certificate_headers: ClientCertificateHeaderNames | None = None,
 ) -> None:
     """Monte ``/authorize`` (+ ``/par`` + ``/consent`` selon la configuration).
 
@@ -406,11 +422,11 @@ def _mount_authorization_routers(
     app.include_router(
         authorize_router(
             authorize_usecase,
-            par_usecase=par_usecase if par_enabled else None,
+            par_usecase=par.usecase if par.enabled else None,
             client_repository=client_reader,
             consent_usecase=consent_usecase,
             request_object_resolver=request_object_resolver,
-            par_required=par_required,
+            par_required=par.required,
             require_login=require_login,
             base_url=base_url,
             jarm_signer=jarm_signer,
@@ -423,13 +439,13 @@ def _mount_authorization_routers(
             consent_usecase,
             authorize_usecase,
             client_reader,
-            par_usecase=par_usecase if par_enabled else None,
+            par_usecase=par.usecase if par.enabled else None,
             jarm_signer=jarm_signer,
             issuer=issuer,
         )
     )
-    if par_enabled:
-        app.include_router(par_router(par_usecase, client_certificate_headers))
+    if par.enabled:
+        app.include_router(par_router(par.usecase, par.client_certificate_headers))
 
 
 class ProtocolDependencies:
@@ -940,12 +956,15 @@ class ProtocolDependencies:
         _mount_authorization_routers(
             app,
             authorize_usecase=self.authorize_usecase,
-            par_usecase=self.par_usecase,
+            par=_ParMountOptions(
+                usecase=self.par_usecase,
+                enabled=self.settings.par_enabled,
+                required=self.settings.par_required,
+                client_certificate_headers=self.client_certificate_headers,
+            ),
             client_reader=self.readers.client,
             consent_usecase=self.consent_usecase,
             request_object_resolver=self.request_object_resolver,
-            par_enabled=self.settings.par_enabled,
-            par_required=self.settings.par_required,
             require_login=self.settings.require_login,
             base_url=self.settings.base_url or self.settings.issuer,
             jarm_signer=self.jarm_signer,
@@ -954,7 +973,6 @@ class ProtocolDependencies:
                 _TrustChainRedirectResolver | None,
                 self.federated_resolver,
             ),
-            client_certificate_headers=self.client_certificate_headers,
         )
         protocol_token_router = token_router(self.token_usecase, self.client_certificate_headers)
         app.include_router(protocol_token_router)
