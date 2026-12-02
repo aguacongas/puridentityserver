@@ -59,6 +59,15 @@ _OTHER_DER, _OTHER_PEM = _certificate("other-client.example")
 _CERT_HASH = der_certificate_hash(_DER)
 _PEM_TEXT = _PEM.decode("ascii")
 _OTHER_PEM_TEXT = _OTHER_PEM.decode("ascii")
+#: Secret partagé proxy ↔ OP des apps de test (issue #320) : les en-têtes
+#: de certificat ne sont crus qu'avec lui (fail-closed).
+_PROXY_SECRET = "test-proxy-secret"
+
+
+def _cert_headers(certificate_pem: str) -> dict[str, str]:
+    """En-têtes d'un proxy mTLS de test : PEM + secret partagé (issue #320)."""
+    return {"X-SSL-Client-Cert": certificate_pem, "X-Proxy-Secret": _PROXY_SECRET}
+
 
 _TLS_CLIENT = {
     "client_id": "tls-app",
@@ -96,6 +105,7 @@ def _app(**settings: object) -> FastAPI:
         "jwks_algorithms": ("RS256",),
         "clients_seed": (_TLS_CLIENT, _TLS_UNBOUND_CLIENT, _SECRET_CLIENT),
         "protected_resource_enabled": True,
+        "client_certificate_proxy_secret": _PROXY_SECRET,
     }
     values.update(settings)
     return create_app(Settings(**values))  # type: ignore[arg-type]
@@ -105,7 +115,7 @@ def _client_credentials_token(
     client: TestClient, *, certificate_pem: str = "", client_id: str = "tls-app"
 ) -> str:
     """Émet un access token ``client_credentials`` avec le certificat fourni."""
-    headers = {"X-SSL-Client-Cert": certificate_pem} if certificate_pem else {}
+    headers = _cert_headers(certificate_pem) if certificate_pem else {}
     response = client.post(
         "/token",
         data={"grant_type": "client_credentials", "client_id": client_id, "scope": "openid"},
@@ -180,7 +190,7 @@ class TestCertificateBoundIssuance:
                     "client_secret": _CLIENT_SECRET,
                     "scope": "openid",
                 },
-                headers={"X-SSL-Client-Cert": _PEM_TEXT},
+                headers=_cert_headers(_PEM_TEXT),
             )
             assert response.status_code == 200, response.text
             token = str(response.json()["access_token"])
@@ -214,6 +224,7 @@ class TestCertificateBoundResourceServer:
                 headers={
                     "Authorization": f"Bearer {token}",
                     "X-SSL-Client-Cert": _OTHER_PEM_TEXT,
+                    "X-Proxy-Secret": _PROXY_SECRET,
                 },
             )
 
@@ -228,6 +239,7 @@ class TestCertificateBoundResourceServer:
                 headers={
                     "Authorization": f"Bearer {token}",
                     "X-SSL-Client-Cert": _PEM_TEXT,
+                    "X-Proxy-Secret": _PROXY_SECRET,
                 },
             )
 
@@ -250,6 +262,7 @@ class TestCertificateBoundResourceServer:
                 headers={
                     "Authorization": f"Bearer {token}",
                     "X-SSL-Client-Cert": _PEM_TEXT,
+                    "X-Proxy-Secret": _PROXY_SECRET,
                 },
             )
 

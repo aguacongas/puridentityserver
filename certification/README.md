@@ -161,7 +161,10 @@ driver (hôte) --API--> suite docker nginx :8443 (alias localhost.emobix.co.uk)
   volée, certificat client **optionnel** (`optional_no_ca` — les plans FAPI1
   mélangent modules mTLS et `private_key_jwt`), cert extrait transmis via
   `X-SSL-Client-Cert` **URL-encodé** (`$ssl_client_escaped_cert`, dé-encodé par
-  l'OP) ;
+  l'OP) — et le **secret partagé** `X-Proxy-Secret` (généré idempotemment par
+  `setup.sh`, substitué dans la copie du nginx montée en volume et passé à l'OP
+  via `PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET`) : sans lui l'OP
+  ignore tout en-tête de certificat (fail-closed, CWE-290 / issue #320) ;
 - l'OP local est lancé avec `PURIDENTITYSERVER_REQUEST_URI_ALLOW_LOCAL_TARGETS=true`
   et `SSL_CERT_FILE` pointant sur un certificat **SAN** (`localhost.emobix.co.uk`,
   `localhost`, `127.0.0.1`) que `setup.sh` substitue dans le nginx de la suite
@@ -597,7 +600,16 @@ maintenant dans `samples/oidc_harness/` (habillé par les smoke tests
   direct d'uvicorn, ou — derrière un proxy de terminaison — les en-têtes
   dont les noms sont configurables (`client_certificate_header` /
   `client_certificate_dn_header` dans `config.toml`, défauts
-  `X-SSL-Client-Cert` / `X-SSL-Client-S-DN`). Sur l'instance Render derrière
+  `X-SSL-Client-Cert` / `X-SSL-Client-S-DN`). Ces en-têtes ne sont crus
+  qu'avec le **secret partagé** `X-Proxy-Secret`
+  (`client_certificate_proxy_secret`, fail-closed — CWE-290 / issue #320) :
+  le proxy doit l'injecter (`proxy_set_header X-Proxy-Secret …`) et l'OP doit
+  porter la même valeur en variable d'environnement
+  `PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET` (jamais committée) —
+  local : généré/substitué par `local/setup.sh` ; instance hébergée : voir
+  `docs/certification-proxy.md` (secret de la VM Oracle + variable Render,
+  à mettre à jour **avant** tout run après déploiement de l'issue #320).
+  Sur l'instance Render derrière
   Cloudflare : activer mTLS sur le hostname (CA managée — le certificat CF
   est alors injecté dans `mtls.cert`/`mtls.key` du plan — ou BYOCA, plan
   Enterprise), poser une Transform Rule RFC 9440 (`cf.tls_client_auth.cert`
@@ -658,8 +670,8 @@ stricts verts — 475 modules, 0 hors `PASSED`/`REVIEW`/`SKIPPED`.
 | `conformance-interrupted-diagnostics.patch` | patch du driver : quand un module est interrompu ou dépasse le timeout, affiche dans la CI la cause réelle (statut, résultat + 10 dernières entrées du journal du test) au lieu d'un simple « has moved to INTERRUPTED » / « Timed out waiting » |
 | `prune_stale_plans.py` | purge en fin de run : `DELETE /api/plan/{id}` sur les plans non publies les plus anciens, regroupés par **alias** (`alias: puridentityserver-<plan>`, pas `planName` qui porte le type OIDF — le filtre `planName` ne matchait jamais, issue #132) ; conserve la dernière version non publiée par alias (défaut `KEEP_PLANS=1`), jamais les plans publiés (l'API refuse en 405) |
 | `report.py` | génère la page statique GH Pages à partir des JSON exportés ; recopie les captures réelles dans `_site/screenshots/` (`--screenshots`) et les affiche dans la section du module correspondant |
-| `local/setup.sh` | bootstrap du harness **auto-hébergé** : alias réseau, clone + déploiement docker de la suite, cert auto-signé + nginx mTLS `op`, config OP locale (issuer `https://op:9443`), OP uvicorn, attente de disponibilité |
-| `local/nginx-mtls.conf` | nginx de terminaison mTLS devant l'OP local : certificat client optionnel (`optional_no_ca`), extraction `$ssl_client_escaped_cert` → `X-SSL-Client-Cert` (pas de newline brute), proxy vers l'OP uvicorn de l'hôte |
+| `local/setup.sh` | bootstrap du harness **auto-hébergé** : alias réseau, clone + déploiement docker de la suite, cert auto-signé + nginx mTLS `op`, **secret partagé proxy ↔ OP** (généré dans `local/proxy-secret`, substitué `__PROXY_SECRET__` dans la copie du nginx montée en volume, exposé à l'OP via `PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET` — issue #320), config OP locale (issuer `https://op:9443`), OP uvicorn, attente de disponibilité |
+| `local/nginx-mtls.conf` | nginx de terminaison mTLS devant l'OP local : certificat client optionnel (`optional_no_ca`), extraction `$ssl_client_escaped_cert` → `X-SSL-Client-Cert` (pas de newline brute) + `X-Proxy-Secret` (placeholder `__PROXY_SECRET__` substitué par `setup.sh`, fail-closed issue #320), proxy vers l'OP uvicorn de l'hôte |
 | `../.github/workflows/certification.yml` | workflow hébergé à la demande (`workflow_dispatch` uniquement) : `prepare` (deploy + captures, une fois), `plan` (les 17 plans en **deux vagues** — `dynamic` seul puis les 16 autres en parallèle, cf. le déroulé du workflow ci-dessous ; les 9 du programme officiel **plus** `ciba-ping`, `ekyc` (identité assurance), `federation` (OpenID Federation 1.1) et les plans `oid4vci` / `oid4vci-mdoc` (émetteur VCI, formats SD-JWT VC et mdoc, variante `wallet_initiated`), `oid4vci-issuer-initiated` / `oid4vci-mdoc-issuer-initiated` (variante `issuer_initiated`, issue #306) et `oid4vp` (verifier OpenID4VP), hors programme officiel — un job matrix chacun, **mode strict** : tout module hors SUCCESS/REVIEW met le job en échec), `report` (fusion des exports en artefact - publication OIDC des résultats à venir) |
 | `../.github/workflows/certification-local.yml` | workflow **auto-hébergé strict** : déclenché à chaque merge sur `main`, sur les PR (`certification/**`) et à la demande ; 17 plans en matrix (les 17 de l'hébergé), code non nul du driver = job en échec, job `capture` **bloquant** (Playwright, artefact `certification-local-screenshots`, #158/#161 : captures REVIEW obligatoires), **publication GitHub Pages** (sauf sur les PR) |
 

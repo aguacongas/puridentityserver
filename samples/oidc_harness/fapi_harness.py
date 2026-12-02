@@ -44,6 +44,12 @@ from harness import ConformanceHarness, FlowResult, pkce_challenge
 
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
+#: Secret partagé proxy ↔ OP des smoke tests FAPI (CWE-290, issue #320) :
+#: le harness simule le proxy de terminaison TLS et joint le secret à ses
+#: en-têtes de certificat — sans lui, l'OP les ignore (fail-closed). L'OP
+#: local le reçoit via ``extra_settings["client_certificate_proxy_secret"]``.
+PROXY_SECRET = "fapi-smoke-proxy-secret"
+
 #: Portée du JAR (``client.scope`` de la suite) — ``offline_access`` alimente
 #: le module ``fapi1-advanced-final-refresh-token``.
 FAPI_SCOPE = "openid profile offline_access"
@@ -526,9 +532,14 @@ class FapiHarness(ConformanceHarness):
         d'en-tête HTTP ne peut pas porter de saut de ligne réel (httpx/h11
         refuserait l'envoi contre un vrai serveur) ; l'OP rétablit les lignes
         à la lecture (``client_tls._normalize_header_value``), comme un proxy
-        de terminaison TLS le fait en production.
+        de terminaison TLS le fait en production. Le secret partagé
+        ``X-Proxy-Secret`` accompagne l'en-tête (fail-closed, issue #320) :
+        l'OP n'en croit aucun sans lui.
         """
-        return {"X-SSL-Client-Cert": self.client.certificate_pem.replace("\n", "\\n")}
+        return {
+            "X-SSL-Client-Cert": self.client.certificate_pem.replace("\n", "\\n"),
+            "X-Proxy-Secret": PROXY_SECRET,
+        }
 
     def refresh(self, refresh_token: str, auth_method: str = "private_key_jwt") -> httpx.Response:
         """``POST /token`` (grant ``refresh_token``, assertion fraîche)."""

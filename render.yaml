@@ -49,3 +49,14 @@ services:
       # etre identique au secret GitHub `CERTIFICATION_ADMIN_CLIENT_SECRET`.
       - key: CERTIFICATION_ADMIN_CLIENT_SECRET
         sync: false
+      # Secret partage proxy <-> OP (CWE-290, issue #320) : l'OP ne croit les
+      # en-tetes X-SSL-Client-* (certificat mTLS pose par le proxy Oracle,
+      # certification/proxy/nginx-oracle.conf) qu'en presence de ce secret
+      # dans X-Proxy-Secret — un appel direct a l'origin Render ne peut donc
+      # pas se faire passer pour un client mTLS. Valeur a definir dans le
+      # tableau de bord Render (jamais commitee), identique a celle utilisee
+      # par le nginx de la VM Oracle ({PROXY_SECRET} du sed d'installation).
+      # Sans ce secret, les en-tetes sont ignores (fail-closed) : l'auth
+      # mTLS par proxy est refusee.
+      - key: PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET
+        sync: false

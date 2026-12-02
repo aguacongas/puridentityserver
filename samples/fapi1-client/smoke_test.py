@@ -53,6 +53,7 @@ sys.path.insert(0, str(REPO_ROOT / "samples" / "oidc_harness"))
 from fapi_harness import (  # ruff: ignore[module-import-not-at-top-of-file]
     FAPI_CLIENT_2_SEED,
     FAPI_CLIENT_SEED,
+    PROXY_SECRET,
     FapiHarness,
 )
 from fastapi import FastAPI  # ruff: ignore[module-import-not-at-top-of-file]
@@ -212,7 +213,13 @@ def main() -> int:
             users=IDENTITY_USERS,
             issuer=ISSUER,
             jwks_algorithms=("RS256", "PS256"),
-            extra_settings={"require_login": True, "protected_resource_enabled": True},
+            extra_settings={
+                "require_login": True,
+                "protected_resource_enabled": True,
+                # Secret partagé proxy ↔ OP (issue #320) : le harness envoie
+                # les en-têtes de certificat mTLS directement à uvicorn.
+                "client_certificate_proxy_secret": PROXY_SECRET,
+            },
         ) as server_url,
     ):
         print(f"OP FAPI1 démarré sur {server_url} (issuer {ISSUER})")

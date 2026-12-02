@@ -6,7 +6,9 @@ enregistré ``tls_client_certificate_bound_access_tokens = true`` et des
 noms d'en-têtes mTLS **personnalisés** (``client_certificate_header =
 "X-Proxy-Client-Cert"``) qui simulent un proxy de terminaison TLS — le
 PEM du certificat client est envoyé dans cet en-tête, au format
-``\\n``-échappé comme nginx / Cloudflare le font. Puis joue le flux
+``\\n``-échappé comme nginx / Cloudflare le font, accompagné du secret
+partagé proxy ↔ OP ``X-Proxy-Secret`` (fail-closed, CWE-290 / issue #320 :
+sans lui, l'OP ignore tout en-tête de certificat). Puis joue le flux
 complet en 9 étapes :
 
 1. discovery : ``tls_client_certificate_bound_access_tokens`` ;
@@ -66,6 +68,9 @@ ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 #: En-tête mTLS personnalisé (le serveur le lit à la place du défaut
 #: ``X-SSL-Client-Cert`` — démonstration de la config par plateforme).
 CERT_HEADER = "X-Proxy-Client-Cert"
+#: Secret partagé proxy ↔ OP (CWE-290, issue #320) : l'OP n'en croit les
+#: en-têtes de certificat qu'en présence de celui-ci dans ``X-Proxy-Secret``.
+PROXY_SECRET = "sample-proxy-secret"
 
 _HTTP_TIMEOUT = 10
 _DEADLINE = 90
@@ -143,8 +148,10 @@ def _escaped_pem(pem: str) -> str:
 
 
 def _cert_headers(pem: str | None) -> dict[str, str]:
-    """En-tête de certificat personnalisé, ou dict vide (absence de mTLS)."""
-    return {CERT_HEADER: _escaped_pem(pem)} if pem else {}
+    """En-tête de certificat personnalisé + secret proxy, ou dict vide (absence de mTLS)."""
+    if not pem:
+        return {}
+    return {CERT_HEADER: _escaped_pem(pem), "X-Proxy-Secret": PROXY_SECRET}
 
 
 def _token(
@@ -218,6 +225,7 @@ def _run_scenario() -> None:
             extra_settings={
                 "client_certificate_header": CERT_HEADER,
                 "client_certificate_dn_header": "X-Proxy-Subject-DN",
+                "client_certificate_proxy_secret": PROXY_SECRET,
                 "protected_resource_enabled": True,
             },
         ) as server_url,

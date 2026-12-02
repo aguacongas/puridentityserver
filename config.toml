@@ -362,6 +362,17 @@ protected_resource_enabled = true
 client_certificate_header = "X-SSL-Client-Cert"
 client_certificate_dn_header = "X-SSL-Client-S-DN"
 
+# Secret partagé proxy <-> OP (CWE-290, issue #320) : les en-têtes de
+# certificat ci-dessus ne sont crus que si la requête porte aussi
+# l'en-tête `X-Proxy-Secret` contenant cette valeur. Fail-closed : sans
+# secret, les en-têtes sont ignorés (seul le contexte TLS direct est cru).
+# VALEUR DE DÉMONSTRATION POUR CE CONFIG.DEV — sur un déploiement réel,
+# ne jamais l'écrire en clair ici : passer par l'environnement
+# `PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET` (prioritaire) et
+# poser la même valeur sur le proxy (`proxy_set_header X-Proxy-Secret …`).
+# Le sample `samples/mtls-holder-of-key-client` envoie cette valeur.
+client_certificate_proxy_secret = "local-dev-proxy-secret"
+
 # seed utilisateurs (user store) : clé = subject (sub), valeur = claims
 # exposés selon les scopes accordés au jeton (openid > sub, profile >
 # identité, email, address, phone). Sujets = utilisateurs, jamais des
