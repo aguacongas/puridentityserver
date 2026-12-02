@@ -196,7 +196,11 @@ sudo sed -i 's/{HOSTNAME}/puridentity-op-cert.duckdns.org/g' /etc/nginx/conf.d/p
 # Secret partage proxy <-> OP (issue #320) : genere une fois, conserve sur la
 # VM, et reporte tel quel dans la variable d'environnement Render
 # PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET.
-openssl rand -hex 24 | sudo tee /etc/nginx/puridentity-proxy-secret
+# Idempotent : ne regenere jamais un secret deja en place (regenerer casserait
+# la paire proxy <-> OP).
+[ -s /etc/nginx/puridentity-proxy-secret ] || \
+    openssl rand -hex 24 | sudo tee /etc/nginx/puridentity-proxy-secret >/dev/null
+sudo chmod 600 /etc/nginx/puridentity-proxy-secret
 sudo sed -i "s|{PROXY_SECRET}|$(sudo cat /etc/nginx/puridentity-proxy-secret)|g" /etc/nginx/conf.d/puridentity.conf
 sudo nginx -t && sudo systemctl reload nginx
 ```
