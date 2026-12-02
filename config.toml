@@ -362,6 +362,14 @@ protected_resource_enabled = true
 client_certificate_header = "X-SSL-Client-Cert"
 client_certificate_dn_header = "X-SSL-Client-S-DN"
 
+# Secret partagé proxy <-> OP (CWE-290, issue #320) : les en-têtes de
+# certificat ci-dessus ne sont crus que si la requête porte aussi
+# l'en-tête `X-Proxy-Secret` portant la même valeur. Aucune valeur par
+# défaut n'est fournie ici (fail-closed) : la définir sur le déploiement
+# via `PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET` (prioritaire sur
+# ce fichier), et poser la même valeur sur le proxy
+# (`proxy_set_header X-Proxy-Secret …`).
+
 # seed utilisateurs (user store) : clé = subject (sub), valeur = claims
 # exposés selon les scopes accordés au jeton (openid > sub, profile >
 # identité, email, address, phone). Sujets = utilisateurs, jamais des

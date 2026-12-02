@@ -81,6 +81,9 @@ _PARAMS = {
 
 _MTLS_SUBJECT = "CN=par-tls-client"
 _MTLS_CLIENT_ID = "par-tls"
+#: Secret partagé proxy ↔ OP des apps de test (issue #320) : les en-têtes
+#: de certificat ne sont crus qu'avec lui (fail-closed).
+_PROXY_SECRET = "test-proxy-secret"
 
 _MTLS_SEED: dict[str, object] = {
     "client_id": _MTLS_CLIENT_ID,
@@ -160,6 +163,7 @@ def _app(seed: tuple[dict[str, object], ...] | None = None, **settings: object) 
             issuer=_ISSUER,
             base_url=_ISSUER,
             jwks_algorithms=("RS256",),
+            client_certificate_proxy_secret=_PROXY_SECRET,
             clients_seed=tuple(
                 seed
                 or (
@@ -979,7 +983,7 @@ class TestParMtlsClientAuth:
                 },
                 # PEM URL-encodé : c'est la forme qu'nginx transmet
                 # ($ssl_client_escaped_cert, cf. client_tls.py).
-                headers={"X-SSL-Client-Cert": quote(pem)},
+                headers={"X-SSL-Client-Cert": quote(pem), "X-Proxy-Secret": _PROXY_SECRET},
             )
         assert resp.status_code == 201
         assert resp.json()["request_uri"].startswith("urn:ietf:params:oauth:request_uri:")
@@ -1013,7 +1017,7 @@ class TestParMtlsClientAuth:
                     "scope": "openid",
                     "state": "st-1",
                 },
-                headers={"X-SSL-Client-Cert": quote(pem)},
+                headers={"X-SSL-Client-Cert": quote(pem), "X-Proxy-Secret": _PROXY_SECRET},
             )
         assert resp.status_code == 401
         assert resp.json()["error"] == "invalid_client"

@@ -214,12 +214,24 @@ fi
 
 # ---5) Conteneur nginx mTLS « op » (alias réseau op) --------------------------
 log "démarrage du nginx mTLS op (:$MTLS_PORT -> OP hôte :$OP_PORT)"
+# Secret partagé proxy <-> OP (CWE-290, issue #320) : genere une fois
+# (idempotent) dans .harness-local/proxy-secret, substitue dans la copie de
+# la conf montee en volume, puis exporte a l'OP — l'OP refuse tout en-tete
+# X-SSL-Client-* ne portant pas ce secret (fail-closed), un appel direct a
+# uvicorn :8000 ne peut donc pas se faire passer pour le proxy mTLS.
+PROXY_SECRET_FILE="$LOCAL_DIR/proxy-secret"
+if [ ! -f "$PROXY_SECRET_FILE" ]; then
+  openssl rand -hex 24 > "$PROXY_SECRET_FILE"
+fi
+PROXY_SECRET="$(cat "$PROXY_SECRET_FILE")"
+sed "s|__PROXY_SECRET__|$PROXY_SECRET|g" \
+  "$REPO_ROOT/certification/local/nginx-mtls.conf" > "$LOCAL_DIR/nginx-mtls.conf"
 docker rm -f "$OP_ALIAS-mtls" >/dev/null 2>&1 || true
 docker run -d --name "$OP_ALIAS-mtls" \
   -p "$MTLS_PORT:$MTLS_PORT" \
   --add-host host.docker.internal:host-gateway \
   ${SUITE_NET:+--network "$SUITE_NET" --network-alias "$OP_ALIAS"} \
-  -v "$(winpath "$REPO_ROOT/certification/local/nginx-mtls.conf"):/etc/nginx/nginx.conf:ro" \
+  -v "$(winpath "$LOCAL_DIR/nginx-mtls.conf"):/etc/nginx/nginx.conf:ro" \
   -v "$(winpath "$LOCAL_DIR/nginx.crt"):/etc/nginx/tls/nginx.crt:ro" \
   -v "$(winpath "$LOCAL_DIR/nginx.key"):/etc/nginx/tls/nginx.key:ro" \
   nginx:alpine >/dev/null
@@ -280,6 +292,7 @@ export CERTIFICATION_ADMIN_CLIENT_SECRET="${CERTIFICATION_ADMIN_CLIENT_SECRET:-l
 PURIDENTITYSERVER_SETTINGS_FILE="$(winpath "$LOCAL_DIR/op-config.toml")" \
 PURIDENTITYSERVER_HOST="$OP_HOST" \
 PURIDENTITYSERVER_PORT="$OP_PORT" \
+PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET="$PROXY_SECRET" \
 PURIDENTITYSERVER_REQUEST_URI_ALLOW_LOCAL_TARGETS=true \
 PURIDENTITYSERVER_FEDERATION_ALLOW_LOCAL_TARGETS=true \
 PURIDENTITYSERVER_OID4VP_STATUS_LIST_ALLOW_LOCAL_TARGETS=true \

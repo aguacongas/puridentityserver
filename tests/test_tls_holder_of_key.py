@@ -121,6 +121,14 @@ _OTHER_DER, _OTHER_PEM = _certificate("other-client.example")
 _CERT_HASH = der_certificate_hash(_DER)
 _PEM_TEXT = _PEM.decode("ascii")
 _OTHER_PEM_TEXT = _OTHER_PEM.decode("ascii")
+#: Secret partagé proxy ↔ OP des apps de test (issue #320) : les en-têtes
+#: de certificat ne sont crus qu'avec lui (fail-closed).
+_PROXY_SECRET = "test-proxy-secret"
+
+
+def _names(**kwargs: str) -> ClientCertificateHeaderNames:
+    """Noms d'en-têtes de test portant le secret proxy partagé (issue #320)."""
+    return ClientCertificateHeaderNames(proxy_secret=_PROXY_SECRET, **kwargs)
 
 
 def _rsa_material() -> tuple[RSAPrivateKey, tuple[dict[str, object], ...]]:
@@ -294,6 +302,7 @@ def _hok_app(
             jwks_algorithms=("RS256",),
             client_certificate_header=client_certificate_header,
             client_certificate_dn_header=client_certificate_dn_header,
+            client_certificate_proxy_secret=_PROXY_SECRET,
             clients_seed=(
                 {
                     "client_id": _CLIENT_ID,
@@ -326,7 +335,11 @@ def _client_credentials(
     client_id: str = _CLIENT_ID,
 ) -> httpx.Response:
     """POST ``/token`` ``client_credentials`` (``private_key_jwt``) avec certificat éventuel."""
-    headers = {"X-SSL-Client-Cert": certificate_pem} if certificate_pem else {}
+    headers = (
+        {"X-SSL-Client-Cert": certificate_pem, "X-Proxy-Secret": _PROXY_SECRET}
+        if certificate_pem
+        else {}
+    )
     return client.post(
         "/token",
         data={
@@ -495,13 +508,18 @@ class TestBoundTokenResourceServer:
 
             accepted = client.get(
                 "/protected-resource",
-                headers={"Authorization": f"Bearer {token}", "X-SSL-Client-Cert": _PEM_TEXT},
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "X-SSL-Client-Cert": _PEM_TEXT,
+                    "X-Proxy-Secret": _PROXY_SECRET,
+                },
             )
             refused = client.get(
                 "/protected-resource",
                 headers={
                     "Authorization": f"Bearer {token}",
                     "X-SSL-Client-Cert": _OTHER_PEM_TEXT,
+                    "X-Proxy-Secret": _PROXY_SECRET,
                 },
             )
             without = client.get(
@@ -514,7 +532,12 @@ class TestBoundTokenResourceServer:
 
 
 def _request_with_headers(headers: dict[str, str]) -> Request:
-    """Requête ASGI minimale portant les en-têtes fournis (sans contexte TLS)."""
+    """Requête ASGI minimale portant les en-têtes fournis (sans contexte TLS).
+
+    Le secret partagé proxy ↔ OP est ajouté d'office (issue #320) : les
+    tests ciblent la lecture du certificat, pas la gate de confiance —
+    celle-ci est couverte par ``tests/test_mtls_header_trust.py``.
+    """
     return Request(
         {
             "type": "http",
@@ -527,7 +550,7 @@ def _request_with_headers(headers: dict[str, str]) -> Request:
             "query_string": b"",
             "headers": [
                 (name.lower().encode("latin-1"), value.encode("latin-1"))
-                for name, value in headers.items()
+                for name, value in {**headers, "X-Proxy-Secret": _PROXY_SECRET}.items()
             ],
             "client": ("127.0.0.1", 4242),
             "server": ("127.0.0.1", 8000),
@@ -552,7 +575,7 @@ class TestConfigurableCertificateHeaders:
                     "client_assertion": _assertion(),
                     "client_assertion_type": _ASSERTION_TYPE,
                 },
-                headers={"X-Proxy-Client-Cert": _PEM_TEXT},
+                headers={"X-Proxy-Client-Cert": _PEM_TEXT, "X-Proxy-Secret": _PROXY_SECRET},
             )
 
         assert custom.status_code == 200, custom.text
@@ -571,14 +594,14 @@ class TestConfigurableCertificateHeaders:
                     "client_assertion": _assertion(),
                     "client_assertion_type": _ASSERTION_TYPE,
                 },
-                headers={"X-SSL-Client-Cert": _PEM_TEXT},
+                headers={"X-SSL-Client-Cert": _PEM_TEXT, "X-Proxy-Secret": _PROXY_SECRET},
             )
 
         assert response.status_code == 400, response.text
         assert response.json()["error"] == "invalid_client"
 
     def test_extract_uses_configured_names_and_ignores_defaults(self) -> None:
-        headers = ClientCertificateHeaderNames(certificate="x-mtls-cert", subject_dn="x-mtls-dn")
+        headers = _names(certificate="x-mtls-cert", subject_dn="x-mtls-dn")
         request = _request_with_headers(
             {"x-mtls-cert": _PEM_TEXT, "X-SSL-Client-Cert": _OTHER_PEM_TEXT}
         )
@@ -591,7 +614,7 @@ class TestConfigurableCertificateHeaders:
     def test_extract_reads_url_encoded_and_escaped_pem(self) -> None:
         url_encoded = _PEM_TEXT.replace("\n", "%0A")
         escaped = _PEM_TEXT.replace("\n", "\\n")
-        headers = ClientCertificateHeaderNames(certificate="x-mtls-cert")
+        headers = _names(certificate="x-mtls-cert")
 
         from_url = extract_client_certificate(
             _request_with_headers({"x-mtls-cert": url_encoded}), headers
@@ -617,7 +640,7 @@ class TestConfigurableCertificateHeaders:
         tab_escaped = _PEM_TEXT.replace("\n", "\\x09").replace(
             "-----BEGIN CERTIFICATE-----\\x09", "-----BEGIN CERTIFICATE-----\\x0a"
         )
-        headers = ClientCertificateHeaderNames(certificate="x-mtls-cert")
+        headers = _names(certificate="x-mtls-cert")
 
         from_hex = extract_client_certificate(
             _request_with_headers({"x-mtls-cert": hex_escaped}), headers
@@ -635,7 +658,7 @@ class TestConfigurableCertificateHeaders:
 
     def test_extract_keeps_dn_hex_escape(self) -> None:
         r"""Le sujet DN RFC 4514 garde ses escapes hex (``\2C``) intacts."""
-        headers = ClientCertificateHeaderNames(certificate="x-mtls-cert", subject_dn="x-mtls-dn")
+        headers = _names(certificate="x-mtls-cert", subject_dn="x-mtls-dn")
 
         extracted = extract_client_certificate(
             _request_with_headers({"x-mtls-dn": r"CN=alice\2C CFO,O=example"}), headers
@@ -645,7 +668,7 @@ class TestConfigurableCertificateHeaders:
         assert extracted.subject_dn == r"CN=alice\2C CFO,O=example"
 
     def test_extract_falls_back_to_configured_dn_header(self) -> None:
-        headers = ClientCertificateHeaderNames(certificate="x-mtls-cert", subject_dn="x-mtls-dn")
+        headers = _names(certificate="x-mtls-cert", subject_dn="x-mtls-dn")
 
         extracted = extract_client_certificate(
             _request_with_headers({"x-mtls-dn": "CN=alice,O=example"}), headers
