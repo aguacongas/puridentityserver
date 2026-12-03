@@ -62,7 +62,7 @@ def build_key_pair_repository(settings: Settings) -> KeyPairRepository:
     if settings.storage_type == "sql":
         from puridentityserver.infrastructure.persistence.sql.keys import SQLKeyPairRepository
 
-        return SQLKeyPairRepository(settings.storage_dsn)
+        return SQLKeyPairRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -77,7 +77,7 @@ def build_client_repository(settings: Settings) -> ClientRepository:
     if settings.storage_type == "sql":
         from puridentityserver.infrastructure.persistence.sql.clients import SQLClientRepository
 
-        return SQLClientRepository(settings.storage_dsn)
+        return SQLClientRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -94,7 +94,9 @@ def build_authorization_code_repository(settings: Settings) -> AuthorizationCode
             SQLAuthorizationCodeRepository,
         )
 
-        return SQLAuthorizationCodeRepository(settings.storage_dsn)
+        return SQLAuthorizationCodeRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -109,7 +111,7 @@ def build_user_repository(settings: Settings) -> UserRepository:
     if settings.storage_type == "sql":
         from puridentityserver.infrastructure.persistence.sql.users import SQLUserRepository
 
-        return SQLUserRepository(settings.storage_dsn)
+        return SQLUserRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -126,7 +128,9 @@ def build_revoked_token_repository(settings: Settings) -> RevokedTokenRepository
             SQLRevokedTokenRepository,
         )
 
-        return SQLRevokedTokenRepository(settings.storage_dsn)
+        return SQLRevokedTokenRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -143,7 +147,9 @@ def build_refresh_token_repository(settings: Settings) -> RefreshTokenRepository
             SQLRefreshTokenRepository,
         )
 
-        return SQLRefreshTokenRepository(settings.storage_dsn)
+        return SQLRefreshTokenRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -160,7 +166,9 @@ def build_device_authorization_repository(settings: Settings) -> DeviceAuthoriza
             SQLDeviceAuthorizationRepository,
         )
 
-        return SQLDeviceAuthorizationRepository(settings.storage_dsn)
+        return SQLDeviceAuthorizationRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -179,7 +187,9 @@ def build_backchannel_authentication_repository(
             SQLBackchannelAuthenticationRepository,
         )
 
-        return SQLBackchannelAuthenticationRepository(settings.storage_dsn)
+        return SQLBackchannelAuthenticationRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -196,7 +206,9 @@ def build_pushed_authorization_repository(settings: Settings) -> PushedAuthoriza
             SQLPushedAuthorizationRepository,
         )
 
-        return SQLPushedAuthorizationRepository(settings.storage_dsn)
+        return SQLPushedAuthorizationRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -213,7 +225,7 @@ def build_dpop_replay_repository(settings: Settings) -> DpopReplayRepository:
             SQLDpopReplayRepository,
         )
 
-        return SQLDpopReplayRepository(settings.storage_dsn)
+        return SQLDpopReplayRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -232,7 +244,9 @@ def build_openid20_identifier_repository(
             SQLOpenID20IdentifierRepository,
         )
 
-        return SQLOpenID20IdentifierRepository(settings.storage_dsn)
+        return SQLOpenID20IdentifierRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -249,7 +263,7 @@ def build_consent_repository(settings: Settings) -> ConsentRepository:
             SQLConsentRepository,
         )
 
-        return SQLConsentRepository(settings.storage_dsn)
+        return SQLConsentRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -266,7 +280,9 @@ def build_credential_offer_repository(settings: Settings) -> CredentialOfferRepo
             SQLCredentialOfferRepository,
         )
 
-        return SQLCredentialOfferRepository(settings.storage_dsn)
+        return SQLCredentialOfferRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -283,7 +299,9 @@ def build_identity_resource_repository(settings: Settings) -> IdentityResourceRe
             SQLIdentityResourceRepository,
         )
 
-        return SQLIdentityResourceRepository(settings.storage_dsn)
+        return SQLIdentityResourceRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 
@@ -300,5 +318,5 @@ def build_api_resource_repository(settings: Settings) -> ApiResourceRepository:
             SQLApiResourceRepository,
         )
 
-        return SQLApiResourceRepository(settings.storage_dsn)
+        return SQLApiResourceRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")

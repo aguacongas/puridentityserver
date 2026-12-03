@@ -877,11 +877,14 @@ def test_login_cookie_signed_with_dedicated_session_key(tmp_path: Path) -> None:
     async def _read_session_key() -> object:
         repo = SQLKeyPairRepository(dsn)
         await repo.initialise()  # valide la migration (colonne `use` ajoutée)
-        keys = await repo.find_all()
-        session_key = next(key for key in keys if key.use is KeyUse.SESSION)
-        # les autres familles (sig / reset / verify) sont disjointes, jamais session
-        assert all(key.use is not KeyUse.SESSION for key in keys if key.kid != session_key.kid)
-        return session_key
+        try:
+            keys = await repo.find_all()
+            session_key = next(key for key in keys if key.use is KeyUse.SESSION)
+            # les autres familles (sig / reset / verify) sont disjointes, jamais session
+            assert all(key.use is not KeyUse.SESSION for key in keys if key.kid != session_key.kid)
+            return session_key
+        finally:
+            await repo.close()
 
     session_key = asyncio.run(_read_session_key())
     claims = jwt.decode(

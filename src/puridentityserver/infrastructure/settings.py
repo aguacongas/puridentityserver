@@ -38,6 +38,7 @@ from puridentityserver.domain.jwe import (
 )
 from puridentityserver.domain.jwks import ALL_SIGNING_ALGORITHMS, JWTAlgorithm
 from puridentityserver.domain.password_policy import PasswordPolicy, PasswordPolicyPatch
+from puridentityserver.infrastructure.persistence.sql.base import DEFAULT_LOCK_WAIT_TIMEOUT_MS
 
 _STORAGE_TYPES = ("memory", "sql")
 
@@ -331,6 +332,11 @@ class Settings(BaseSettings):
     # codes d'autorisation, utilisateurs) : "memory" (monoprocess) ou "sql".
     storage_type: str = "memory"
     storage_dsn: str = "sqlite:///puridentityserver.db"
+    # Attente maximale sur un verrou avant échec (ms) : `PRAGMA busy_timeout`
+    # sur SQLite, `lock_timeout` sur PostgreSQL, `innodb_lock_wait_timeout`
+    # (secondes) sur MySQL. Évite `database is locked` (500) et les attentes
+    # infinies sous concurrence.
+    storage_lock_wait_timeout_ms: int = DEFAULT_LOCK_WAIT_TIMEOUT_MS
 
     # Comptes de connexion (FastAPI Users) : "memory" (défaut — dict éphémère,
     # aucun driver SQL : le serveur démarre sans l'extra `sql`) ou "sql"

@@ -7,12 +7,12 @@ PostgreSQL et MySQL (dialecte dérivé du DSN fourni).
 from __future__ import annotations
 
 from sqlalchemy import JSON, String, select
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
 from puridentityserver.domain.userinfo import UserClaims
 
-from .base import PersistenceBase, async_dsn
+from .base import DEFAULT_LOCK_WAIT_TIMEOUT_MS, PersistenceBase, create_engine
 
 
 class UserRow(PersistenceBase):
@@ -32,9 +32,9 @@ class SQLUserRepository:
     redémarrages.
     """
 
-    def __init__(self, dsn: str) -> None:
+    def __init__(self, dsn: str, lock_wait_timeout_ms: int = DEFAULT_LOCK_WAIT_TIMEOUT_MS) -> None:
         """Prépare le moteur asynchrone pour le DSN fourni."""
-        self._engine: AsyncEngine = create_async_engine(async_dsn(dsn))
+        self._engine: AsyncEngine = create_engine(dsn, lock_wait_timeout_ms)
         self._session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
 
     async def initialise(self) -> None:
