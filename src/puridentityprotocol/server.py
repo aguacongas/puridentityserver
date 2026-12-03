@@ -249,6 +249,7 @@ def _oid4vp_usecase(settings: Settings) -> OID4VPVerifierUseCase | None:
         issuer=settings.issuer,
         pki_repository=repository,
         credential_jwks=settings.oid4vp_credential_jwks,
+        credential_trust_anchor_pem=settings.oid4vp_credential_trust_anchor_pem,
         status_list_fetcher=StatusListFetcher(
             allow_local_targets=loopback_bind(settings.host)
             or settings.oid4vp_status_list_allow_local_targets

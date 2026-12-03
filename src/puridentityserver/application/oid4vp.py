@@ -26,6 +26,7 @@ constater l'absence de révocation n'accepte pas le credential).
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
 import json
@@ -40,7 +41,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 import jwt as pyjwt
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from jwt.api_jwk import PyJWK
 
 from puridentityserver.domain.jwe import ECDH_ES
@@ -118,6 +122,15 @@ class PresentationRejectedError(ValueError):
     """Rejet d'une présentation au ``response_uri`` : motif affichable en 4xx."""
 
 
+class SessionMismatchError(ValueError):
+    """Page de résultat visitée dans une autre session que celle d'initiation.
+
+    HAIP §5.1 : le verifier doit rejeter le retour de redirection quand le
+    wallet (ou le navigateur) arrive avec une session différente de celle
+    dans laquelle la demande a été initiée (protection anti-phishing).
+    """
+
+
 @dataclass(frozen=True)
 class VerificationOutcome:
     """Verdict de la vérification d'une présentation, pour la page de résultat.
@@ -190,6 +203,7 @@ class _PendingRequest:
     created_at: datetime
     vct_values: tuple[str, ...] = ()
     outcome: VerificationOutcome | None = None
+    session_sid: str = ""
 
 
 class OID4VPVerifierUseCase:
@@ -206,6 +220,7 @@ class OID4VPVerifierUseCase:
         issuer: str,
         pki_repository: VerifierPKIRepository,
         credential_jwks: tuple[dict[str, Any], ...] = (),
+        credential_trust_anchor_pem: str = "",
         status_list_fetcher: StatusListFetcher | None = None,
     ) -> None:
         """Initialise le verifier.
@@ -214,20 +229,31 @@ class OID4VPVerifierUseCase:
             issuer: URL de base de l'OP, servant de préfixe aux ``response_uri``.
             pki_repository: dépôt de la PKI (CA + leaf de signature).
             credential_jwks: JWKS public de confiance pour la signature des
-                credentials ; vide = signature non contrôlée (mode witness).
+                credentials ; vide = signature non contrôlée (mode witness),
+                sauf ancre X.509 configurée.
+            credential_trust_anchor_pem: PEM du certificat racine de confiance
+                pour la résolution de la chaîne ``x5c`` du credential (HAIP
+                §6.1.1) et publication des ``trusted_authorities`` (aki) de la
+                DCQL query (HAIP §5) ; chaîne vide = résolution X.509 inactive.
             status_list_fetcher: fetcher de la status list référencée par un
                 credential (OTSL) ; ``None`` = tout credential portant le claim
                 ``status`` est rejeté (échec de contrôle de révocation).
+
+        Raises:
+            ValueError: si l'ancre de confiance n'est pas un certificat PEM
+                valide (erreur de configuration, détectée au démarrage).
         """
         self._issuer = issuer.rstrip("/")
         self._pki_repository = pki_repository
         self._credential_jwks = credential_jwks
+        self._trust_anchor = _load_trust_anchor(credential_trust_anchor_pem)
+        self._anchor_aki = _authority_key_identifier(self._trust_anchor)
         self._status_list_fetcher = status_list_fetcher
         self._pki_cache: VerifierPKI | None = None
         self._pending: OrderedDict[str, _PendingRequest] = OrderedDict()
 
     def create_presentation_request(
-        self, *, dcql_query: Mapping[str, Any] | None = None
+        self, *, dcql_query: Mapping[str, Any] | None = None, session_sid: str = ""
     ) -> PresentationRequestCreated:
         """Crée une demande de présentation et signe son request object.
 
@@ -237,6 +263,10 @@ class OID4VPVerifierUseCase:
         Args:
             dcql_query: requête DCQL complète, défaut : credential PID
                 ``dc+sd-jwt`` unique.
+            session_sid: ``sid`` de la session navigateur dans laquelle la
+                demande est initiée (HAIP §5.1), chaîne vide pour une
+                initiation serveur sans session ; la page de résultat devra
+                alors être visitée avec la même session.
 
         Returns:
             La demande créée, prête à être soumise au wallet.
@@ -275,6 +305,7 @@ class OID4VPVerifierUseCase:
             encryption_kid=kid,
             created_at=datetime.now(timezone.utc),
             vct_values=_requested_vct_values(claims["dcql_query"]),
+            session_sid=session_sid,
         )
         self._register(pending)
         return PresentationRequestCreated(
@@ -360,22 +391,37 @@ class OID4VPVerifierUseCase:
             detail="",
         )
 
-    def result_page(self, request_id: str) -> str | None:
+    def result_page(self, request_id: str, *, session_sid: str = "") -> str | None:
         """Construit la page HTML de résultat visitée via le ``redirect_uri``.
 
         La page acceptée liste les claims du credential présenté (payload
         issuer déjà vérifié) sous le titre ; la page refusée ne montre que
         le motif, sans aucun claim.
 
+        HAIP §5.1 : quand la demande a été initiée dans une session
+        navigateur, la visite doit porter la même session — sinon la page
+        est refusée (``SessionMismatchError``). Une demande initiée sans
+        session (initiation serveur) n'a aucune session de référence et
+        reste consultable par son ``request_id``.
+
         Args:
             request_id: identifiant de la demande.
+            session_sid: ``sid`` de la session visitant la page.
 
         Returns:
             La page HTML, ou ``None`` si la demande est inconnue.
+
+        Raises:
+            SessionMismatchError: si la session de visite diffère de celle
+                d'initiation de la demande.
         """
         pending = self._pending.get(request_id)
         if pending is None:
             return None
+        if pending.session_sid and pending.session_sid != session_sid:
+            raise SessionMismatchError(
+                "session differente de celle dans laquelle la demande a ete initiée"
+            )
         if pending.outcome is None or not pending.outcome.accepted:
             reason = pending.outcome.reason if pending.outcome else "réponse non reçue"
             title, detail = "Presentation refusee", reason
@@ -415,6 +461,36 @@ class OID4VPVerifierUseCase:
         while len(self._pending) > MAX_PENDING_REQUESTS:
             self._pending.popitem(last=False)
 
+    def _default_dcql_query(self) -> dict[str, Any]:
+        """Requête DCQL de défaut : credential PID ``dc+sd-jwt`` unique.
+
+        Quand une ancre de confiance est configurée, la query porte aussi
+        ``trusted_authorities`` (type ``aki``, HAIP §5 / OID4VP §6.1.1.1) :
+        le wallet filtre les credentials dont la chaîne ``x5c`` ne monte
+        pas jusqu'à cette ancre.
+        """
+        credential: dict[str, Any] = {
+            "id": "pid",
+            "format": CREDENTIAL_FORMAT_DC_SD_JWT,
+            "meta": {"vct_values": [DEFAULT_VCT]},
+        }
+        authorities = self._trusted_authorities()
+        if authorities:
+            credential["trusted_authorities"] = authorities
+        return {"credentials": [credential]}
+
+    def _trusted_authorities(self) -> list[dict[str, Any]]:
+        """Entrées ``trusted_authorities`` dérivées de l'ancre (aki).
+
+        La valeur ``aki`` est le Subject Key Identifier de l'ancre encodé
+        en base64url (OID4VP §6.1.1.1) : il doit correspondre à l'Authority
+        Key Identifier des certificats de la chaîne ``x5c`` émise sous cette
+        ancre. Sans ancre configurée, aucune entrée.
+        """
+        if self._anchor_aki is None:
+            return []
+        return [{"type": "aki", "values": [self._anchor_aki]}]
+
     def _request_object_claims(
         self,
         *,
@@ -427,7 +503,7 @@ class OID4VPVerifierUseCase:
     ) -> dict[str, Any]:
         """Construit les claims du request object (OID4VP 1.0 Final §5)."""
         query: dict[str, Any] = (
-            dict(dcql_query) if dcql_query is not None else _default_dcql_query()
+            dict(dcql_query) if dcql_query is not None else self._default_dcql_query()
         )
         return {
             "iss": client_id,
@@ -526,19 +602,46 @@ class OID4VPVerifierUseCase:
     def _verify_issuer_signature(self, issuer_jwt: str, *, label: str) -> None:
         """Vérifie la signature d'un JWT signé par l'émetteur (credential, status list).
 
-        Sans ``oid4vp_credential_jwks``, le contrôle est escamoté (le rejet
-        des modules ``InvalidCredentialSignature`` repose sur ce réglage).
+        Deux éléments de confiance sont consultés dans l'ordre (HAIP §4.1) :
+        le JWKS ``oid4vp_credential_jwks``, puis la chaîne ``x5c`` de
+        l'en-tête résolue jusqu'à l'ancre ``oid4vp_credential_trust_anchor_pem``.
+
+        Sans aucun des deux, le contrôle est escamoté (le rejet des modules
+        ``InvalidCredentialSignature`` repose sur ce réglage ; mode witness).
 
         Args:
             issuer_jwt: JWT compact à vérifier.
             label: nom du jeton, repris dans les motifs de rejet.
 
         Raises:
-            PresentationRejectedError: si aucune clé de confiance ne valide la
-                signature.
+            PresentationRejectedError: si aucune clé de confiance ne valide
+                la signature.
         """
-        if not self._credential_jwks:
+        if self._credential_jwks:
+            if self._matches_trusted_jwks(issuer_jwt, label=label):
+                return
+            if self._trust_anchor is None:
+                raise PresentationRejectedError(
+                    f"signature du {label} non appariee au JWKS de confiance"
+                )
+        elif self._trust_anchor is None:
             return
+        self._verify_x5c_signature(issuer_jwt, label=label)
+
+    def _matches_trusted_jwks(self, issuer_jwt: str, *, label: str) -> bool:
+        """Cherche une clé du JWKS de confiance validant la signature.
+
+        Args:
+            issuer_jwt: JWT compact à vérifier.
+            label: nom du jeton, repris dans les motifs de rejet.
+
+        Returns:
+            ``True`` dès qu'une clé valide le jeton.
+
+        Raises:
+            PresentationRejectedError: si une clé malformée empêche le
+                contrôle et qu'aucune ancre X.509 ne peut servir de repli.
+        """
         for raw_key in self._credential_jwks:
             try:
                 key = PyJWK.from_dict(raw_key).key
@@ -557,9 +660,53 @@ class OID4VPVerifierUseCase:
                 continue
             except (pyjwt.PyJWTError, TypeError, ValueError) as exc:
                 # Type de clé inattendu (RSA/oct contre un ES256) ou JWK malformée.
-                raise PresentationRejectedError(f"{label} illisible") from exc
+                if self._trust_anchor is None:
+                    raise PresentationRejectedError(f"{label} illisible") from exc
+                continue
+            return True
+        return False
+
+    def _verify_x5c_signature(self, issuer_jwt: str, *, label: str) -> None:
+        """Vérifie un JWT par la chaîne ``x5c`` de son en-tête (HAIP §4.1).
+
+        La chaîne est validée jusqu'à l'ancre de confiance, puis le jeton
+        est vérifié avec la clé publique du certificat leaf.
+
+        Args:
+            issuer_jwt: JWT compact à vérifier.
+            label: nom du jeton, repris dans les motifs de rejet.
+
+        Raises:
+            PresentationRejectedError: si l'en-tête est illisible, sans
+                ``x5c``, si le chemin n'atteint pas l'ancre, ou si la
+                signature du jeton est invalide.
+        """
+        if self._trust_anchor is None:
             return
-        raise PresentationRejectedError(f"signature du {label} non appariee au JWKS de confiance")
+        try:
+            header = pyjwt.get_unverified_header(issuer_jwt)
+        except pyjwt.PyJWTError as exc:
+            raise PresentationRejectedError(f"{label} illisible") from exc
+        leaf = _verify_x5c_path(_x5c_chain(header, label=label), self._trust_anchor)
+        public_key = leaf.public_key()
+        if not isinstance(public_key, (rsa.RSAPublicKey, ec.EllipticCurvePublicKey)):
+            raise PresentationRejectedError(f"cle x5c du {label} non supportee")
+        try:
+            pyjwt.decode(
+                issuer_jwt,
+                public_key,
+                algorithms=list(CREDENTIAL_SIGNATURE_ALGORITHMS),
+                options={
+                    "verify_aud": False,
+                    "verify_exp": False,
+                    "verify_nbf": False,
+                    "verify_iat": False,
+                },
+            )
+        except pyjwt.PyJWTError as exc:
+            raise PresentationRejectedError(
+                f"signature du {label} non validee par la chaine x5c"
+            ) from exc
 
     def _verify_status(self, payload: Mapping[str, Any]) -> None:
         """Contrôle que le credential référencé n'est pas révoqué (OTSL §8.3).
@@ -640,19 +787,6 @@ def _claims_html(claims: Mapping[str, Any]) -> str:
             text = json.dumps(value, ensure_ascii=False, sort_keys=True)
         entries.append(f"<dt>{html.escape(str(key))}</dt><dd>{html.escape(text)}</dd>")
     return f"<dl>{''.join(entries)}</dl>"
-
-
-def _default_dcql_query() -> dict[str, Any]:
-    """Requête DCQL de défaut : credential PID ``dc+sd-jwt`` unique."""
-    return {
-        "credentials": [
-            {
-                "id": "pid",
-                "format": CREDENTIAL_FORMAT_DC_SD_JWT,
-                "meta": {"vct_values": [DEFAULT_VCT]},
-            }
-        ]
-    }
 
 
 def _requested_vct_values(dcql_query: object) -> tuple[str, ...]:
@@ -842,6 +976,179 @@ def _verify_sd_jwt_header(issuer_jwt: str) -> None:
         raise PresentationRejectedError("credential sd-jwt illisible") from exc
     if header.get("typ") != SD_JWT_TYP:
         raise PresentationRejectedError("typ du credential attendu dc+sd-jwt")
+
+
+def _load_trust_anchor(pem: str) -> x509.Certificate | None:
+    """Charge l'ancre de confiance (certificat racine X.509 PEM).
+
+    Args:
+        pem: contenu PEM du certificat, chaîne vide pour aucun ancrage.
+
+    Returns:
+        Le certificat d'ancre, ou ``None`` si aucun n'est configuré.
+
+    Raises:
+        ValueError: si le PEM n'est pas un certificat X.509 valide, ou si
+            son ``BasicConstraints`` est présent sans ``CA`` — erreur de
+            configuration signalée au démarrage.
+    """
+    if not pem.strip():
+        return None
+    try:
+        certificate = x509.load_pem_x509_certificate(pem.encode("utf-8"))
+    except ValueError as exc:
+        raise ValueError(
+            "oid4vp_credential_trust_anchor_pem n'est pas un certificat X.509 PEM valide"
+        ) from exc
+    try:
+        constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints)
+    except x509.ExtensionNotFound:
+        return certificate
+    if not constraints.value.ca:
+        raise ValueError("oid4vp_credential_trust_anchor_pem : certificat sans BasicConstraints CA")
+    return certificate
+
+
+def _authority_key_identifier(certificate: x509.Certificate | None) -> str | None:
+    """Déduit l'entrée ``aki`` de l'ancre (OID4VP §6.1.1.1, HAIP §5).
+
+    La valeur attendue par le wallet est le ``keyIdentifier`` de
+    l'extension ``AuthorityKeyIdentifier`` des certificats de la chaîne
+    ``x5c`` présentée, encodé en base64url — il correspond au
+    ``SubjectKeyIdentifier`` de l'émetteur, c'est-à-dire de l'ancre.
+
+    Args:
+        certificate: certificat d'ancre, ``None`` sans ancre.
+
+    Returns:
+        Le SKI de l'ancre en base64url sans padding, ou ``None`` (ancre
+        absente ou sans extension SKI).
+    """
+    if certificate is None:
+        return None
+    try:
+        identifier = certificate.extensions.get_extension_for_class(
+            x509.SubjectKeyIdentifier
+        ).value.digest
+    except x509.ExtensionNotFound:
+        return None
+    return base64.urlsafe_b64encode(identifier).decode("ascii").rstrip("=")
+
+
+def _x5c_chain(header: Mapping[str, Any], *, label: str) -> list[x509.Certificate]:
+    """Décode l'en-tête ``x5c`` (base64 DER) d'un JWT.
+
+    Args:
+        header: en-tête JOSE non vérifié du jeton.
+        label: nom du jeton, repris dans les motifs de rejet.
+
+    Returns:
+        La chaîne de certificats, leaf en premier.
+
+    Raises:
+        PresentationRejectedError: si ``x5c`` est absent ou illisible.
+    """
+    chain = header.get("x5c")
+    if not isinstance(chain, list) or not chain:
+        raise PresentationRejectedError(f"x5c absent du {label}")
+    certificates: list[x509.Certificate] = []
+    for encoded in chain:
+        if not isinstance(encoded, str):
+            raise PresentationRejectedError(f"x5c du {label} invalide")
+        try:
+            der = base64.b64decode(encoded, validate=True)
+            certificates.append(x509.load_der_x509_certificate(der))
+        except (ValueError, TypeError) as exc:
+            raise PresentationRejectedError(f"x5c du {label} invalide") from exc
+    return certificates
+
+
+def _verify_x5c_path(chain: list[x509.Certificate], anchor: x509.Certificate) -> x509.Certificate:
+    """Valide une chaîne ``x5c`` jusqu'à l'ancre de confiance (PKIX simplifié).
+
+    Chaque maillon doit être signé par son émetteur suivant, l'ancre
+    concluant ; l'ancre éventuellement présente en fin de chaîne est alors
+    ignorée (HAIP §4.1 : ``x5c`` exclut l'ancre, jamais auto-signée). Les
+    intermédiaires doivent être des CA et chaque certificat présenté doit
+    être valide à la date courante.
+
+    Args:
+        chain: chaîne présentée, leaf en premier.
+        anchor: ancre de confiance configurée.
+
+    Returns:
+        Le certificat leaf, signataire du jeton.
+
+    Raises:
+        PresentationRejectedError: à la première irrégularité du chemin.
+    """
+    path = [*chain]
+    anchor_der = anchor.public_bytes(serialization.Encoding.DER)
+    if path[-1].public_bytes(serialization.Encoding.DER) == anchor_der:
+        path.pop()
+    if not path:
+        raise PresentationRejectedError("chaine x5c reduite a l'ancre")
+    now = datetime.now(timezone.utc)
+    for index, certificate in enumerate(path):
+        issuer = path[index + 1] if index + 1 < len(path) else anchor
+        if certificate.issuer != issuer.subject:
+            raise PresentationRejectedError("emitter de la chaine x5c incoherent")
+        if not certificate.not_valid_before_utc <= now <= certificate.not_valid_after_utc:
+            raise PresentationRejectedError("certificat de la chaine x5c hors validite")
+        _verify_certificate_signature(certificate, issuer)
+        if issuer is not anchor:
+            _require_ca(issuer)
+    return path[0]
+
+
+def _require_ca(certificate: x509.Certificate) -> None:
+    """Exige qu'un intermédiaire de chaîne soit une autorité de certification.
+
+    Raises:
+        PresentationRejectedError: si ``BasicConstraints`` est absent ou
+            sans ``CA`` — un certificat final ne peut pas émettre.
+    """
+    try:
+        constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints)
+    except x509.ExtensionNotFound as exc:
+        raise PresentationRejectedError(
+            "intermediaire de chaine x5c sans BasicConstraints"
+        ) from exc
+    if not constraints.value.ca:
+        raise PresentationRejectedError("intermediaire de chaine x5c non CA")
+
+
+def _verify_certificate_signature(certificate: x509.Certificate, issuer: x509.Certificate) -> None:
+    """Vérifie la signature d'un certificat par la clé publique de son émetteur.
+
+    Raises:
+        PresentationRejectedError: si la signature est invalide ou si le
+            type de clé d'émetteur n'est pas supporté (RSA ou EC).
+    """
+    public_key = issuer.public_key()
+    algorithm = certificate.signature_hash_algorithm
+    if algorithm is None:
+        raise PresentationRejectedError("algorithme de hash de chaine x5c non supporte")
+    try:
+        if isinstance(public_key, rsa.RSAPublicKey):
+            public_key.verify(
+                certificate.signature,
+                certificate.tbs_certificate_bytes,
+                padding.PKCS1v15(),
+                algorithm,
+            )
+        elif isinstance(public_key, ec.EllipticCurvePublicKey):
+            public_key.verify(
+                certificate.signature,
+                certificate.tbs_certificate_bytes,
+                ec.ECDSA(algorithm),
+            )
+        else:
+            raise PresentationRejectedError("type de cle d'emetteur de chaine non supporte")
+    except PresentationRejectedError:
+        raise
+    except (InvalidSignature, TypeError, ValueError) as exc:
+        raise PresentationRejectedError("signature de chaine x5c invalide") from exc
 
 
 def _unverified_payload(jwt_value: str, *, label: str) -> dict[str, Any]:

@@ -548,26 +548,45 @@ class OID4VCIIssuerUseCase:
     async def signed_issuer_metadata(self) -> str:
         """Signe les métadonnées de l'émetteur en ``application/jwt``.
 
-        OID4VCI 1.0 §12.2.2 : la clé publique d'émission est embarquée dans
-        l'en-tête JOSE (``jwk``), le payload porte ``sub`` (URL d'émetteur)
-        et ``iat`` requis, plus tous les paramètres de métadonnées au premier
-        niveau. La signature est réalisée avec la clé active de l'OP.
+        OID4VCI 1.0 §12.2.2 : ``sub`` (URL d'émetteur) et ``iat`` requis,
+        plus tous les paramètres de métadonnées au premier niveau. HAIP
+        §4.1 : la résolution de la clé doit passer par l'en-tête ``x5c``
+        (ancre exclue, signataire non auto-signe) — avec un dépôt
+        ``credential_pki_path``, la leaf RSA de la PKI d'émission signe et
+        porte sa chaîne. Sans dépôt (développement), la clé active de l'OP
+        signe et sa clé publique est embarquée en ``jwk`` (variante
+        OID4VCI §12.2.2).
         """
+        repository = self._credential_pki_repository
+        pki = repository.load() if repository is not None else None
+        payload = await self._signed_metadata_payload()
+        if pki is not None:
+            headers: dict[str, Any] = {
+                "typ": ISSUER_METADATA_TYP,
+                "kid": pki.kid,
+                "alg": "RS256",
+                "x5c": pki.x5c,
+            }
+            return pyjwt.encode(payload, pki.leaf_private_key, algorithm="RS256", headers=headers)
         key: KeyPair = await first_active_key(self._key_manager, self._algorithm)
         private_key = cast(
             AllowedPrivateKeys, load_pem_private_key(key.private_key_pem.encode("ascii"), None)
         )
+        jwk = JWKKeyResponse.from_key_pair(key).model_dump(mode="json", exclude_none=True)
+        headers = {"typ": ISSUER_METADATA_TYP, "kid": key.kid, "jwk": jwk}
+        return pyjwt.encode(payload, private_key, algorithm=self._algorithm.value, headers=headers)
+
+    async def _signed_metadata_payload(self) -> dict[str, Any]:
+        """Construit le payload des métadonnées signées (commun aux 2 clés)."""
         now = int(datetime.now(timezone.utc).timestamp())
-        payload: dict[str, object] = dict(self.issuer_metadata())
+        payload: dict[str, Any] = dict(self.issuer_metadata())
         encryption_jwks = await self.encryption_jwks()
         if encryption_jwks is not None:
             payload.update(_encryption_metadata_blocks(encryption_jwks))
         payload["sub"] = self._issuer
         payload["iss"] = self._issuer
         payload["iat"] = now
-        jwk = JWKKeyResponse.from_key_pair(key).model_dump(mode="json", exclude_none=True)
-        headers = {"typ": ISSUER_METADATA_TYP, "kid": key.kid, "jwk": jwk}
-        return pyjwt.encode(payload, private_key, algorithm=self._algorithm.value, headers=headers)
+        return payload
 
     async def issue_credential(
         self,

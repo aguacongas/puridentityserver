@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import time
 import zlib
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import jwt as pyjwt
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.x509.oid import NameOID
 from jwt.algorithms import RSAAlgorithm
 from oid4vp_wallet import SimulatedWallet, generate_key, public_jwk
 
@@ -19,7 +26,15 @@ from puridentityserver.application.oid4vp import (
     RESPONSE_TYPE_VP,
     SELF_ISSUED_AUDIENCE,
     OID4VPVerifierUseCase,
+    PresentationRejectedError,
     PresentationRequestCreated,
+    SessionMismatchError,
+    _load_trust_anchor,
+    _verify_x5c_path,
+)
+from puridentityserver.infrastructure.credential_pki import (
+    CredentialPKI,
+    generate_credential_pki,
 )
 from puridentityserver.infrastructure.jwe import b64u
 from puridentityserver.infrastructure.oid4vp_pki import (
@@ -35,12 +50,14 @@ def _usecase(
     repository: VerifierPKIRepository | None = None,
     credential_jwks: tuple[dict[str, Any], ...] = (),
     status_list_fetcher: StatusListFetcher | None = None,
+    credential_trust_anchor_pem: str = "",
 ) -> OID4VPVerifierUseCase:
     """Construit un verifier sur un depot de PKI donne (defaut : memoire)."""
     return OID4VPVerifierUseCase(
         issuer=ISSUER,
         pki_repository=repository if repository is not None else InMemoryVerifierPKIRepository(),
         credential_jwks=credential_jwks,
+        credential_trust_anchor_pem=credential_trust_anchor_pem,
         status_list_fetcher=status_list_fetcher,
     )
 
@@ -59,6 +76,86 @@ def _rsa_jwk() -> dict[str, Any]:
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     jwk = RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
     return dict(jwk)
+
+
+def _make_certificate(
+    common_name: str,
+    private_key: rsa.RSAPrivateKey,
+    *,
+    issuer_common_name: str,
+    signer_key: rsa.RSAPrivateKey,
+    ca: bool,
+    ski: bool = True,
+    valid_until: datetime | None = None,
+) -> x509.Certificate:
+    """Construit un certificat X.509 de test (SHA-256) pour les chains x5c.
+
+    Args:
+        common_name: CN du sujet.
+        private_key: cle du sujet.
+        issuer_common_name: CN de l'emetteur (issuer).
+        signer_key: cle signant le certificat.
+        ca: valeur du ``BasicConstraints``.
+        ski: émet l'extension ``SubjectKeyIdentifier``.
+        valid_until: fin de validité (défaut : +30 jours).
+
+    Returns:
+        Le certificat signé.
+    """
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer_common_name)])
+    now = datetime.now(timezone.utc)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(issuer)
+        .public_key(private_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(valid_until or (now + timedelta(days=30)))
+        .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+    )
+    if ski:
+        builder = builder.add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(private_key.public_key()),
+            critical=False,
+        )
+    return builder.sign(signer_key, hashes.SHA256())
+
+
+def _x5c_credential(
+    wallet: SimulatedWallet,
+    pki: CredentialPKI,
+    extra_claims: dict[str, Any] | None = None,
+) -> str:
+    """Émet un credential SD-JWT signé par la leaf de la PKI (en-tête ``x5c``).
+
+    Args:
+        wallet: wallet simulateur (fournit le ``cnf`` du detenteur).
+        pki: PKI d'emission dont la leaf signe.
+        extra_claims: claims supplementaires (``status``, modules negatifs).
+
+    Returns:
+        La chaine ``credential~`` attendue par :meth:`SimulatedWallet.present`.
+    """
+    now = int(time.time())
+    claims: dict[str, Any] = {
+        "iss": "https://issuer.example",
+        "sub": "alice",
+        "iat": now,
+        "exp": now + 3600,
+        "vct": "urn:eudi:pid:1",
+        "cnf": {"jwk": public_jwk(wallet.holder_key)},
+    }
+    if extra_claims:
+        claims.update(extra_claims)
+    signed = pyjwt.encode(
+        claims,
+        pki.leaf_private_key,
+        algorithm="RS256",
+        headers={"typ": "dc+sd-jwt", "kid": pki.kid, "x5c": pki.x5c},
+    )
+    return f"{signed}~"
 
 
 #: URI de la status list referencee par les credentials de test (OTSL).
@@ -192,6 +289,40 @@ def test_default_dcql_query_targets_unique_pid_sdjwt() -> None:
             }
         ]
     }
+
+
+def test_default_dcql_query_carries_trusted_authorities_when_anchor_set() -> None:
+    """HAIP section 5 : ``trusted_authorities`` (aki) publie si ancre reglee.
+
+    OID4VP section 6.1.1.1 : la valeur ``aki`` est le Subject Key
+    Identifier de l'ancre en base64url — il doit correspondre a
+    l'Authority Key Identifier de la chaine ``x5c`` presentee.
+    """
+    pki = generate_credential_pki()
+    usecase = _usecase(credential_trust_anchor_pem=pki.trust_anchor_pem)
+    _, claims = _created(usecase)
+    credential = claims["dcql_query"]["credentials"][0]
+    ski = pki.root_certificate.extensions.get_extension_for_class(
+        x509.SubjectKeyIdentifier
+    ).value.digest
+    expected = base64.urlsafe_b64encode(ski).decode("ascii").rstrip("=")
+    assert credential["trusted_authorities"] == [{"type": "aki", "values": [expected]}]
+    # Le reste de la query de defaut est inchange.
+    assert credential["id"] == "pid"
+    assert credential["format"] == "dc+sd-jwt"
+    assert credential["meta"] == {"vct_values": ["urn:eudi:pid:1"]}
+
+
+def test_trusted_authorities_absent_when_anchor_has_no_ski() -> None:
+    """Une ancre sans SKI ne peut pas deriver d'aki : pas d'entree, ni d'erreur."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    certificate = _make_certificate(
+        "T", key, issuer_common_name="T", signer_key=key, ca=True, ski=False
+    )
+    pem = certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
+    usecase = _usecase(credential_trust_anchor_pem=pem)
+    _, claims = _created(usecase)
+    assert "trusted_authorities" not in claims["dcql_query"]["credentials"][0]
 
 
 def test_custom_dcql_query_is_forwarded() -> None:
@@ -584,6 +715,169 @@ def test_rsa_trusted_key_cannot_verify_ec_credential() -> None:
     assert result.detail == "credential illisible"
 
 
+def test_trust_anchor_accepts_x5c_signed_credential() -> None:
+    """HAIP 4.1 : la chaine x5c du credential monte jusqu'a l'ancre (reussite)."""
+    pki = generate_credential_pki()
+    usecase = _usecase(credential_trust_anchor_pem=pki.trust_anchor_pem)
+    created = usecase.create_presentation_request()
+    wallet = SimulatedWallet()
+    response = wallet.respond(created.request_object, credential=_x5c_credential(wallet, pki))
+    result = usecase.validate_presentation_response(created.request_id, response=response)
+    assert result.status_code == 200
+    assert result.accepted
+    # La page de resultat rend les claims du credential accepte.
+    page = usecase.result_page(created.request_id)
+    assert page is not None
+    assert "<dd>https://issuer.example</dd>" in page
+
+
+def test_trust_anchor_is_fallback_after_jwks_miss() -> None:
+    """JWKS consulte d'abord, puis repli sur x5c resolu jusqu'a l'ancre."""
+    pki = generate_credential_pki()
+    wallet = SimulatedWallet()
+    usecase = _usecase(
+        credential_jwks=(public_jwk(wallet.issuer_key),),
+        credential_trust_anchor_pem=pki.trust_anchor_pem,
+    )
+    created = usecase.create_presentation_request()
+    response = wallet.respond(created.request_object, credential=_x5c_credential(wallet, pki))
+    result = usecase.validate_presentation_response(created.request_id, response=response)
+    assert result.status_code == 200
+    assert result.accepted
+
+
+def test_trust_anchor_rejects_credential_without_x5c() -> None:
+    """Avec ancre reglee, l'absence de x5c rejette (l'EC sans chaine ne passe plus)."""
+    pki = generate_credential_pki()
+    usecase = _usecase(credential_trust_anchor_pem=pki.trust_anchor_pem)
+    created = usecase.create_presentation_request()
+    wallet = SimulatedWallet()
+    response = wallet.respond(created.request_object)
+    result = usecase.validate_presentation_response(created.request_id, response=response)
+    assert result.status_code == 400
+    assert result.detail == "x5c absent du credential"
+
+
+def test_trust_anchor_rejects_foreign_chain() -> None:
+    """La chaine d'une autre PKI est signee par une autre cle : rejete."""
+    anchor_pki = generate_credential_pki()
+    other_pki = generate_credential_pki()
+    usecase = _usecase(credential_trust_anchor_pem=anchor_pki.trust_anchor_pem)
+    created = usecase.create_presentation_request()
+    wallet = SimulatedWallet()
+    response = wallet.respond(created.request_object, credential=_x5c_credential(wallet, other_pki))
+    result = usecase.validate_presentation_response(created.request_id, response=response)
+    assert result.status_code == 400
+    assert result.detail == "signature de chaine x5c invalide"
+
+
+def test_trust_anchor_rejects_tampered_credential() -> None:
+    """Un credential altere apres signature passe la chaine mais pas le JWT."""
+    pki = generate_credential_pki()
+    usecase = _usecase(credential_trust_anchor_pem=pki.trust_anchor_pem)
+    created = usecase.create_presentation_request()
+    wallet = SimulatedWallet()
+    # Recodage du payload (base64url) avec un sub different, signature conservee.
+    header, payload, signature = _x5c_credential(wallet, pki).removesuffix("~").split(".")
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=="))
+    claims["sub"] = "mallory"
+    forged = base64.urlsafe_b64encode(
+        json.dumps(claims, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    tampered = f"{header}.{forged}.{signature}~"
+    response = wallet.respond(created.request_object, credential=tampered)
+    result = usecase.validate_presentation_response(created.request_id, response=response)
+    assert result.status_code == 400
+    assert result.detail == "signature du credential non validee par la chaine x5c"
+
+
+def test_trust_anchor_rejects_status_token_without_x5c() -> None:
+    """La status list doit aussi resoudre x5c ou JWKS : aucun repli silencieux."""
+    pki = generate_credential_pki()
+    fetcher = _StubStatusListFetcher(_status_list_token(generate_key()))
+    usecase = _usecase(
+        credential_trust_anchor_pem=pki.trust_anchor_pem, status_list_fetcher=fetcher
+    )
+    created = usecase.create_presentation_request()
+    wallet = SimulatedWallet()
+    credential = _x5c_credential(wallet, pki, extra_claims={"status": _status_reference()})
+    response = wallet.respond(created.request_object, credential=credential)
+    result = usecase.validate_presentation_response(created.request_id, response=response)
+    assert result.status_code == 400
+    assert result.detail == "x5c absent du status list"
+
+
+def test_invalid_trust_anchor_pem_is_rejected_at_startup() -> None:
+    """Une ancre illisible ou non CA est une erreur de configuration (ValueError)."""
+    with pytest.raises(ValueError, match=r"certificat X.509"):
+        _usecase(credential_trust_anchor_pem="pas-un-certificat")
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    leaf_like = _make_certificate("L", key, issuer_common_name="L", signer_key=key, ca=False)
+    pem = leaf_like.public_bytes(serialization.Encoding.PEM).decode("ascii")
+    with pytest.raises(ValueError, match="BasicConstraints CA"):
+        _usecase(credential_trust_anchor_pem=pem)
+
+
+def test_x5c_path_accepts_multilevel_chain_and_anchor_repetition() -> None:
+    """La validation suit leaf -> intermediaire -> ancre, ancre repetee ou non."""
+    root_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    mid_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    leaf_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    root = _make_certificate("T", root_key, issuer_common_name="T", signer_key=root_key, ca=True)
+    mid = _make_certificate("M", mid_key, issuer_common_name="T", signer_key=root_key, ca=True)
+    leaf = _make_certificate("L", leaf_key, issuer_common_name="M", signer_key=mid_key, ca=False)
+    assert _verify_x5c_path([leaf, mid], root) is leaf
+    assert _verify_x5c_path([leaf, mid, root], root) is leaf
+
+
+def test_x5c_path_rejects_non_ca_intermediate() -> None:
+    """Un certificat final ne peut pas servir d'emetteur intermediaire."""
+    root_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    mid_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    leaf_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    root = _make_certificate("T", root_key, issuer_common_name="T", signer_key=root_key, ca=True)
+    mid = _make_certificate("M", mid_key, issuer_common_name="T", signer_key=root_key, ca=False)
+    leaf = _make_certificate("L", leaf_key, issuer_common_name="M", signer_key=mid_key, ca=False)
+    with pytest.raises(PresentationRejectedError, match="intermediaire de chaine x5c non CA"):
+        _verify_x5c_path([leaf, mid], root)
+
+
+def test_x5c_path_rejects_incoherent_issuer_and_expired_certificate() -> None:
+    """Issuer/sujet incoherent ou certificat hors validite : rejete."""
+    root_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    leaf_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    root = _make_certificate("T", root_key, issuer_common_name="T", signer_key=root_key, ca=True)
+    foreign = _make_certificate(
+        "X", leaf_key, issuer_common_name="X", signer_key=leaf_key, ca=False
+    )
+    with pytest.raises(PresentationRejectedError, match="emitter de la chaine x5c incoherent"):
+        _verify_x5c_path([foreign], root)
+    expired = _make_certificate(
+        "L",
+        leaf_key,
+        issuer_common_name="T",
+        signer_key=root_key,
+        ca=False,
+        valid_until=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    with pytest.raises(PresentationRejectedError, match="hors validite"):
+        _verify_x5c_path([expired], root)
+
+
+def test_x5c_path_rejects_chain_reduced_to_anchor() -> None:
+    """Une chaine reduite a l'ancre seule ne porte aucun certificat leaf."""
+    root_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    root = _make_certificate("T", root_key, issuer_common_name="T", signer_key=root_key, ca=True)
+    with pytest.raises(PresentationRejectedError, match="reduite a l'ancre"):
+        _verify_x5c_path([root], root)
+
+
+def test_load_trust_anchor_returns_none_when_unset() -> None:
+    """Aucune ancre : la resolution x5c reste inactive (mode witness)."""
+    assert _load_trust_anchor("") is None
+    assert _load_trust_anchor("   ") is None
+
+
 def test_unrequested_vct_is_rejected() -> None:
     """Un credential d'un type non demande par la DCQL est refuse."""
     wallet = SimulatedWallet()
@@ -889,6 +1183,25 @@ def test_result_page_reports_outcomes() -> None:
     assert "<dd>https://issuer.example</dd>" in accepted_page
 
     assert usecase.result_page("missing") is None
+
+
+def test_result_page_enforces_session_binding() -> None:
+    """HAIP section 5.1 : la page de resultat exige la session d'initiation."""
+    usecase = _usecase()
+    created = usecase.create_presentation_request(session_sid="sid-initiation")
+    with pytest.raises(SessionMismatchError):
+        usecase.result_page(created.request_id, session_sid="sid-autre")
+    page = usecase.result_page(created.request_id, session_sid="sid-initiation")
+    assert page is not None
+    assert "Presentation refusee" in page
+
+
+def test_result_page_of_server_side_request_ignores_session() -> None:
+    """Initiation sans session (harness, samples, tests) : aucune session de reference."""
+    usecase = _usecase()
+    created = usecase.create_presentation_request()
+    page = usecase.result_page(created.request_id, session_sid="sid-quelconque")
+    assert page is not None
 
 
 def test_pki_is_generated_once_and_shared_with_repository() -> None:

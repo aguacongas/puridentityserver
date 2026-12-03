@@ -194,6 +194,57 @@ def test_issued_sdjwt_carries_x5c_signed_by_credential_pki_leaf() -> None:
     asyncio.run(_task())
 
 
+def test_signed_issuer_metadata_carries_leaf_x5c_chain() -> None:
+    """HAIP section 4.1 : les metadata signees resolvent la cle par ``x5c``.
+
+    Regression issue #324 : avec un depot `credential_pki_path` charge, le
+    JWT ``application/jwt`` est signe par la leaf RSA (RS256) et porte
+    l'en-tete ``x5c`` (leaf seule, ancre exclue, signataire non auto-signe),
+    ``kid`` = SKI de la leaf, sans ``jwk``. Sans depot, la variante ``jwk``
+    de OID4VCI section 12.2.2 reste servie (testotee dans test_oid4vci).
+    """
+    from puridentityserver.infrastructure.credential_pki import (
+        InMemoryCredentialPKIRepository,
+        generate_credential_pki,
+    )
+
+    async def _task() -> None:
+        usecase, _ = await _ready_usecase()
+        repository = InMemoryCredentialPKIRepository()
+        repository.save(generate_credential_pki())
+        usecase_with_pki = OID4VCIIssuerUseCase(
+            issuer=ISSUER,
+            key_manager=usecase._key_manager,  # type: ignore[attr-defined]
+            algorithm=JWTAlgorithm.RS256,
+            token_manager=usecase._token_manager,  # type: ignore[attr-defined]
+            credential_pki_repository=repository,  # type: ignore[arg-type]
+        )
+        token = await usecase_with_pki.signed_issuer_metadata()
+        pki = repository.load()
+        assert pki is not None
+        header = pyjwt.get_unverified_header(token)
+        assert header["typ"] == "openidvci-issuer-metadata+jwt"
+        assert header["alg"] == "RS256"
+        assert header["kid"] == pki.kid
+        assert header["x5c"] == pki.x5c
+        assert "jwk" not in header
+        claims = pyjwt.decode(
+            token,
+            key=pki.leaf_certificate.public_key(),
+            algorithms=["RS256"],
+            options={"verify_aud": False},
+        )
+        assert claims["sub"] == ISSUER
+        assert claims["credential_issuer"] == ISSUER
+        assert "iat" in claims
+        # Ancre hors chaine, signataire non auto-signe (HAIP section 4.1).
+        assert len(header["x5c"]) == 1
+        leaf = x509.load_der_x509_certificate(base64.b64decode(header["x5c"][0]))
+        assert leaf.issuer == pki.root_certificate.subject
+
+    asyncio.run(_task())
+
+
 def test_issued_c_nonce_can_authorize_a_second_request() -> None:
     async def _task() -> None:
         usecase, token = await _ready_usecase()

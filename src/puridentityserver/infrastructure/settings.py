@@ -492,6 +492,14 @@ class Settings(BaseSettings):
     # InvalidCredentialSignature du plan de certification passe alors en
     # REVIEW au lieu de PASSED).
     oid4vp_credential_jwks: Annotated[tuple[dict[str, object], ...], NoDecode] = ()
+    # `oid4vp_credential_trust_anchor_pem` : PEM de l'ancre de confiance
+    # (certificat X.509 racine) servant a resoudre la chaine ``x5c`` du
+    # credential presente (HAIP section 6.1.1) — repli apres le JWKS, et
+    # chemin unique quand `oid4vp_credential_jwks` est vide ; l'ancre sert
+    # aussi a publier `trusted_authorities` (aki) dans la DCQL query de
+    # defaut (HAIP section 5 / OID4VP section 6.1.1.1). Vide = resolution
+    # X.509 non active (comportement Witness inchange).
+    oid4vp_credential_trust_anchor_pem: str = ""
     # `oid4vp_status_list_allow_local_targets` : ouvre le fetch de la status
     # list (draft-ietf-oauth-status-list) aux destinations loopback ou privees.
     # Le harness de certification heberge la status list sur
