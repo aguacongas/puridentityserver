@@ -180,11 +180,12 @@ sudo certbot certonly --standalone --key-type rsa \
 
 ## 5. nginx.conf (prêt à coller)
 
-Fichier complet : [`certification/proxy/nginx-oracle.conf`](../certification/proxy/nginx-oracle.conf). À copier dans `/etc/nginx/conf.d/puridentity.conf` (ou `/etc/nginx/sites-available/` + symlink selon la distro), en remplaçant `{HOSTNAME}` par le sous-domaine DuckDNS.
+Fichier complet : [`certification/proxy/nginx-oracle.conf`](../certification/proxy/nginx-oracle.conf). À copier dans `/etc/nginx/conf.d/puridentity.conf` (ou `/etc/nginx/sites-available/` + symlink selon la distro), en remplaçant `{HOSTNAME}` par le sous-domaine DuckDNS **et** `{PROXY_SECRET}` par le secret partagé proxy ↔ OP (`PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET` côté Render — même valeur des deux côtés, issue #320).
 
 Points clés (identiques au proxy local de certification) :
 - `ssl_verify_client optional_no_ca` : demande le cert au handshake **sans bloquer** les navigateurs de la suite (`/authorize` sans cert) ; accepte les certs auto-signés de la suite.
 - Transfert du PEM via `X-SSL-Client-Cert` (URL-encodé, `%0A`) — l'OP normalise dans `infrastructure/client_tls.py` (`_normalize_header_value`).
+- Secret partagé `X-Proxy-Secret` : l'OP n'en croit les en-têtes de certificat qu'en sa présence (fail-closed, CWE-290 / issue #320) — un appel direct à l'origin Render sans passer par ce proxy ne peut donc pas forger `X-SSL-Client-Cert`.
 - TLS 1.2/1.3 limité aux suites ECDHE (secret perfect forward) : toute suite RSA sans PFS fait échouer `DisallowInsecureCipher` (FAPI1) — même `ssl_ciphers` que `certification/local/nginx-mtls.conf`.
 - Buffers de requête **et** de réponse à 32k (`client_header_buffer_size`, `large_client_header_buffers 4 32k`, `proxy_buffer(s)`) : la trust chain du plan `federation` pèse ~9 Ko dans la query de `/authorize` — au-delà du défaut nginx (4 × 8k), le module `with-jar-and-get-and-trust-chain` reçoit un **414** et `…-post-and-trust-chain` un **502** (les deux étaient `INTERRUPTED` avant ces réglages).
 - `trust_proxy_headers = true` côté OP (déjà activé dans `config.render.toml`) pour reconstruire l'URL publique (claim `htu` DPoP, RFC 9449 §4.3).
@@ -192,8 +193,24 @@ Points clés (identiques au proxy local de certification) :
 ```bash
 sudo cp certification/proxy/nginx-oracle.conf /etc/nginx/conf.d/puridentity.conf
 sudo sed -i 's/{HOSTNAME}/puridentity-op-cert.duckdns.org/g' /etc/nginx/conf.d/puridentity.conf
+# Secret partage proxy <-> OP (issue #320) : genere une fois, conserve sur la
+# VM, et reporte tel quel dans la variable d'environnement Render
+# PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET.
+# Idempotent : ne regenere jamais un secret deja en place (regenerer casserait
+# la paire proxy <-> OP).
+[ -s /etc/nginx/puridentity-proxy-secret ] || \
+    openssl rand -hex 24 | sudo tee /etc/nginx/puridentity-proxy-secret >/dev/null
+sudo chmod 600 /etc/nginx/puridentity-proxy-secret
+sudo sed -i "s|{PROXY_SECRET}|$(sudo cat /etc/nginx/puridentity-proxy-secret)|g" /etc/nginx/conf.d/puridentity.conf
 sudo nginx -t && sudo systemctl reload nginx
 ```
+
+> Attention : la valeur écrite dans `/etc/nginx/puridentity-proxy-secret` doit
+> être **reportée telle quelle** dans la variable d'environnement
+> `PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET` du service Render
+> (dashboard → Environment), puis redéployée — sans quoi l'OP ignore les
+> en-têtes de certificat (fail-closed) et les modules mTLS échouent. Conserver
+> ce fichier pour tout rechargement ultérieur (le regénérer casserait la paire).
 
 ## 5bis. Notes Oracle Linux 9 (SELinux / firewalld)
 

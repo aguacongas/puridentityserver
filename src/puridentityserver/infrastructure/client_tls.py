@@ -16,12 +16,20 @@ renseignés par ``Settings.client_certificate_header`` /
 plateforme de terminaison. Valeur du port PEM : elle est dé-URL encodée
 si besoin (les proxies peuvent encoder les sauts de ligne en ``%0A``).
 
+Les en-têtes ne sont crus qu'avec le **secret partagé proxy ↔ OP**
+(``X-Proxy-Secret``, CWE-290 / issue #320) : un appel direct à l'origin,
+qui contourne le proxy de terminaison, peut forger ces en-têtes et se
+faire passer pour n'importe quel client ``tls_client_auth``. Sans secret
+configuré, les en-têtes sont ignorés (fail-closed) — seules les
+connexions TLS terminées par le serveur lui-même restent acceptées.
+
 Le résultat normalisé (``ClientCertificate``, domaine) permet ensuite au
 token endpoint de comparer le certificat au lien enregistré pour le client.
 """
 
 from __future__ import annotations
 
+import hmac
 import re
 from dataclasses import dataclass
 from ssl import SSLSocket
@@ -33,6 +41,10 @@ from fastapi import Request
 
 from puridentityserver.domain.authorization import ClientCertificate
 
+#: En-tête portant le secret partagé proxy ↔ OP — nom fixe (seule la
+#: valeur est configurée, via ``Settings.client_certificate_proxy_secret``).
+PROXY_SECRET_HEADER = "X-Proxy-Secret"  # ruff: ignore[hardcoded-password-string] - nom d'en-tête HTTP, pas un secret
+
 
 @dataclass(frozen=True, slots=True)
 class ClientCertificateHeaderNames:
@@ -40,11 +52,15 @@ class ClientCertificateHeaderNames:
 
     ``certificate`` reçoit le PEM du certificat client (éventuellement
     URL-encodé) ; ``subject_dn`` reçoit le sujet RFC 4514 (repli quand le
-    PEM n'est pas transmis, ex. ``tls_client_auth`` par sujet).
+    PEM n'est pas transmis, ex. ``tls_client_auth`` par sujet) ;
+    ``proxy_secret`` porte le secret partagé avec le proxy attendu dans
+    ``PROXY_SECRET_HEADER`` (vide = en-têtes ignorés, fail-closed —
+    issue #320).
     """
 
     certificate: str = "X-SSL-Client-Cert"
     subject_dn: str = "X-SSL-Client-S-DN"
+    proxy_secret: str = ""
 
 
 #: Noms d'en-têtes par défaut (nginx / déploiements existants).
@@ -55,12 +71,20 @@ def extract_client_certificate(
     request: Request,
     header_names: ClientCertificateHeaderNames = DEFAULT_CLIENT_CERTIFICATE_HEADERS,
 ) -> ClientCertificate:
-    """Extrait le certificat client de la requête (contexte TLS puis en-têtes)."""
+    """Extrait le certificat client de la requête (contexte TLS puis en-têtes).
+
+    Le contexte TLS du serveur est toujours cru ; les en-têtes de proxy ne
+    le sont qu'en présence du secret partagé ``X-Proxy-Secret``
+    (``header_names.proxy_secret``, fail-closed — issue #320).
+    """
     ssl_object = getattr(request, "scope", {}).get("ssl_object")
     if isinstance(ssl_object, SSLSocket):
         der = ssl_object.getpeercert(binary_form=True)
         if der:
             return _from_der(der)
+
+    if not _proxy_secret_matches(request, header_names):
+        return ClientCertificate()
 
     der = _der_from_headers(request, header_names)
     if der is not None:
@@ -70,6 +94,20 @@ def extract_client_certificate(
     if subject_dn:
         return ClientCertificate(der=None, subject_dn=_normalize_header_value(subject_dn))
     return ClientCertificate()
+
+
+def _proxy_secret_matches(request: Request, header_names: ClientCertificateHeaderNames) -> bool:
+    """Vérifie le secret partagé proxy ↔ OP (``X-Proxy-Secret``).
+
+    Sans secret configuré (``proxy_secret`` vide), les en-têtes sont
+    **ignorés** : un appel direct à l'origin ne peut pas se faire passer
+    pour le proxy de terminaison TLS (CWE-290, issue #320). Comparaison à
+    temps constant pour ne pas dériver l'information par timing.
+    """
+    if not header_names.proxy_secret:
+        return False
+    provided = request.headers.get(PROXY_SECRET_HEADER, "")
+    return bool(provided) and hmac.compare_digest(provided, header_names.proxy_secret)
 
 
 def _normalize_header_value(value: str) -> str:

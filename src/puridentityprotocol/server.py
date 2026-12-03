@@ -509,6 +509,7 @@ class ProtocolDependencies:
         self.client_certificate_headers = ClientCertificateHeaderNames(
             certificate=settings.client_certificate_header,
             subject_dn=settings.client_certificate_dn_header,
+            proxy_secret=settings.client_certificate_proxy_secret,
         )
         self.bearer_verifier = build_bearer_verifier(settings, self.token_manager)
         self.dpop_validator = PyJWTDpopProofValidator(stores.dpop_replay)

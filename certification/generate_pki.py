@@ -14,10 +14,10 @@ Trois familles de fichiers JSON (PEM) sont produits dans ``certification/pki/`` 
   ``oid4vci.json`` et est rechargee au boot par ``credential_pki_path`` ;
 - ``fapi2-client.json`` / ``fapi2-client2.json`` : les paires cle/certificat
   self-signed des clients mTLS des plans ``fapi2`` et
-  ``fapi2-message-signing`` (issue #318) - le sujet de chaque certificat est
-  le ``tls_client_auth_subject_dn`` du seed correspondant de
-  ``config.render.toml`` (l'OP compare le sujet RFC 4514 recu par le proxy,
-  ``verify_tls_client_certificate``).
+  ``fapi2-message-signing`` (issue #318) - l'empreinte ``certificate_hash``
+  de chaque certificat est le ``tls_client_certificate_hash`` du seed
+  correspondant de ``config.render.toml`` (RFC 8705 s2.1.2 : l'OP lie le
+  jeton au certificat exact, ``verify_tls_client_certificate``, issue #320).
 
 Les PEM affiches sur stdout servent a alimenter les plans (champs
 ``credential.trust_anchor_pem`` / ``credential.status_list_trust_anchor_pem``
@@ -51,6 +51,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from puridentityserver.domain.authorization import der_certificate_hash
 from puridentityserver.infrastructure.credential_pki import (
     FileCredentialPKIRepository,
     generate_credential_pki,
@@ -64,8 +65,10 @@ from puridentityserver.infrastructure.mdoc_storage import FileMdocPKIRepository
 MDOC_IACA_CONTACT = "https://op.puridentityserver.example.org"
 
 #: Clients mTLS des plans fapi2 (issue #318) : ``(fichier pki, sujet CN)`` -
-#: le sujet CN est aussi le ``tls_client_auth_subject_dn`` du seed du client
-#: dans ``config.render.toml`` (meme valeur en un seul bloc RFC 4514).
+#: le sujet CN est le ``CN`` des certificats auto-signes, et l'empreinte
+#: ``certificate_hash`` produite ici est le ``tls_client_certificate_hash``
+#: du seed correspondant dans ``config.render.toml`` (RFC 8705 s2.1.2 :
+#: liaison au certificat exact, plus qu'au sujet DN - issue #320).
 FAPI2_CLIENTS = (
     ("fapi2-client", "puridentityserver-fapi2-client"),
     ("fapi2-client2", "puridentityserver-fapi2-client2"),
@@ -127,6 +130,17 @@ def _generate_client_certificate(common_name: str) -> tuple[str, str]:
     return key_pem, certificate_pem
 
 
+def _certificate_hash(certificate_pem: str) -> str:
+    """Empreinte base64url(SHA-256(DER)) d'un certificat PEM (RFC 8705 s2.1.2).
+
+    Meme algorithme que ``der_certificate_hash`` cote OP : c'est la valeur
+    du ``tls_client_certificate_hash`` du seed (issue #320).
+    """
+    certificate = x509.load_pem_x509_certificate(certificate_pem.encode("ascii"))
+    der = certificate.public_bytes(Encoding.DER)
+    return der_certificate_hash(der)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Genere les PKI de certification absentes et affiche leurs PEM.
 
@@ -175,9 +189,15 @@ def main(argv: list[str] | None = None) -> int:
         raw = client_path.read_text(encoding="utf-8") if client_path.exists() else None
         if raw is None or args.force:
             key_pem, certificate_pem = _generate_client_certificate(common_name)
+            certificate_hash = _certificate_hash(certificate_pem)
             client_path.write_text(
                 json.dumps(
-                    {"common_name": common_name, "cert": certificate_pem, "key": key_pem},
+                    {
+                        "common_name": common_name,
+                        "cert": certificate_pem,
+                        "key": key_pem,
+                        "certificate_hash": certificate_hash,
+                    },
                     indent=2,
                 )
                 + "\n",
@@ -188,6 +208,23 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Certificat client mTLS deja present : {client_path}", file=sys.stderr)
             payload = json.loads(raw)
             key_pem, certificate_pem = str(payload["key"]), str(payload["cert"])
+            # Migration idempotente (issue #320) : ajoute l'empreinte aux
+            # fichiers generes avant l'existence du champ, sans regenerer le
+            # certificat (il figure dans les plans et doit rester stable).
+            certificate_hash = str(payload.get("certificate_hash") or "")
+            if not certificate_hash:
+                certificate_hash = _certificate_hash(certificate_pem)
+                payload["certificate_hash"] = certificate_hash
+                client_path.write_text(
+                    json.dumps(payload, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                print(
+                    f"Empreinte tls_client_certificate_hash ajoutee : {client_path}",
+                    file=sys.stderr,
+                )
+        print(f"tls_client_certificate_hash du seed {stem} dans config.render.toml :")
+        print(certificate_hash)
         print(f"bloc client.mtls du plan pour {stem} :")
         print(json.dumps({"cert": certificate_pem, "key": key_pem}, indent=2))
 

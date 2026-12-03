@@ -316,11 +316,12 @@ redirect_uris = [
 ]
 scopes = "openid profile offline_access"
 client_type = "confidential"
-# mTLS (RFC 8705 s2, issue #318) : sujet du certificat client des plans fapi2
-# (certificat de certification/pki/fapi2-client.json, injecte dans les plans) -
-# l'OP compare le sujet RFC 4514 recu du proxy (X-SSL-Client-S-DN).
+# mTLS (RFC 8705 s2, issue #318) : liaison au certificat client exact des
+# plans fapi2 (empreinte de certification/pki/fapi2-client.json, injecte
+# dans les plans) - RFC 8705 s2.1.2 : l'OP compare l'empreinte du PEM
+# recu du proxy (X-SSL-Client-Cert), plus qu'un simple sujet DN (issue #320).
 token_endpoint_auth_method = "tls_client_auth"
-tls_client_auth_subject_dn = "CN=puridentityserver-fapi2-client"
+tls_client_certificate_hash = "L5PFevAi9NzWEXXnn-QVYDqXgPrSPfay_nZISZx_ceY"
 fapi2_enabled = true
 require_consent = true
 require_dpop = true
@@ -337,10 +338,11 @@ redirect_uris = [
 ]
 scopes = "openid profile offline_access"
 client_type = "confidential"
-# mTLS (RFC 8705 s2, issue #318) : meme motif que le client principal, sujet
-# du certificat de certification/pki/fapi2-client2.json.
+# mTLS (RFC 8705 s2, issue #318) : meme motif que le client principal,
+# empreinte du certificat de certification/pki/fapi2-client2.json
+# (RFC 8705 s2.1.2, issue #320).
 token_endpoint_auth_method = "tls_client_auth"
-tls_client_auth_subject_dn = "CN=puridentityserver-fapi2-client2"
+tls_client_certificate_hash = "rXmTjpjspTwrXNoS6XSVV3RD275jn4gnCTN91HShvNo"
 fapi2_enabled = true
 require_consent = true
 require_dpop = true

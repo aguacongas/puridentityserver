@@ -712,6 +712,20 @@ class Settings(BaseSettings):
     client_certificate_header: str = "X-SSL-Client-Cert"
     client_certificate_dn_header: str = "X-SSL-Client-S-DN"
 
+    # Secret partagé proxy <-> OP (CWE-290, issue #320) : les en-têtes de
+    # certificat ci-dessus ne sont crus que si la requête porte aussi
+    # l'en-tête `X-Proxy-Secret` contenant cette valeur (comparaison à temps
+    # constant) — un appel direct à l'origin, qui contourne le proxy de
+    # terminaison TLS, ne peut donc pas se faire passer pour un client
+    # `tls_client_auth`. Fail-closed : sans secret configuré, les en-têtes
+    # sont **ignorés** et seules les connexions TLS terminées par le serveur
+    # lui-même (ssl_object) sont acceptées. Ne jamais écrire de valeur en
+    # clair dans un fichier committé : passer par l'environnement
+    # (`PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET`, prioritaire sur
+    # le TOML) — le proxy doit envoyer la même valeur (nginx
+    # `proxy_set_header X-Proxy-Secret …`).
+    client_certificate_proxy_secret: str = ""
+
     # Authentification à l'endpoint /authorize.
     # `require_login = false` (défaut de démo) : l'utilisateur non connecté est
     # autorisé avec un `subject` vide (spike de développement). `true` : la

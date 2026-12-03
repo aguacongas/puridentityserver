@@ -19,7 +19,11 @@ Particularités de ce sample :
   Transform Rules RFC 9440, nginx, Envoy, HAProxy…) sans toucher au
   code ;
 - le PEM est envoyé au format `\n`-échappé, comme un proxy l'envoie
-  réellement dans un en-tête HTTP (le serveur normalise).
+  réellement dans un en-tête HTTP (le serveur normalise) ;
+- les en-têtes de certificat sont accompagnés du **secret partagé
+  proxy ↔ OP** `X-Proxy-Secret` (`client_certificate_proxy_secret`,
+  CWE-290 / issue #320) : sans lui, l'OP ignore tout en-tête de
+  certificat (fail-closed) — voir plus bas.
 
 Le scénario vérifie :
 
@@ -72,7 +76,18 @@ dans `config.toml` (ou variables d'environnement
 [settings]
 client_certificate_header = "X-SSL-Client-Cert"   # PEM du certificat
 client_certificate_dn_header = "X-SSL-Client-S-DN" # sujet RFC 4514 (repli)
+client_certificate_proxy_secret = "un-secret-long-au-moins-32-caracteres"
 ```
+
+Le secret partagé (`PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET`)
+protège contre le spoofing des en-têtes (CWE-290, issue #320) : un
+appel direct à l'origin, qui contourne le proxy, peut forger
+`X-SSL-Client-Cert` et se faire passer pour n'importe quel client
+`tls_client_auth`. L'OP n'en croit les en-têtes qu'en présence de
+`X-Proxy-Secret` portant la même valeur (comparaison à temps constant) ;
+**sans secret configuré, les en-têtes sont ignorés** (fail-closed).
+Le contexte TLS terminé par le serveur lui-même reste accepté sans
+secret. Le secret doit être identique de part et d'autre du proxy.
 
 Exemple Cloudflare (Transform Rules RFC 9440) : activer mTLS sur le
 hostname, puis poser `cf.tls_client_auth.cert` dans
@@ -80,6 +95,7 @@ hostname, puis poser `cf.tls_client_auth.cert` dans
 
 ```nginx
 proxy_set_header X-SSL-Client-Cert $ssl_client_cert;
+proxy_set_header X-Proxy-Secret "__PROXY_SECRET__";
 ```
 
 Quand le serveur reçoit directement la connexion TLS (sans proxy),
