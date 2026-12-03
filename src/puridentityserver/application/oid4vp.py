@@ -684,7 +684,7 @@ class OID4VPVerifierUseCase:
         if self._trust_anchor is None:
             return
         try:
-            header = pyjwt.get_unverified_header(issuer_jwt)
+            header = pyjwt.get_unverified_header(issuer_jwt)  # NOSONAR(S5659) — en-tête lu pour x5c
         except pyjwt.PyJWTError as exc:
             raise PresentationRejectedError(f"{label} illisible") from exc
         leaf = _verify_x5c_path(_x5c_chain(header, label=label), self._trust_anchor)
