@@ -45,11 +45,21 @@ L emetteur peut servir ses metadonnees signees en envoyant :
     GET /.well-known/openid-credential-issuer
     Accept: application/jwt
 
-La reponse est un JWT signe avec la cle active de l OP (media type application/jwt),
-typ openidvci-issuer-metadata+jwt, la cle publique dans l entete JOSE (jwk),
-les claims sub et iat requis et tous les parametres de metadonnees au
-premier niveau. Par defaut (pas d entete Accept: application/jwt), la
-reponse reste en application/json non signe.
+La reponse est un JWT signe (media type application/jwt), typ
+openidvci-issuer-metadata+jwt, les claims sub et iat requis et tous les
+parametres de metadonnees au premier niveau. La resolution de la cle
+depend du reglage `credential_pki_path` (HAIP s4.1, issue #324) :
+
+- **PKI d emission chargee** : la leaf RSA signe en RS256 (alg epingle) et
+  l entete porte `x5c` (leaf seule, base64 standard, ancre exclue, signataire
+  non auto-signe) avec `kid` = b64u(SKI de la leaf) : la resolution de la
+  cle passe par la chaine X.509 ;
+- **sans depot** (developpement) : la cle active de l OP signe et sa cle
+  publique est embarquee dans l en-tete JOSE (`jwk`), variante autorisee par
+  OID4VCI s12.2.2.
+
+Par defaut (pas d entete Accept: application/jwt), la reponse reste en
+application/json non signe.
 
 ## Emission par lot (batch) (OID4VCI 1.0)
 

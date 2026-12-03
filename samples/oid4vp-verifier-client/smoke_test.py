@@ -3,28 +3,35 @@ r"""Smoke test du verifier OpenID4VP 1.0 (issue #224).
 Smoke test du sample ``oid4vp-verifier-client``.
 
 Lance un serveur PurIdentityServer dédié (port 8127, configuration générée
-par ``smoke_common.py`` : ``oid4vp_enabled = true`` et
+par ``smoke_common.py`` : ``oid4vp_enabled = true``,
 ``oid4vp_credential_jwks`` alimenté avec la clé publique générée au démarrage
 de ce test — le contrôle de signature du credential n'est donc pas escamoté
-en mode witness) puis joue le round-trip wallet complet en ``direct_post.jwt`` :
+en mode witness — et ``oid4vp_credential_trust_anchor_pem`` posé sur la
+racine d'une PKI d'émission générée au démarrage, issue #324) puis joue le
+round-trip wallet complet en ``direct_post.jwt`` :
 
 1. ``POST /oid4vp/presentation_requests`` -> 201 : ``client_id``
    ``x509_hash:``, ``nonce``, ``request_uri`` et request object signé
    ``oauth-authz-req+jwt`` ;
 2. ``GET /oid4vp/request_uri/{request_id}`` -> 200
    ``application/oauth-authz-req+jwt`` portant ``aud =
-   https://self-issued.me/v2``, la requête DCQL PID et le ``client_metadata``
-   (clé de chiffrement éphémère ECDH-ES) ;
+   https://self-issued.me/v2``, la requête DCQL PID enrichie de
+   ``trusted_authorities`` (aki de l'ancre configurée) et le
+   ``client_metadata`` (clé de chiffrement éphémère ECDH-ES) ;
 3. ``POST /oid4vp/request_uri/{request_id}`` avec ``wallet_nonce`` -> request
    object re-signé portant ce claim (OID4VP 1.0 Final §5.10,
    ``request_uri_method = post``) ;
 4. ``POST /oid4vp/vp_response/{request_id}`` avec le JWE ``ECDH-ES``/
    ``A128GCM`` du wallet (credential SD-JWT signé + kb-jwt lié au nonce) ->
-   200 ``{"redirect_uri": ...}`` ;
+   200 ``{"redirect_uri": ...}`` (signature appariée au JWKS) ;
 5. ``GET <redirect_uri>`` -> page ``Presentation acceptee`` listant les
    claims du credential présenté (issue #302) ;
-6. contre-épreuve : credential signé par une clé étrangère -> 400
-   « signature du credential non appariee au JWKS de confiance ».
+6. contre-épreuve : credential signé par une clé étrangère **sans** ``x5c``
+   -> 400 « x5c absent du credential » (le repli X.509 est exigé par
+   l'ancre configurée) ;
+7. contre-épreuve positive : credential signé par la leaf de la PKI avec
+   ``x5c`` -> 200 : la chaîne résout jusqu'à l'ancre même sans appariement
+   au JWKS (HAIP §4.1 / §6.1.1, issue #324).
 
 Usage (depuis n'importe où dans le dépôt) :
 
@@ -43,9 +50,14 @@ from typing import Any
 
 import httpx
 import jwt as pyjwt
+from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from puridentityserver.domain.jwe import JWEEncryptionMethod
+from puridentityserver.infrastructure.credential_pki import (
+    CredentialPKI,
+    generate_credential_pki,
+)
 from puridentityserver.infrastructure.jwe import (
     b64u,
     ec_jwk,
@@ -92,7 +104,8 @@ def _credential_jwks(issuer_key: ec.EllipticCurvePrivateKey) -> dict[str, Any]:
 def _presented_credential(
     holder_key: ec.EllipticCurvePrivateKey,
     *,
-    issuer_key: ec.EllipticCurvePrivateKey,
+    issuer_key: ec.EllipticCurvePrivateKey | None = None,
+    pki: CredentialPKI | None = None,
     nonce: str,
     client_id: str,
 ) -> str:
@@ -100,8 +113,11 @@ def _presented_credential(
 
     Args:
         holder_key: clé du détenteur, référence ``cnf.jwk`` du credential.
-        issuer_key: clé qui signe le credential (clé étrangère pour la
-            contre-épreuve de signature).
+        issuer_key: clé EC qui signe le credential sans ``x5c`` (clé étrangère
+            pour la contre-épreuve de signature) ; exigée sauf en variante ``pki``.
+        pki: PKI d'émission dont la leaf RSA signe le credential avec l'en-tête
+            ``x5c`` (variante HAIP §4.1, issue #324) ; à défaut, signature
+            ``ES256`` sans ``x5c``.
         nonce: nonce du request object à reprendre dans le kb-jwt.
         client_id: audience du kb-jwt (``client_id`` ``x509_hash:``).
 
@@ -109,19 +125,29 @@ def _presented_credential(
         La chaîne ``credential~disclosure~kb-jwt`` postée dans le ``vp_token``.
     """
     now = int(time.time())
-    credential = pyjwt.encode(
-        {
-            "iss": "https://issuer.example",
-            "sub": "alice",
-            "iat": now,
-            "exp": now + 600,
-            "vct": _VCT,
-            "cnf": {"jwk": ec_jwk(holder_key.public_key())},
-        },
-        issuer_key,
-        algorithm="ES256",
-        headers={"typ": "dc+sd-jwt", "kid": _CREDENTIAL_KID},
-    )
+    payload = {
+        "iss": "https://issuer.example",
+        "sub": "alice",
+        "iat": now,
+        "exp": now + 600,
+        "vct": _VCT,
+        "cnf": {"jwk": ec_jwk(holder_key.public_key())},
+    }
+    if pki is not None:
+        credential = pyjwt.encode(
+            payload,
+            pki.leaf_private_key,
+            algorithm="RS256",
+            headers={"typ": "dc+sd-jwt", "kid": pki.kid, "x5c": pki.x5c},
+        )
+    else:
+        assert issuer_key is not None, "issuer_key exigee sans pki"
+        credential = pyjwt.encode(
+            payload,
+            issuer_key,
+            algorithm="ES256",
+            headers={"typ": "dc+sd-jwt", "kid": _CREDENTIAL_KID},
+        )
     disclosure = b64u(
         json.dumps(
             [b64u(secrets.token_bytes(16)), "given_name", "Alice"], separators=(",", ":")
@@ -204,10 +230,11 @@ def _happy_flow(
     http: httpx.Client,
     holder_key: ec.EllipticCurvePrivateKey,
     issuer_key: ec.EllipticCurvePrivateKey,
+    pki: CredentialPKI,
 ) -> None:
     """Joue les étapes 1 à 5 : demande, request_uri, réponse acceptée, page."""
     created = _create_request(http)
-    print("  [1/6] POST /oid4vp/presentation_requests -> 201 (client_id x509_hash, nonce) OK")
+    print("  [1/7] POST /oid4vp/presentation_requests -> 201 (client_id x509_hash, nonce) OK")
 
     request_object = _fetch_request_object(http, created["request_id"])
     header = pyjwt.get_unverified_header(request_object)
@@ -221,14 +248,22 @@ def _happy_flow(
     assert metadata["jwks"]["keys"][0]["alg"] == "ECDH-ES", metadata
     query = claims["dcql_query"]["credentials"][0]
     assert query["format"] == "dc+sd-jwt" and query["meta"]["vct_values"] == [_VCT], query
-    print("  [2/6] GET request_uri -> oauth-authz-req+jwt (aud SIOP, DCQL, client_metadata) OK")
+    # HAIP §5 / OID4VP §6.1.1.1 : l'ancre configurée publie son aki (b64u du SKI).
+    ski = pki.root_certificate.extensions.get_extension_for_class(
+        x509.SubjectKeyIdentifier
+    ).value.digest
+    assert query.get("trusted_authorities") == [{"type": "aki", "values": [b64u(ski)]}], query
+    print(
+        "  [2/7] GET request_uri -> oauth-authz-req+jwt "
+        "(aud SIOP, DCQL + trusted_authorities, client_metadata) OK"
+    )
 
     wallet_nonce = b64u(secrets.token_bytes(16))
     reissued = _fetch_request_object(http, created["request_id"], wallet_nonce=wallet_nonce)
     reissued_claims = pyjwt.decode(reissued, options={"verify_signature": False})
     assert reissued_claims.get("wallet_nonce") == wallet_nonce, reissued_claims
     assert reissued_claims["nonce"] == created["nonce"], reissued_claims
-    print("  [3/6] POST request_uri (wallet_nonce) -> request object re-signé OK")
+    print("  [3/7] POST request_uri (wallet_nonce) -> request object re-signé OK")
 
     presented = _presented_credential(
         holder_key,
@@ -240,18 +275,18 @@ def _happy_flow(
     assert verdict.status_code == 200, verdict.text
     redirect_uri = verdict.json()["redirect_uri"]
     assert redirect_uri.endswith(f"/oid4vp/result/{created['request_id']}"), redirect_uri
-    print("  [4/6] POST vp_response (JWE ECDH-ES) -> 200 redirect_uri OK")
+    print("  [4/7] POST vp_response (JWE ECDH-ES, JWKS apparié) -> 200 redirect_uri OK")
 
     page = http.get(redirect_uri)
     assert page.status_code == 200, page.text
     assert "<h1>Presentation acceptee</h1>" in page.text, page.text
     # Les claims du credential présenté sont listés sur la page (issue #302).
     assert f"<dd>{_VCT}</dd>" in page.text, page.text
-    print("  [5/6] GET redirect_uri -> page « Presentation acceptee » + claims OK")
+    print("  [5/7] GET redirect_uri -> page « Presentation acceptee » + claims OK")
 
 
 def _rejection(http: httpx.Client, holder_key: ec.EllipticCurvePrivateKey) -> None:
-    """Joue l'étape 6 : credential signé hors JWKS de confiance -> 400."""
+    """Joue l'étape 6 : credential hors JWKS et sans x5c -> 400 (repli exigé)."""
     created = _create_request(http)
     request_object = _fetch_request_object(http, created["request_id"])
     foreign_key = ec.generate_private_key(ec.SECP256R1())
@@ -267,21 +302,44 @@ def _rejection(http: httpx.Client, holder_key: ec.EllipticCurvePrivateKey) -> No
     assert verdict.status_code == 400, verdict.text
     body = verdict.json()
     assert body["error"] == "invalid_request", body
-    assert "signature du credential non appariee" in body["error_description"], body
-    print("  [6/6] credential hors JWKS -> 400 « signature non appariee » OK")
+    assert "x5c absent du credential" in body["error_description"], body
+    print("  [6/7] credential hors JWKS sans x5c -> 400 « x5c absent » OK")
 
 
-def _run_scenario(issuer_key: ec.EllipticCurvePrivateKey) -> None:
-    """Joue le round-trip verifier OpenID4VP (6 étapes) de bout en bout.
+def _x5c_fallback(
+    http: httpx.Client,
+    holder_key: ec.EllipticCurvePrivateKey,
+    pki: CredentialPKI,
+) -> None:
+    """Joue l'étape 7 : credential signé par la leaf, chaîne résolue à l'ancre."""
+    created = _create_request(http)
+    request_object = _fetch_request_object(http, created["request_id"])
+    presented = _presented_credential(
+        holder_key,
+        pki=pki,
+        nonce=created["nonce"],
+        client_id=created["client_id"],
+    )
+    verdict = _post_response(
+        http, created["request_id"], _encrypt_response(request_object, presented)
+    )
+    assert verdict.status_code == 200, verdict.text
+    print("  [7/7] credential x5c (leaf hors JWKS) -> 200 par résolution à l'ancre OK")
+
+
+def _run_scenario(issuer_key: ec.EllipticCurvePrivateKey, pki: CredentialPKI) -> None:
+    """Joue le round-trip verifier OpenID4VP (7 étapes) de bout en bout.
 
     Args:
         issuer_key: clé qui signe les credentials (celle du JWKS de confiance
-            configuré sur l'OP ; l'étape 6 la contourne volontairement).
+            configuré sur l'OP ; l'étapes 6 et 7 s'en écartent).
+        pki: PKI d'émission dont la leaf signe le credential de l'étape 7.
     """
     holder_key = ec.generate_private_key(ec.SECP256R1())
     with httpx.Client(timeout=_HTTP_TIMEOUT) as http:
-        _happy_flow(http, holder_key, issuer_key)
+        _happy_flow(http, holder_key, issuer_key, pki)
         _rejection(http, holder_key)
+        _x5c_fallback(http, holder_key, pki)
     print()
 
 
@@ -289,9 +347,11 @@ def main() -> None:
     """Lance le serveur de test (config spécifique) puis le scénario, et tout termine."""
     started_at = time.monotonic()
     issuer_key = ec.generate_private_key(ec.SECP256R1())
+    pki = generate_credential_pki()
     extra_settings = {
         "oid4vp_enabled": True,
         "oid4vp_credential_jwks": json.dumps(_credential_jwks(issuer_key)),
+        "oid4vp_credential_trust_anchor_pem": pki.trust_anchor_pem,
     }
     with (
         watchdog(_DEADLINE),
@@ -305,7 +365,7 @@ def main() -> None:
             f"\nScénario OpenID4VP verifier (direct_post.jwt, "
             f"port {SERVER_PORT}, deadline={_DEADLINE}s)..."
         )
-        _run_scenario(issuer_key)
+        _run_scenario(issuer_key, pki)
         print(f"=== SCÉNARIO OK en {time.monotonic() - started_at:.1f}s ===")
 
 

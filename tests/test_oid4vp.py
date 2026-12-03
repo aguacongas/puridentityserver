@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import jwt as pyjwt
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from oid4vp_wallet import SimulatedWallet
@@ -235,6 +238,39 @@ def test_result_page_unknown_request_is_404() -> None:
     client = _client(_usecase())
     response = client.get("/oid4vp/result/missing")
     assert response.status_code == 404
+
+
+def test_result_page_rejects_foreign_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HAIP section 5.1 : 403 si la visite ne porte pas la session d'initiation."""
+    from puridentityserver.interfaces.api import oid4vp as oid4vp_routes
+
+    sids = iter(("sid-initiation", "sid-autre"))
+
+    async def _sid(request: object) -> str:
+        await asyncio.sleep(0)
+        return next(sids)
+
+    monkeypatch.setattr(oid4vp_routes, "session_sid", _sid)
+    client = _client(_usecase())
+    created = client.post("/oid4vp/presentation_requests", json={}).json()
+    page = client.get(f"/oid4vp/result/{created['request_id']}")
+    assert page.status_code == 403
+    assert "Acces refuse" in page.text
+
+
+def test_result_page_accepts_initiation_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """La visite avec la session d'initiation sert la page (200)."""
+    from puridentityserver.interfaces.api import oid4vp as oid4vp_routes
+
+    async def _sid(request: object) -> str:
+        await asyncio.sleep(0)
+        return "sid-partout"
+
+    monkeypatch.setattr(oid4vp_routes, "session_sid", _sid)
+    client = _client(_usecase())
+    created = client.post("/oid4vp/presentation_requests", json={}).json()
+    page = client.get(f"/oid4vp/result/{created['request_id']}")
+    assert page.status_code == 200
 
 
 def _claims(document: str) -> dict[str, object]:

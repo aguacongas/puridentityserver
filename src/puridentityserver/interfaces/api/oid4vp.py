@@ -22,7 +22,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from puridentityserver.application.oid4vp import (
     REQUEST_OBJECT_MEDIA_TYPE,
     OID4VPVerifierUseCase,
+    SessionMismatchError,
 )
+from puridentityserver.identity.config import session_sid
 
 _JSON_MEDIA_TYPE = "application/json"
 
@@ -69,7 +71,11 @@ def _mount_presentation_requests(router: APIRouter, usecase: OID4VPVerifierUseCa
         dcql_query = payload.get("dcql_query")
         if dcql_query is not None and not isinstance(dcql_query, dict):
             return _error(400, "invalid_request", "dcql_query attendu comme objet JSON")
-        created = usecase.create_presentation_request(dcql_query=dcql_query)
+        # HAIP §5.1 : la demande mémorise la session d'initiation, la page de
+        # résultat devra être visitée avec la même session.
+        created = usecase.create_presentation_request(
+            dcql_query=dcql_query, session_sid=await session_sid(request)
+        )
         return JSONResponse(
             {
                 "request_id": created.request_id,
@@ -148,10 +154,19 @@ def _mount_result(router: APIRouter, usecase: OID4VPVerifierUseCase | None) -> N
         summary="Page de résultat visitée via le redirect_uri du verifier",
         response_model=None,
     )
-    async def result_page(request_id: str) -> HTMLResponse:
+    async def result_page(request: Request, request_id: str) -> HTMLResponse:
         if usecase is None:
             return HTMLResponse("<h1>OpenID4VP non active</h1>", status_code=501)
-        page = usecase.result_page(request_id)
+        try:
+            page = usecase.result_page(request_id, session_sid=await session_sid(request))
+        except SessionMismatchError:
+            # HAIP §5.1 : retour de redirection servi dans une autre session
+            # que celle d'initiation — refusé pour limiter le phishing.
+            return HTMLResponse(
+                "<h1>Acces refuse</h1><p>Session differente de celle "
+                "d'initiation de la demande.</p>",
+                status_code=403,
+            )
         if page is None:
             return HTMLResponse("<h1>Demande inconnue</h1>", status_code=404)
         return HTMLResponse(page)

@@ -5,10 +5,13 @@ Le support est désactivé par défaut : aucune route n'est montée dans ce cas.
 
 from __future__ import annotations
 
+import base64
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse, urlsplit
 
 import jwt as _jwt
 import jwt as pyjwt
+from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
@@ -81,6 +84,44 @@ def test_signed_issuer_metadata_served_when_accepted() -> None:
     assert claims["sub"] == settings.issuer
     assert claims["credential_issuer"] == settings.issuer
     assert "iat" in claims
+
+
+def test_signed_issuer_metadata_served_from_credential_pki(tmp_path: Path) -> None:
+    """HAIP section 4.1 : la metadata signee sert le ``x5c`` de la leaf (bout en bout).
+
+    Regression issue #324 : avec `credential_pki_path` renseigne, la route
+    ``application/jwt`` porte l'en-tete ``x5c`` (leaf seule, ancre exclue)
+    et non plus ``jwk``.
+    """
+    from puridentityserver.infrastructure.credential_pki import (
+        FileCredentialPKIRepository,
+        generate_credential_pki,
+    )
+
+    path = tmp_path / "credential_pki.json"
+    FileCredentialPKIRepository(path).save(generate_credential_pki())
+    settings = Settings(oid4vci_enabled=True, credential_pki_path=str(path))
+    client = TestClient(create_app(settings=settings))
+    response = client.get(
+        "/.well-known/openid-credential-issuer",
+        headers={"Accept": "application/jwt"},
+    )
+    assert response.status_code == 200
+    token = response.text
+    header = pyjwt.get_unverified_header(token)
+    assert header["typ"] == "openidvci-issuer-metadata+jwt"
+    assert header["alg"] == "RS256"
+    assert "jwk" not in header
+    assert len(header["x5c"]) == 1
+    certificate = x509.load_der_x509_certificate(base64.b64decode(header["x5c"][0]))
+    claims = pyjwt.decode(
+        token,
+        key=certificate.public_key(),
+        algorithms=["RS256"],
+        options={"verify_aud": False},
+    )
+    assert claims["sub"] == settings.issuer
+    assert claims["credential_issuer"] == settings.issuer
 
 
 def test_signed_issuer_metadata_served_with_long_issuer() -> None:

@@ -19,7 +19,6 @@ addressées aux wallets sont marquees *Non pertinent*.
 | --- | --- |
 | **Implemente** | Exigence couverte ; la preuve (code, test ou module de certification) est citee dans la ligne. |
 | **Non pertinent** | Exigence adressee a un role non implemente (wallet), a un flux non retenu (W3C Digital Credentials API), ou point d'extension ecosysteme (HAIP §9.3) qui n'a pas ete choisi. |
-| **Gap** | Exigence normative non couverte ; l'impact et le suivi sont documentes (voir [Gaps](#gaps-recapitulatifs)). |
 
 ## 1. Exigences transverses (HAIP §3, §7, §8)
 
@@ -50,7 +49,7 @@ addressées aux wallets sont marquees *Non pertinent*.
 | §4.1 — metadata AS RFC 8414 (MUST) | Implemente | `/.well-known/openid-configuration` ([application/discovery.py](../src/puridentityserver/application/discovery.py)) |
 | §4.1 — retrieval des metadata Credential Issuer (OID4VCI §12.2.2) (MUST) | Implemente | `GET /.well-known/openid-credential-issuer`, [docs/oid4vci.md](oid4vci.md) |
 | §4.1 — une `scope` par Credential Configuration supporte (MUST) | Implemente | `scope` publie sur chaque configuration ([application/oid4vci.py](../src/puridentityserver/application/oid4vci.py)) |
-| §4.1 — metadata signees si l'ecosysteme l'exige, resolution de la cle par en-tete `x5c` (ancre exclue, signataire non auto-signe) (MUST) | **Gap** | Les metadata signees existent ([docs/oid4vci.md](oid4vci.md) « Metadonnees d emetteur signees ») mais la cle publique est embarquee en en-tête `jwk` (OID4VCI §12.2.2) et non en `x5c` — voir [Gaps](#gaps-recapitulatifs) |
+| §4.1 — metadata signees si l'ecosysteme l'exige, resolution de la cle par en-tete `x5c` (ancre exclue, signataire non auto-signe) (MUST) | Implemente | Avec `credential_pki_path`, la leaf RSA signe les metadata et porte `x5c` (leaf seule), `kid` = SKI ([docs/oid4vci.md](oid4vci.md) « Metadonnees d emetteur signees », tests `tests/test_oid4vci_issuance.py`) ; sans depot, variante `jwk` de OID4VCI §12.2.2 |
 | §4.1 — rendu des images fournies par l'emetteur (SVG/PNG, data URI/HTTPS) | Non pertinent | Cote Wallet |
 | §4.1 — `nonce_endpoint` present des que le holder binding est supporte (MUST) | Implemente | `nonce_endpoint` publie ([application/oid4vci.py](../src/puridentityserver/application/oid4vci.py)), endpoint `/nonce` : [docs/oid4vci.md](oid4vci.md) « c_nonce durable » |
 
@@ -103,7 +102,7 @@ addressées aux wallets sont marquees *Non pertinent*.
 | §5 — DCQL query et reponse (OID4VP §6) (MUST) | Implemente | `dcql_query` gere de bout en bout, controle `vct_values` ([application/oid4vp.py](../src/puridentityserver/application/oid4vp.py)), [docs/oid4vp.md](oid4vp.md) |
 | §5 — chiffrement de la reponse : `alg = ECDH-ES` (P-256), `enc` A128GCM **et** A256GCM supportes par le verifier, listes dans `encrypted_response_enc_values_supported` (MUST) | Implemente | `SUPPORTED_ENC_VALUES = ("A128GCM", "A256GCM")` et `encrypted_response_enc_values_supported` ([application/oid4vp.py](../src/puridentityserver/application/oid4vp.py)), accord de cle ECDH-ES P-256 ([infrastructure/jwe.py](../src/puridentityserver/infrastructure/jwe.py)) |
 | §5 — cle de chiffrement ephemere par demande via `client_metadata` (MUST) | Implemente | Cle P-256 generee par demande, `kid` = empreinte RFC 7638, [docs/oid4vp.md](oid4vp.md) |
-| §5 — requete DCQL `trusted_authorities` (resolution par Authority Key Identifier) (MUST) | **Gap** | Aucun support de `trusted_authorities`/`aki` — voir [Gaps](#gaps-recapitulatifs) |
+| §5 — requete DCQL `trusted_authorities` (resolution par Authority Key Identifier) (MUST) | Implemente | `trusted_authorities` (`type = aki`, SKI de l'ancre en base64url) ajoute a la DCQL query de defaut des que `oid4vp_credential_trust_anchor_pem` est regle ([application/oid4vp.py](../src/puridentityserver/application/oid4vp.py), tests `tests/test_oid4vp_verifier.py`) |
 
 ### 5.1 Presentation par redirections (HAIP §5.1)
 
@@ -113,7 +112,7 @@ addressées aux wallets sont marquees *Non pertinent*.
 | §5.1 — requetes signees via JAR (RFC 9101) avec `request_uri` (MUST) | Implemente | Request object signé ES256 (`typ = oauth-authz-req+jwt`), routes `GET`/`POST /oid4vp/request_uri/{request_id}` ([docs/oid4vp.md](oid4vp.md)) |
 | §5.1 — chiffrement de la reponse en `direct_post.jwt` + securite OID4VP §14.3 (MUST) | Implemente | `response_mode = direct_post.jwt` ([application/oid4vp.py](../src/puridentityserver/application/oid4vp.py)), reponse chiffrée JWE reçue au `response_uri` |
 | §5.1 — flux same-device : `redirect_uri` dans la reponse HTTP au POST du wallet (MUST) | Implemente | `200 {"redirect_uri": ...}` puis page de resultat ([docs/oid4vp.md](oid4vp.md) routes `vp_response` et `result`) |
-| §5.1 — rejet si le wallet ne suit pas le retour de redirection ou si il arrive dans une session differente (MUST) | **Gap** | Aucune liaison de session sur `GET /oid4vp/result/{request_id}` — voir [Gaps](#gaps-recapitulatifs) |
+| §5.1 — rejet si le wallet ne suit pas le retour de redirection ou si il arrive dans une session differente (MUST) | Implemente | `sid` de la session capture a la creation de la demande, exig a l'ouverture de la page de resultat (`SessionMismatchError` → 403) ([application/oid4vp.py](../src/puridentityserver/application/oid4vp.py), [interfaces/api/oid4vp.py](../src/puridentityserver/interfaces/api/oid4vp.py), tests `tests/test_oid4vp.py`) |
 
 ### 5.2 Presentation via W3C Digital Credentials API (HAIP §5.2)
 
@@ -138,10 +137,10 @@ addressées aux wallets sont marquees *Non pertinent*.
 | §6.1 — limitation de la duree de validite : `exp` ou `status` (RECOMMENDED puis MUST si limite) | Implemente | `exp = iat + 3600` sur chaque credential emis ([application/oid4vci.py](../src/puridentityserver/application/oid4vci.py)) |
 | §6.1 — claim `cnf` conforme, membre `jwk` si holder binding cryptographique (MUST) | Implemente | `cnf.jwk` pose des qu'une preuve est fournie ([application/oid4vci.py](../src/puridentityserver/application/oid4vci.py)) |
 | §6.1 — claim `status` s'il est present : `status_list` (MUST) | Non pertinent | L'emetteur n'emet pas de claim `status` (la validite est bornee par `exp`) ; cote verifier le type `status_list` est exige et valide, [docs/oid4vp.md](oid4vp.md) |
-| §6.1 — jeton Status List : cle de validation dans l'en-tête `x5c` (ancre exclue, signataire non auto-signe) | Non pertinent | L'OP n'emet pas de status list ; dans la certification le jeton est publie par la suite OIDF (ancre `credential.status_list_trust_anchor_pem`, [certification/README.md](../certification/README.md)) ; le verifier valide la signature contre son JWKS de confiance, [docs/oid4vp.md](oid4vp.md) |
+| §6.1 — jeton Status List : cle de validation dans l'en-tête `x5c` (ancre exclue, signataire non auto-signe) | Non pertinent | L'OP n'emet pas de status list ; dans la certification le jeton est publie par la suite OIDF (ancre `credential.status_list_trust_anchor_pem`, [certification/README.md](../certification/README.md)) ; le verifier valide la signature contre son JWKS de confiance, avec repli sur la chaine `x5c` si `oid4vp_credential_trust_anchor_pem` est regle, [docs/oid4vp.md](oid4vp.md) |
 | §6.1 — index de status unique et imprevisible par credential | Non pertinent | Meme constat : producteur du jeton = suite OIDF en certification, OP non emetteur |
 | §6.1.1 — emission SD-JWT VC portant la chaine `x5c` du signataire (ancre exclue, signataire non auto-signe) : supporte par **toutes** les entites (MUST) | Implemente | Emission `x5c` via la PKI de credential ([docs/oid4vci.md](oid4vci.md) « Emission x5c et PKI de credential », issue #304) ; PEM ancre injecte dans les plans (`credential.trust_anchor_pem`, HAIP-6.1) ; tests `tests/test_oid4vci_issuance.py` |
-| §6.1.1 — resolution X.509 de la cle de l'emetteur cote verifier (MUST) | **Gap** | Le verifier resout la signature du credential contre le JWKS de confiance `oid4vp_credential_jwks`, sans resolution `x5c` de la chaine embarquee — voir [Gaps](#gaps-recapitulatifs) |
+| §6.1.1 — resolution X.509 de la cle de l'emetteur cote verifier (MUST) | Implemente | Repli `x5c` apres le JWKS de confiance : chaine validee jusqu'a l'ancre `oid4vp_credential_trust_anchor_pem` (signatures, `BasicConstraints`, validite), JWT verifie avec la cle de la leaf ([application/oid4vp.py](../src/puridentityserver/application/oid4vp.py), tests `tests/test_oid4vp_verifier.py`) |
 | §6.1.1.1 — KB-JWT toujours present a la presentation d'un SD-JWT VC avec holder binding (MUST) | Implemente | Exigence et controles `iat`/`aud`/`nonce`/`sd_hash` + signature contre `cnf.jwk`, [docs/oid4vp.md](oid4vp.md) |
 
 ## 5. Considerations implementation, securite et privacy (HAIP §9 a §11)
@@ -164,23 +163,9 @@ par PurIdentityServer :
 | --- | --- |
 | Flux a adopter | Issuance OID4VCI + presentation OID4VP par redirections (pas de DC API) |
 | Formats de credential | SD-JWT VC (issuance + presentation), ISO mdoc (issuance seul) |
-| Metadata signees | Supportees (variante `jwk` — ecart `x5c` documente plus bas) |
+| Metadata signees | Supportees : `x5c` (leaf seule) signe par la PKI d'emission si `credential_pki_path` est charge, variante `jwk` en repli sans depot |
 | Methode de mise a disposition de l'offre | URL `https` (pas de scheme `haip-vci://`) |
 | Format de Wallet Attestation | Draft `attestation-based-client-auth` valide contre un JWKS de confiance |
 | Format de Key Attestation | Appendice D d'OID4VCI (proof types `jwt`/`key_attestation` et `attestation`) |
 | Profil de certificat X.509 | PKI locale du projet (`certification/generate_pki.py`, leaf seule hors `x5c`) |
 | Suites cryptographiques supplementaires | RS256 pour l'emission `x5c`, annonce dans les metadata |
-
-## Gaps recapitulatifs
-
-| # | Exigence | Ecart | Impact | Suivi |
-| --- | --- | --- | --- | --- |
-| 1 | HAIP §4.1 — resolution `x5c` des metadata signees | Les metadata signees embarquent la cle publique en en-tête `jwk` (variante OID4VCI §12.2.2) au lieu de `x5c` | Un wallet HAIP exigeant la resolution `x5c` refuserait les metadata signees ; les metadata non signees (defaut) restent utilisables | Documente ici ; non teste par les plans HAIP actuels |
-| 2 | HAIP §5 — requete DCQL `trusted_authorities` (aki) | Non implemente | Une demande de notre verifier ne peut pas exprimer d'ancres de confiance par Authority Key Identifier ; les wallets fondes sur `aki` ne peuvent pas filtrer | Non teste par le plan `oid4vp` (modules `sd_jwt_vc`) |
-| 3 | HAIP §5.1 — liaison de session du retour de redirection | `GET /oid4vp/result/{request_id}` sert la page sans liaison de session | La protection anti-phishing supplementaire (rejet si session differente) n'est pas couverte ; l'acceptation elle-meme reste decidee au `response_uri` apres validation complete du `vp_token` | Non teste par le plan `oid4vp` |
-| 4 | HAIP §6.1.1 — resolution X.509 cote verifier | Signature du credential validee contre le JWKS configure `oid4vp_credential_jwks`, sans resolution de la chaine `x5c` embarquee | Un credential dont la chaine `x5c` menerait a une ancre de confiance, mais signe par une cle absente du JWKS configure, serait rejeté | En certification, la cle de signature attendue est injectee dans le plan (`credential.signing_jwk`) : modules verts |
-
-Ces ecarts ne sont detectes par aucun module des plans HAIP actuels
-(`expected-failures` vides pour `oid4vci`, `oid4vci-mdoc` et `oid4vp`) : ils
-constituent le perimetre documentaire de l'issue #172 pour les reglages a
-venir, dont la variante `issuer_initiated` du plan `oid4vci` (issue #306).
