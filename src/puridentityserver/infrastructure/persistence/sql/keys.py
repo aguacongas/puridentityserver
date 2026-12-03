@@ -10,15 +10,16 @@ from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
 from puridentityserver.domain.jwks import JWTAlgorithm, KeyPair, KeyUse
 from puridentityserver.interfaces.repositories.key_pair_repository import KeyPairConflictError
 
 from .base import (
+    DEFAULT_LOCK_WAIT_TIMEOUT_MS,
     PersistenceBase,
-    async_dsn,
+    create_engine,
     migrate_add_missing_columns,
 )
 
@@ -57,9 +58,9 @@ class SQLKeyPairRepository:
     les mêmes clés (load balancing) et les clés survivent aux redémarrages.
     """
 
-    def __init__(self, dsn: str) -> None:
+    def __init__(self, dsn: str, lock_wait_timeout_ms: int = DEFAULT_LOCK_WAIT_TIMEOUT_MS) -> None:
         """Prépare le moteur asynchrone pour le DSN fourni."""
-        self._engine: AsyncEngine = create_async_engine(async_dsn(dsn))
+        self._engine: AsyncEngine = create_engine(dsn, lock_wait_timeout_ms)
         self._session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
 
     async def initialise(self) -> None:

@@ -16,6 +16,7 @@ Elle est lue au démarrage par [pydantic-settings](https://docs.pydantic.dev/lat
 | `PURIDENTITYSERVER_PORT` | `8000` | Port d'écoute. |
 | `PURIDENTITYSERVER_STORAGE_TYPE` | `memory` | Type de stockage de l'état persistant du serveur (clés de signature, clients, codes d'autorisation, utilisateurs). `memory` pour le développement local, `sql` pour la production. |
 | `PURIDENTITYSERVER_STORAGE_DSN` | `sqlite:///puridentityserver.db` | Chaîne de connexion SQLAlchemy du stockage persistant — utilisée lorsque `STORAGE_TYPE=sql`. |
+| `PURIDENTITYSERVER_STORAGE_LOCK_WAIT_TIMEOUT_MS` | `30000` | Attente maximale sur un verrou avant échec (ms), lorsque `STORAGE_TYPE=sql` : `PRAGMA busy_timeout` sur SQLite, `SET lock_timeout` sur PostgreSQL, `innodb_lock_wait_timeout` (secondes) sur MySQL. Évite les `database is locked` (HTTP 500) et les attentes infinies sous concurrence. |
 | `PURIDENTITYSERVER_JWKS_KEY_SIZE` | `4096` | Taille des clés RSA générées (bits) pour la signature des jetons. |
 | `PURIDENTITYSERVER_JWKS_ALGORITHMS` | *(tous)* | Liste (séparée par des virgules) des algorithmes de signature fournis. Supporte `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`. |
 | `PURIDENTITYSERVER_JWKS_ROTATION_DAYS` | `90` | Âge à partir duquel une clé de signature est retirée du JWKS et remplacée. Régit aussi les clés tournées au démarrage : clés de scellement (`KeyUse.SECRET`) et clés de chiffrement OID4VCI (`KeyUse.CREDENTIAL`, issue #310). |
@@ -159,7 +160,12 @@ réécrit automatiquement vers le dialecte asynchrone
 (`sqlite:///puridentityserver.db` → `sqlite+aiosqlite:///puridentityserver.db`,
 `postgresql://…` → `postgresql+asyncpg://…`, `mysql://…` → `mysql+aiomysql://…`) ;
 le driver correspondant doit être installé (`uv sync --extra sql` fournit
-`aiosqlite` et `asyncpg`). Le schéma est créé automatiquement au démarrage
+`aiosqlite` et `asyncpg`). Chaque connexion applique ensuite le réglage
+d'attente sur verrou `STORAGE_LOCK_WAIT_TIMEOUT_MS` (voir tableau ci-dessus) ;
+pour un DSN SQLite, elle pose aussi le mode WAL (`journal_mode=WAL`), qui
+autorise les lectures pendant une écriture — des fichiers `…-wal` et
+`…-shm` apparaissent alors à côté de la base. Le schéma est créé automatiquement
+au démarrage
 (`create_all`, 13 tables : `key_pairs`, `clients`, `authorization_codes`,
 `device_authorizations`, `backchannel_authentications`,
 `pushed_authorizations`, `refresh_tokens`, `revoked_tokens`, `consents`,

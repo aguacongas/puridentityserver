@@ -6,15 +6,18 @@ from collections.abc import Awaitable
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TypeVar
 
 import pytest
+from sqlalchemy import text
 
 from puridentityserver.application.jwks import JWKSetConfig, JWKSetUseCase
 from puridentityserver.domain.jwks import JWTAlgorithm, KeyPair, KeyUse
 from puridentityserver.infrastructure.jwks import DefaultKeyManager
 from puridentityserver.infrastructure.persistence.factory import build_key_pair_repository
 from puridentityserver.infrastructure.persistence.memory.keys import InMemoryKeyPairRepository
+from puridentityserver.infrastructure.persistence.sql import base as sql_base
 from puridentityserver.infrastructure.persistence.sql.base import async_dsn
 from puridentityserver.infrastructure.persistence.sql.keys import (
     KeyPairRow,
@@ -46,12 +49,90 @@ def test_sql_repo_delete_absent_key_is_noop(tmp_path: Path) -> None:
     run(repo.delete("missing-kid"))
 
     assert run(repo.find_all()) == []
+    _close(repo)
 
 
 def test_async_dsn_rewrites_dialect() -> None:
     assert async_dsn("sqlite:///keys.db") == "sqlite+aiosqlite:///keys.db"
     assert async_dsn("postgresql://user@host/db") == "postgresql+asyncpg://user@host/db"
     assert async_dsn("sqlite+aiosqlite:///keys.db") == "sqlite+aiosqlite:///keys.db"
+
+
+def test_create_engine_poses_pragmas_sqlite(tmp_path: Path) -> None:
+    """Le moteur SQLite sert en WAL et attend les verrous (busy_timeout)."""
+    engine = sql_base.create_engine(f"sqlite:///{tmp_path / 'pragma.db'}")
+
+    async def _scenario() -> tuple[str, int]:
+        async with engine.connect() as connection:
+            journal = str(await connection.scalar(text("PRAGMA journal_mode")))
+            busy = int(await connection.scalar(text("PRAGMA busy_timeout")) or 0)
+        await engine.dispose()
+        return journal, busy
+
+    journal, busy = run(_scenario())
+
+    assert journal == "wal"
+    assert busy == 30_000
+
+
+def test_create_engine_utilise_le_reglage_du_settings(tmp_path: Path) -> None:
+    """Le paramètre ``lock_wait_timeout_ms`` remplace le défaut sur SQLite."""
+    engine = sql_base.create_engine(f"sqlite:///{tmp_path / 'reglage.db'}", 5_000)
+
+    async def _scenario() -> int:
+        async with engine.connect() as connection:
+            busy = int(await connection.scalar(text("PRAGMA busy_timeout")) or 0)
+        await engine.dispose()
+        return busy
+
+    assert run(_scenario()) == 5_000
+
+
+@pytest.mark.parametrize(
+    ("dialect", "ms", "attendu"),
+    [
+        ("sqlite", 30_000, "PRAGMA busy_timeout=30000"),
+        ("postgresql", 30_000, "SET lock_timeout = '30000ms'"),
+        ("mysql", 30_000, "SET SESSION innodb_lock_wait_timeout = 30"),
+        ("mysql", 500, "SET SESSION innodb_lock_wait_timeout = 1"),
+        ("cassandra", 30_000, None),
+    ],
+)
+def test_lock_wait_statement(dialect: str, ms: int, attendu: str | None) -> None:
+    """Chaque dialecte reçoit son SQL d'attente sur verrou, borné à 1 s côté MySQL."""
+    assert sql_base._lock_wait_statement(dialect, ms) == attendu
+
+
+def test_create_engine_postgresql_sans_serveur() -> None:
+    """Un moteur PostgreSQL est créé (listener enregistré) sans connexion."""
+    engine = sql_base.create_engine("postgresql+asyncpg://user:pass@localhost/db")
+
+    assert engine.dialect.name == "postgresql"
+    run(engine.dispose())
+
+
+def test_create_engine_n_ecoute_que_les_dialectes_supportes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un dialecte inconnu reçoit aucun listener d'ouverture de connexion."""
+    moteur_inconnu = SimpleNamespace(
+        dialect=SimpleNamespace(name="cassandra"), sync_engine=object()
+    )
+    ecoutes: list[object] = []
+    monkeypatch.setattr(sql_base, "create_async_engine", lambda *_args, **_kwargs: moteur_inconnu)
+    monkeypatch.setattr(sql_base.event, "listen", lambda *args, **_kwargs: ecoutes.append(args[0]))
+
+    assert sql_base.create_engine("cassandra://localhost/db") is moteur_inconnu
+    assert ecoutes == []
+
+
+def test_settings_attente_verrou_defaut_et_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Le réglage d'attente sur verrou vaut 30 000 ms et surcharge par env."""
+    assert Settings().storage_lock_wait_timeout_ms == 30_000
+
+    monkeypatch.setenv("PURIDENTITYSERVER_STORAGE_LOCK_WAIT_TIMEOUT_MS", "5000")
+
+    assert Settings().storage_lock_wait_timeout_ms == 5_000
 
 
 def test_factory_builds_memory_repository() -> None:
@@ -86,6 +167,7 @@ def test_sql_repo_normalises_old_naive_datetime(tmp_path: Path) -> None:
     stored = run(repo.find_all())[0]
 
     assert stored.created_at.tzinfo == timezone.utc
+    _close(repo)
 
 
 def _close(repo: SQLKeyPairRepository) -> None:
@@ -105,6 +187,7 @@ def test_sql_repo_round_trip(tmp_path: Path) -> None:
     assert stored[0].private_key_pem == key_pair.private_key_pem
     assert stored[0].public_key_pem == key_pair.public_key_pem
     assert stored[0].is_active is True
+    _close(repo)
 
 
 def test_sql_repo_first_active_key_per_algorithm(tmp_path: Path) -> None:
@@ -114,6 +197,7 @@ def test_sql_repo_first_active_key_per_algorithm(tmp_path: Path) -> None:
     run(manager.ensure_active_key(_KEY_SIZE, JWTAlgorithm.RS256))
 
     assert len(run(repo.find_all())) == 1
+    _close(repo)
 
 
 def test_sql_repo_survives_restart(tmp_path: Path) -> None:
