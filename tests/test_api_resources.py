@@ -566,6 +566,8 @@ class TestApiResourceScopeValidation:
             "offline_access",
             "api.read",
             "api.write",
+            "ssf.read",
+            "ssf.manage",
         ]
 
     def test_discovery_without_api_resources_keeps_standard_scopes(self) -> None:

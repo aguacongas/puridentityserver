@@ -456,6 +456,8 @@ _CUSTOM_JSON = {
 }
 
 _DEFAULT_NAMES = ["openid", "profile", "email", "address", "phone", "offline_access"]
+# scopes SSF ajoutés au registre quand `ssf_enabled` est actif (config.toml de démo)
+_SSF_NAMES = ["ssf.read", "ssf.manage"]
 
 
 class TestIdentityResourceEndpoint:
@@ -554,7 +556,7 @@ class TestIdentityResourceEndpoint:
         with TestClient(self._app(_CUSTOM_JSON)) as client:
             metadata = client.get("/.well-known/openid-configuration").json()
 
-        assert metadata["scopes_supported"] == [*_DEFAULT_NAMES, "custom"]
+        assert metadata["scopes_supported"] == [*_DEFAULT_NAMES, "custom", *_SSF_NAMES]
         assert "custom_claim" in metadata["claims_supported"]
         assert "name" in metadata["claims_supported"]
 
@@ -565,7 +567,7 @@ class TestIdentityResourceEndpoint:
 
         profile = next(r for r in listing.json() if r["name"] == "profile")
         assert sorted(profile["user_claims"]) == sorted(_PROFILE_JSON["user_claims"])
-        assert metadata["scopes_supported"] == _DEFAULT_NAMES
+        assert metadata["scopes_supported"] == [*_DEFAULT_NAMES, *_SSF_NAMES]
 
 
 class TestScopeEnumGuard:

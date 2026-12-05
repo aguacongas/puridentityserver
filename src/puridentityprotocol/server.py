@@ -18,7 +18,7 @@ l'instanciant avec les mêmes instances qu'en déploiement séparé.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import cast
@@ -72,11 +72,13 @@ from puridentityserver.application.request_object import RequestObjectConfig, Re
 from puridentityserver.application.revocation import RevocationConfig, RevocationUseCase
 from puridentityserver.application.scope_registry import ScopeRegistry
 from puridentityserver.application.session_management import SessionManagementUseCase
+from puridentityserver.application.ssf import SsfConfig, SsfTransmitterUseCase
 from puridentityserver.application.token import TokenConfig, TokenDependencies, TokenUseCase
 from puridentityserver.application.userinfo import UserInfoConfig, UserInfoUseCase
 from puridentityserver.domain.authorization import Scope, TokenEndpointAuthMethod
 from puridentityserver.domain.jwks import SYMMETRIC_ALGORITHMS, JWTAlgorithm, KeyUse
 from puridentityserver.domain.password_policy import PasswordPolicy
+from puridentityserver.domain.ssf import SCOPE_SSF_MANAGE, SCOPE_SSF_READ
 from puridentityserver.domain.userinfo import UserClaims
 from puridentityserver.identity.config import (
     auth_router,
@@ -134,6 +136,7 @@ from puridentityserver.infrastructure.settings import Settings
 from puridentityserver.infrastructure.signed_request_object import (
     PyJWTSignedRequestObjectVerifier,
 )
+from puridentityserver.infrastructure.ssf_delivery import HTTPSetPushNotifier
 from puridentityserver.infrastructure.status_list import StatusListFetcher
 from puridentityserver.infrastructure.tokens import PyJWTTokenManager
 from puridentityserver.interfaces.api.authorize import _TrustChainRedirectResolver, authorize_router
@@ -159,8 +162,10 @@ from puridentityserver.interfaces.api.registration import registration_router
 from puridentityserver.interfaces.api.revocation import revocation_router
 from puridentityserver.interfaces.api.same_origin import SameOriginFormGuardMiddleware
 from puridentityserver.interfaces.api.session_management import session_management_router
+from puridentityserver.interfaces.api.ssf import ssf_router
 from puridentityserver.interfaces.api.token import token_router
 from puridentityserver.interfaces.api.userinfo import userinfo_router
+from puridentityserver.interfaces.domain.bearer import BearerTokenVerifier
 from puridentityserver.interfaces.domain.dpop import DpopProofValidator
 from puridentityserver.interfaces.domain.tokens import TokenManager
 from puridentityserver.interfaces.repositories.dpop_replay_repository import DpopReplayRepository
@@ -327,6 +332,7 @@ def _discovery_config(
         extra_scopes=(
             ((Scope.OPENID20,) if settings.openid20_migration_enabled else ())
             + ((Scope.OID4VCI,) if settings.oid4vci_enabled else ())
+            + ((Scope(SCOPE_SSF_READ), Scope(SCOPE_SSF_MANAGE)) if settings.ssf_enabled else ())
         ),
         authorization_details_types=(("openid_credential",) if settings.oid4vci_enabled else ()),
         federation_registration_endpoint=(
@@ -449,6 +455,54 @@ def _mount_authorization_routers(
         app.include_router(par_router(par.usecase, par.client_certificate_headers))
 
 
+def _ssf_extra_scopes(settings: Settings) -> frozenset[Scope]:
+    """Scopes additionnels du registre selon les features activées (issue #326).
+
+    ``ssf.read`` / ``ssf.manage`` ne sont enregistrés que si le
+    transmitter Shared Signals est monté — sinon ``/token`` les refuserait
+    comme scopes non enregistrés.
+    """
+    if not settings.ssf_enabled:
+        return frozenset()
+    return frozenset({Scope(SCOPE_SSF_READ), Scope(SCOPE_SSF_MANAGE)})
+
+
+def _ssf_transmitter(
+    settings: Settings,
+    stores: Stores,
+    token_manager: TokenManager,
+    key_manager: DefaultKeyManager,
+    bearer_verifier: BearerTokenVerifier,
+    rotate_signing_keys: Callable[[], Awaitable[object]],
+) -> tuple[SsfTransmitterUseCase, BearerClaimAuthorizer | None]:
+    """Construit le transmitter SSF et son autorisateur d'administration (issue #326).
+
+    L'auteur ``/admin/ssf/events`` n'est fourni que si l'administration est
+    protégée (claim configuré) ; le route n'est alors jamais monté sans lui.
+    """
+    usecase = SsfTransmitterUseCase(
+        SsfConfig(issuer=settings.issuer),
+        stores.ssf_stream,
+        token_manager,
+        stores.revoked,
+        key_manager,
+        push_notifier=HTTPSetPushNotifier(),
+        rotate_signing_keys=rotate_signing_keys,
+    )
+    authorizer = (
+        BearerClaimAuthorizer(
+            bearer_verifier,
+            ClaimRule(
+                settings.admin_required_claim,
+                frozenset(settings.admin_required_claim_values),
+            ),
+        )
+        if settings.admin_protected
+        else None
+    )
+    return usecase, authorizer
+
+
 class ProtocolDependencies:
     """Conteneur des dépendances du serveur protocole (repos, managers, usecases).
 
@@ -543,7 +597,8 @@ class ProtocolDependencies:
             extra_scopes=(
                 frozenset({Scope.OPENID20}) if settings.openid20_migration_enabled else frozenset()
             )
-            | (frozenset({Scope.OID4VCI}) if settings.oid4vci_enabled else frozenset()),
+            | (frozenset({Scope.OID4VCI}) if settings.oid4vci_enabled else frozenset())
+            | _ssf_extra_scopes(settings),
         )
         self.openid20_migration = OpenID20MigrationUseCase(
             stores.openid20_identifier,
@@ -635,6 +690,20 @@ class ProtocolDependencies:
             openid20_migration=self.openid20_migration,
             identity_assurance=self.identity_assurance,
         )
+        self.ssf_usecase: SsfTransmitterUseCase | None = None
+        self.ssf_admin_authorizer: BearerClaimAuthorizer | None = None
+        if settings.ssf_enabled:
+            # Transmitter Shared Signals (issue #173, sous-issue #326) :
+            # monte uniquement si la feature est activée (désactivée par
+            # défaut) — sans elle, aucune route SSF n'existe.
+            self.ssf_usecase, self.ssf_admin_authorizer = _ssf_transmitter(
+                settings,
+                stores,
+                self.token_manager,
+                self.key_manager,
+                self.bearer_verifier,
+                self.jwks_usecase.rotate_signing_keys,
+            )
         self.token_usecase = TokenUseCase(
             TokenConfig(
                 issuer=settings.issuer,
@@ -664,6 +733,7 @@ class ProtocolDependencies:
                 dpop=DpopGrantGuard(self.dpop_validator),
                 openid20_migration=self.openid20_migration,
                 identity_assurance=self.identity_assurance,
+                ssf=self.ssf_usecase,
             ),
             client_attestations=self.client_attestations,
         )
@@ -733,6 +803,7 @@ class ProtocolDependencies:
             self.readers.client,
             self.token_manager,
             stores.revoked,
+            ssf=self.ssf_usecase,
         )
         self.logout_usecase = LogoutUseCase(
             LogoutConfig(issuer=settings.issuer, subject_seed=settings.subject_pairwise_seed),
@@ -1009,6 +1080,12 @@ class ProtocolDependencies:
             )
         app.include_router(introspect_router(self.introspect_usecase))
         app.include_router(revocation_router(self.revocation_usecase))
+        if self.ssf_usecase is not None:
+            # Feature `ssf_enabled` : metadata, streams, vérification,
+            # poll et endpoint admin de déclenchement (issue #326).
+            app.include_router(
+                ssf_router(self.ssf_usecase, admin_authorizer=self.ssf_admin_authorizer)
+            )
         app.include_router(logout_router(self.logout_usecase))
         app.include_router(session_management_router(self.session_management, self.readers.client))
         if self.settings.registration_enabled:

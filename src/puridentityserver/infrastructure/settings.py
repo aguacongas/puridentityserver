@@ -453,6 +453,12 @@ class Settings(BaseSettings):
     # `oid4vp_enabled` monte les endpoints de presentation (request/response).
     oid4vci_enabled: bool = False
     oid4vp_enabled: bool = False
+    # `ssf_enabled` monte les routes du transmitter Shared Signals
+    # (SSF 1.0) : metadata `/.well-known/ssf-configuration`, cycle de
+    # vie des streams `/sse`, vérification, livraison push/poll et
+    # endpoint admin `/admin/ssf/events` (issue #173, sous-issue #326).
+    # Desactive par defaut : sans lui, aucune route SSF n'est montee.
+    ssf_enabled: bool = False
     # `mdoc_pki_path` : fichier JSON persistant de l'IACA mdoc (issue #304,
     # plans oid4vci-mdoc de la certification) ; vide = IACA ephemere
     # regeneree a chaque demarrage, l'ancre injectee dans le plan de la

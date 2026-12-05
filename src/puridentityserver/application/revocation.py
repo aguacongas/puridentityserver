@@ -16,7 +16,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from puridentityserver.application.client_auth import authenticate_confidential_client
+from puridentityserver.application.ssf import SsfTransmitterUseCase
 from puridentityserver.domain.revocation import RevokedToken, token_hash
+from puridentityserver.domain.ssf import (
+    EVENT_SESSION_REVOKED,
+    EVENT_SESSIONS_REVOKED,
+    SsfEvent,
+)
 from puridentityserver.interfaces.domain.tokens import TokenManager
 from puridentityserver.interfaces.repositories.readers import ClientReader
 from puridentityserver.interfaces.repositories.revoked_token_repository import (
@@ -70,12 +76,20 @@ class RevocationUseCase:
         client_repository: ClientReader,
         token_manager: TokenManager,
         revoked_token_repository: RevokedTokenRepository,
+        *,
+        ssf: SsfTransmitterUseCase | None = None,
     ) -> None:
-        """Injection de la configuration, du registre clients, du validateur et du denylist."""
+        """Injection de la configuration, du registre clients, du validateur et du denylist.
+
+        ``ssf`` (issue #326) : transmitter Shared Signals activé — chaque
+        révocation effective devient un événement CAEP/RISC émis vers les
+        streams éligibles ; ``None`` sans feature SSF (aucun émetteur).
+        """
         self._config = config
         self._clients = client_repository
         self._token_manager = token_manager
         self._blacklist = revoked_token_repository
+        self._ssf = ssf
 
     async def execute(self, request: RevocationRequest) -> RevocationSuccess | RevocationError:
         """Traite la requête : succès silencieux (200) ou erreur."""
@@ -108,7 +122,37 @@ class RevocationUseCase:
         await self._blacklist.save(
             RevokedToken(token_hash=token_hash(request.token), expires_at=expires_at)
         )
+        await self._emit_revocation_events(claims)
         return RevocationSuccess(purged=purged)
+
+    async def _emit_revocation_events(self, claims: dict[str, object]) -> None:
+        """Émet les événements de sécurité de la révocation (SSF 1.0 §8.1).
+
+        Un SET CAEP ``session-revoked`` et, si un stream le souscrit, un
+        SET RISC ``sessions-revoked`` partent vers chaque stream éligible ;
+        le sujet est celui du jeton révoqué. Sans transmitter activé,
+        aucune émission n'a lieu (feature désactivée par défaut).
+        """
+        if self._ssf is None:
+            return
+        subject = str(claims.get("sub", ""))
+        if not subject:
+            return
+        await self._ssf.emit(
+            SsfEvent(
+                event_type=EVENT_SESSION_REVOKED,
+                subject=subject,
+                payload={},
+                reason_admin="Access token revoked (RFC 7009)",
+            )
+        )
+        await self._ssf.emit(
+            SsfEvent(
+                event_type=EVENT_SESSIONS_REVOKED,
+                subject=subject,
+                payload={},
+            )
+        )
 
     @staticmethod
     def _expiry(claims: dict[str, object]) -> datetime | None:
