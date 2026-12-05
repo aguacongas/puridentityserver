@@ -194,7 +194,7 @@ async def _json_body(request: Request) -> dict[str, Any] | None:
     """Lit le corps JSON ; ``None`` si absent, malformé ou non-objet (400)."""
     try:
         data: Any = await request.json()
-    except (ValueError, UnicodeDecodeError):
+    except ValueError:
         return None
     return data if isinstance(data, dict) else None
 

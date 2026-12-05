@@ -11,7 +11,6 @@ non 2xx) est signalé à l'appelant qui conserve alors le SET en file.
 from __future__ import annotations
 
 import asyncio
-import urllib.error
 import urllib.request
 from email.message import Message
 
@@ -66,6 +65,6 @@ class HTTPSetPushNotifier:
 
         try:
             await asyncio.to_thread(_post)
-        except (OSError, urllib.error.URLError):
+        except OSError:
             return False
         return True

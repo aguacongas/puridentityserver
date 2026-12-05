@@ -18,7 +18,7 @@ l'instanciant avec les mêmes instances qu'en déploiement séparé.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import cast
@@ -165,6 +165,7 @@ from puridentityserver.interfaces.api.session_management import session_manageme
 from puridentityserver.interfaces.api.ssf import ssf_router
 from puridentityserver.interfaces.api.token import token_router
 from puridentityserver.interfaces.api.userinfo import userinfo_router
+from puridentityserver.interfaces.domain.bearer import BearerTokenVerifier
 from puridentityserver.interfaces.domain.dpop import DpopProofValidator
 from puridentityserver.interfaces.domain.tokens import TokenManager
 from puridentityserver.interfaces.repositories.dpop_replay_repository import DpopReplayRepository
@@ -454,6 +455,54 @@ def _mount_authorization_routers(
         app.include_router(par_router(par.usecase, par.client_certificate_headers))
 
 
+def _ssf_extra_scopes(settings: Settings) -> frozenset[Scope]:
+    """Scopes additionnels du registre selon les features activées (issue #326).
+
+    ``ssf.read`` / ``ssf.manage`` ne sont enregistrés que si le
+    transmitter Shared Signals est monté — sinon ``/token`` les refuserait
+    comme scopes non enregistrés.
+    """
+    if not settings.ssf_enabled:
+        return frozenset()
+    return frozenset({Scope(SCOPE_SSF_READ), Scope(SCOPE_SSF_MANAGE)})
+
+
+def _ssf_transmitter(
+    settings: Settings,
+    stores: Stores,
+    token_manager: TokenManager,
+    key_manager: DefaultKeyManager,
+    bearer_verifier: BearerTokenVerifier,
+    rotate_signing_keys: Callable[[], Awaitable[object]],
+) -> tuple[SsfTransmitterUseCase, BearerClaimAuthorizer | None]:
+    """Construit le transmitter SSF et son autorisateur d'administration (issue #326).
+
+    L'auteur ``/admin/ssf/events`` n'est fourni que si l'administration est
+    protégée (claim configuré) ; le route n'est alors jamais monté sans lui.
+    """
+    usecase = SsfTransmitterUseCase(
+        SsfConfig(issuer=settings.issuer),
+        stores.ssf_stream,
+        token_manager,
+        stores.revoked,
+        key_manager,
+        push_notifier=HTTPSetPushNotifier(),
+        rotate_signing_keys=rotate_signing_keys,
+    )
+    authorizer = (
+        BearerClaimAuthorizer(
+            bearer_verifier,
+            ClaimRule(
+                settings.admin_required_claim,
+                frozenset(settings.admin_required_claim_values),
+            ),
+        )
+        if settings.admin_protected
+        else None
+    )
+    return usecase, authorizer
+
+
 class ProtocolDependencies:
     """Conteneur des dépendances du serveur protocole (repos, managers, usecases).
 
@@ -549,11 +598,7 @@ class ProtocolDependencies:
                 frozenset({Scope.OPENID20}) if settings.openid20_migration_enabled else frozenset()
             )
             | (frozenset({Scope.OID4VCI}) if settings.oid4vci_enabled else frozenset())
-            | (
-                frozenset({Scope(SCOPE_SSF_READ), Scope(SCOPE_SSF_MANAGE)})
-                if settings.ssf_enabled
-                else frozenset()
-            ),
+            | _ssf_extra_scopes(settings),
         )
         self.openid20_migration = OpenID20MigrationUseCase(
             stores.openid20_identifier,
@@ -651,25 +696,13 @@ class ProtocolDependencies:
             # Transmitter Shared Signals (issue #173, sous-issue #326) :
             # monte uniquement si la feature est activée (désactivée par
             # défaut) — sans elle, aucune route SSF n'existe.
-            self.ssf_usecase = SsfTransmitterUseCase(
-                SsfConfig(issuer=settings.issuer),
-                stores.ssf_stream,
+            self.ssf_usecase, self.ssf_admin_authorizer = _ssf_transmitter(
+                settings,
+                stores,
                 self.token_manager,
-                stores.revoked,
                 self.key_manager,
-                push_notifier=HTTPSetPushNotifier(),
-                rotate_signing_keys=self.jwks_usecase.rotate_signing_keys,
-            )
-            self.ssf_admin_authorizer = (
-                BearerClaimAuthorizer(
-                    self.bearer_verifier,
-                    ClaimRule(
-                        settings.admin_required_claim,
-                        frozenset(settings.admin_required_claim_values),
-                    ),
-                )
-                if settings.admin_protected
-                else None
+                self.bearer_verifier,
+                self.jwks_usecase.rotate_signing_keys,
             )
         self.token_usecase = TokenUseCase(
             TokenConfig(

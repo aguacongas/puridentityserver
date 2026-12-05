@@ -21,11 +21,9 @@ class InMemorySsfStreamRepository:
 
     async def initialise(self) -> None:
         """Aucune ressource à ouvrir en mémoire (contrat du port)."""
-        return None
 
     async def close(self) -> None:
         """Aucune ressource à fermer en mémoire (contrat du port)."""
-        return None
 
     async def save(self, stream: SsfStream) -> None:
         """Insère ou remplace le stream identifié par ``stream_id``."""
