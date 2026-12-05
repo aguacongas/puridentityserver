@@ -46,6 +46,7 @@ les politiques de sécurité** — le glue entre la spec et la lib crypto.
 - [OpenID 2.0 to OpenID Connect Migration] (OIDF, version finale) — scope `openid2`, claim `openid2_id`, rôle OpenID 2.0 de l'OP (`checkid_setup` / `check_authentication`) et preuve d'autorité — **désactivé par défaut** (`openid20_migration_enabled`)
 - [OpenID Identity Assurance] (OIDF, version finale) — claim `verified_claims` (demande via le paramètre `claims`), metadata eKYC du discovery ; profil `verified_claims` dans le user store, **aucun réglage à activer**
 - [OpenID Federation] (OIDF, version finale) — entity statement de l'OP (`/.well-known/openid-federation`), résolution de chaîne de confiance, clés de signature dédiées ; **désactivé par défaut** (`federation_enabled`)
+- [OpenID Shared Signals Framework] (OpenID SSF 1.0 + CAEP) — transmitter d'événements `session-revoked` / `credential-change` vers des streams (poll RFC 8936, push RFC 8935), metadata `/.well-known/ssf-configuration` ; **désactivé par défaut** (`ssf_enabled`) — voir [docs/ssf.md](docs/ssf.md)
 - [OAuth 2.0 Dynamic Client Registration] (RFC 7591) + [Client Management] (RFC 7592) — `/register`
 - CORS — origines autorisées **déduites des URIs des clients actifs** (`redirect_uris` + `web_origins`, OAuth 2.0 for Browser-Based Apps), pour les SPA publics en Authorization Code + PKCE
 - **Ressources protégées** (ApiResources) — registre des audiences API et de leurs scopes : l'`aud` d'un access token porte le nom des resources dont des scopes ont été accordés, tout scope non enregistré est refusé (`invalid_scope`)
@@ -72,6 +73,7 @@ les politiques de sécurité** — le glue entre la spec et la lib crypto.
 | `/session_state` + `/check_session` | Session Management (iframe OP + statut)   | ✅   |
 | `/openid20/checkid_setup`, `/openid20/continue`, `/openid20/check_authentication`, `/openid20/id/{id}` | Migration OpenID 2.0 → OpenID Connect (spec OIDF, **désactivé par défaut**) | ✅ |
 | `/openid20-identifiers`             | Export / liaison des identifiants OpenID 2.0 (administration, **désactivé par défaut**) | ✅ |
+| `/.well-known/ssf-configuration` + `/sse*` | Shared Signals Framework — transmitter CAEP (RFC 8935/8936, **désactivé par défaut**) | ✅ |
 
 ## Documentation
 
@@ -80,6 +82,7 @@ les politiques de sécurité** — le glue entre la spec et la lib crypto.
 - [Migration OpenID 2.0 vers OpenID Connect](docs/openid20-migration.md) — spec OIDF, scope `openid2`, claim `openid2_id`, parcours RP
 - [Identité assurance (verified_claims)](docs/identity-assurance.md) — spec OIDF, claim `verified_claims`, metadata eKYC, parcours RP
 - [Fédération (OpenID Federation 1.1)](docs/federation.md) — entity statement de l'OP, chaîne de confiance, clés dédiées ; **désactivé par défaut** (`federation_enabled`)
+- [Shared Signals Framework (SSF / CAEP)](docs/ssf.md) — transmitter d'événements, streams, transport RFC 8935/8936, échantillon [samples/ssf-transmitter-client](samples/ssf-transmitter-client/README.md) ; **désactivé par défaut** (`ssf_enabled`)
 
 ## Structure (Clean Architecture)
 
@@ -353,3 +356,4 @@ gh secret set SONAR_SECRET
 [OpenID Connect Front-Channel Logout]: https://openid.net/specs/openid-connect-frontchannel-1_0.html
 [OpenID Connect Back-Channel Logout]: https://openid.net/specs/openid-connect-backchannel-1_0.html
 [OpenID Connect Session Management]: https://openid.net/specs/openid-connect-session-1_0.html
+[OpenID Shared Signals Framework]: https://openid.net/specs/openid-shared-signals-framework-1_0.html

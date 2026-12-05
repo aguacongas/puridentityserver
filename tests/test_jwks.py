@@ -283,6 +283,7 @@ def test_settings_client_seed_reads_defaults_from_config_toml(
         "sample-cc-client",
         "sample-api-client",
         "sample-admin-client",
+        "sample-ssf-transmitter-client",
         "sample-introspect-client",
         "sample-resource-client",
         "sample-device-client",

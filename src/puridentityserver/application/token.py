@@ -89,6 +89,7 @@ from puridentityserver.application.resource_indicators import (
     resource_audience,
 )
 from puridentityserver.application.scope_registry import ScopeRegistry
+from puridentityserver.application.ssf import SsfTransmitterUseCase
 from puridentityserver.domain.authorization import (
     CIBA_GRANT_TYPE,
     PRE_AUTHORIZED_CODE_GRANT_TYPE,
@@ -109,6 +110,11 @@ from puridentityserver.domain.authorization import (
 from puridentityserver.domain.jwks import JWTAlgorithm
 from puridentityserver.domain.openid20 import OPENID20_ID_CLAIM
 from puridentityserver.domain.revocation import RevokedToken, token_hash
+from puridentityserver.domain.ssf import (
+    EVENT_SESSION_REVOKED,
+    EVENT_SESSIONS_REVOKED,
+    SsfEvent,
+)
 from puridentityserver.domain.subjects import access_token_subject_claims, display_subject
 from puridentityserver.interfaces.domain.client_assertions import (
     JWT_BEARER_GRANT_TYPE_URN,
@@ -244,6 +250,7 @@ class TokenDependencies:
     dpop: DpopGrantGuard | None = None
     openid20_migration: OpenID20MigrationUseCase | None = None
     identity_assurance: IdentityAssuranceUseCase | None = None
+    ssf: SsfTransmitterUseCase | None = None
 
 
 #: Dépendances optionnelles par défaut : aucune feature activée.
@@ -304,6 +311,9 @@ class TokenUseCase:
         ``openid2_id`` n'est émis. ``dependencies.identity_assurance`` résout
         les ``verified_claims`` (OpenID Identity Assurance 1.0) : sans
         injection, aucun membre ``verified_claims`` n'est émis.
+        ``dependencies.ssf`` est le transmitter Shared Signals (issue #326) :
+        la révocation suite à un réemploi de code y émet un SET CAEP/RISC ;
+        sans injection, aucune émission n'a lieu.
         ``client_attestations`` vérifie les en-têtes d'attestation client
         (draft-ietf-oauth-attestation-based-client-auth §6.2) pour les
         clients ``attest_jwt_client_auth`` ; sans injection, ces clients
@@ -532,14 +542,44 @@ class TokenUseCase:
         ``/introspect`` le refuseront, RFC 6750 §3.1) et le refresh token est
         consommé dans le store de rotation. Seules les empreintes SHA-256
         persistées sur le code sont manipulées, jamais le jeton en clair.
+        Quand le transmitter Shared Signals est activé (issue #326), la
+        révocation émet un SET CAEP ``session-revoked`` (et RISC
+        ``sessions-revoked``) vers les streams éligibles.
         """
         if auth_code.access_token_hash and self._revoked_tokens is not None:
             expires_at = auth_code.access_token_expires_at or auth_code.expires_at
             await self._revoked_tokens.save(
                 RevokedToken(token_hash=auth_code.access_token_hash, expires_at=expires_at)
             )
+            await self._emit_revocation_events(auth_code.subject)
         if auth_code.refresh_token_hash:
             await self._refresh_tokens.consume(auth_code.refresh_token_hash)
+
+    async def _emit_revocation_events(self, subject: str) -> None:
+        """Émet les événements de sécurité de la révocation (SSF 1.0 §8.1).
+
+        Sans transmitter activé, aucune émission n'a lieu (feature
+        désactivée par défaut) ; sans sujet sur le code, l'événement est
+        ignoré (aucun ``sub_id`` possible).
+        """
+        ssf = self._dependencies.ssf
+        if ssf is None or not subject:
+            return
+        await ssf.emit(
+            SsfEvent(
+                event_type=EVENT_SESSION_REVOKED,
+                subject=subject,
+                payload={},
+                reason_admin="Authorization code replayed (RFC 6749 4.1.2)",
+            )
+        )
+        await ssf.emit(
+            SsfEvent(
+                event_type=EVENT_SESSIONS_REVOKED,
+                subject=subject,
+                payload={},
+            )
+        )
 
     async def _record_issued_tokens(
         self,

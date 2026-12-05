@@ -1,6 +1,6 @@
 """Conteneur des stores partagés et cycle de vie des stockages.
 
-``Stores`` regroupe les quinze repositories de persistance du serveur,
+``Stores`` regroupe les seize repositories de persistance du serveur,
 construits une seule fois par ``build_stores`` depuis les ``Settings``.
 Le serveur ``full`` partage ces instances entre l'administration et le
 protocole ; les serveurs ``admin`` et ``protocol`` isolés les construisent
@@ -35,6 +35,7 @@ from puridentityserver.infrastructure.persistence.factory import (
     build_pushed_authorization_repository,
     build_refresh_token_repository,
     build_revoked_token_repository,
+    build_ssf_stream_repository,
     build_user_repository,
 )
 from puridentityserver.infrastructure.settings import Settings
@@ -74,6 +75,9 @@ from puridentityserver.interfaces.repositories.refresh_token_repository import (
 from puridentityserver.interfaces.repositories.revoked_token_repository import (
     RevokedTokenRepository,
 )
+from puridentityserver.interfaces.repositories.ssf_stream_repository import (
+    SsfStreamRepository,
+)
 from puridentityserver.interfaces.repositories.user_repository import UserRepository
 
 
@@ -96,10 +100,11 @@ class Stores:
     api_resource: ApiResourceRepository
     dpop_replay: DpopReplayRepository
     openid20_identifier: OpenID20IdentifierRepository
+    ssf_stream: SsfStreamRepository
 
 
 def build_stores(settings: Settings) -> Stores:
-    """Construit les quinze repositories selon ``STORAGE_TYPE``/``STORAGE_DSN``."""
+    """Construit les seize repositories selon ``STORAGE_TYPE``/``STORAGE_DSN``."""
     return Stores(
         key_pair=build_key_pair_repository(settings),
         client=build_client_repository(settings),
@@ -116,6 +121,7 @@ def build_stores(settings: Settings) -> Stores:
         api_resource=build_api_resource_repository(settings),
         dpop_replay=build_dpop_replay_repository(settings),
         openid20_identifier=build_openid20_identifier_repository(settings),
+        ssf_stream=build_ssf_stream_repository(settings),
     )
 
 
@@ -151,6 +157,7 @@ async def initialise_protocol_stores(stores: Stores, settings: Settings) -> None
     await stores.credential_offer.initialise()
     await stores.dpop_replay.initialise()
     await stores.openid20_identifier.initialise()
+    await stores.ssf_stream.initialise()
     for client in settings.seed_clients:
         await stores.client.save(client)
 
@@ -176,3 +183,4 @@ async def close_protocol_stores(stores: Stores) -> None:
     await stores.credential_offer.close()
     await stores.dpop_replay.close()
     await stores.openid20_identifier.close()
+    await stores.ssf_stream.close()

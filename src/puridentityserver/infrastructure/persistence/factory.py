@@ -48,6 +48,9 @@ from puridentityserver.interfaces.repositories.refresh_token_repository import (
 from puridentityserver.interfaces.repositories.revoked_token_repository import (
     RevokedTokenRepository,
 )
+from puridentityserver.interfaces.repositories.ssf_stream_repository import (
+    SsfStreamRepository,
+)
 from puridentityserver.interfaces.repositories.user_repository import UserRepository
 
 
@@ -131,6 +134,23 @@ def build_revoked_token_repository(settings: Settings) -> RevokedTokenRepository
         return SQLRevokedTokenRepository(
             settings.storage_dsn, settings.storage_lock_wait_timeout_ms
         )
+    raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
+
+
+def build_ssf_stream_repository(settings: Settings) -> SsfStreamRepository:
+    """Retourne le magasin de streams Shared Signals selon ``storage_type``."""
+    if settings.storage_type == "memory":
+        from puridentityserver.infrastructure.persistence.memory.ssf_streams import (
+            InMemorySsfStreamRepository,
+        )
+
+        return InMemorySsfStreamRepository()
+    if settings.storage_type == "sql":
+        from puridentityserver.infrastructure.persistence.sql.ssf_streams import (
+            SQLSsfStreamRepository,
+        )
+
+        return SQLSsfStreamRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 

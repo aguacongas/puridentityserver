@@ -200,6 +200,17 @@ ciba_ttl_seconds = 600
 ciba_min_ttl_seconds = 60
 ciba_interval_seconds = 5
 
+# Shared Signals Framework (OpenID SSF 1.0, transport CAEP/RISC) :
+# - ssf_enabled : monte le transmitter de signaux partagés — metadata
+#   `/.well-known/ssf-configuration`, contrôle des streams (`POST/GET/DELETE /sse`),
+#   statut (`/sse/status`), vérification (`/sse/verification`), poll des SET
+#   (`POST /sse/{stream_id}/events`, RFC 8936) et émission des événements
+#   `session-revoked` (révocation de jeton) et `credential-change` (rotation
+#   de clés). Désactivé par défaut en production (404 sinon) ; actif ici pour
+#   la démonstration et les samples.
+# Surchargeable via `PURIDENTITYSERVER_SSF_ENABLED`.
+ssf_enabled = true
+
 # Migration OpenID 2.0 vers OpenID Connect (spec OIDF, version finale) :
 # - openid20_migration_enabled : accepte le scope `openid2` à /authorize,
 #   porte le claim `openid2_id` dans l'id_token quand un identifiant
@@ -656,6 +667,16 @@ client_id = "sample-admin-client"
 scopes = "openid admin"
 client_type = "confidential"
 client_secret = "admin-demo-secret"
+
+# client du sample transmitter Shared Signals (SSF / CAEP, issue #326) :
+# scopes `ssf.read`/`ssf.manage` pour /sse, plus `admin` pour l'endpoint
+# de déclenchement /admin/ssf/events — échantillon
+# samples/ssf-transmitter-client/.
+[[settings.clients_seed]]
+client_id = "sample-ssf-transmitter-client"
+scopes = "ssf.read ssf.manage admin"
+client_type = "confidential"
+client_secret = "sample-ssf-secret"
 
 [[settings.clients_seed]]
 client_id = "sample-introspect-client"

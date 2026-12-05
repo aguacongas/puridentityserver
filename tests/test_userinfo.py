@@ -644,4 +644,6 @@ class TestUserInfoEndpoint:
             "address",
             "phone",
             "offline_access",
+            "ssf.read",
+            "ssf.manage",
         ]
