@@ -567,6 +567,29 @@ jobs:
             exit 1
           fi
           echo "Export du plan ${{ matrix.plan }} présent : OK"
+  zap-baseline:
+    name: OWASP ZAP Baseline Scan
+    # Le scan attend le déploiement et la disponibilité de l'OP, puis tourne
+    # en parallèle des plans. Il reste indépendant du rapport de certification.
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      issues: write
+    steps:
+      - name: Scan passif de l'OP public
+        # Baseline = spider + analyse passive : pas d'attaque active sur
+        # l'instance Render partagée avec les plans de certification.
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
+        with:
+          target: ${{ env.OP_URL }}
+          # Les alertes sont publiées dans le rapport, sans faire échouer
+          # le workflow à ce stade (phase initiale d'observation).
+          fail_action: false
+          allow_issue_writing: true
+          issue_title: "OWASP ZAP Baseline Scan"
+          artifact_name: zap-baseline
+
   report:
     name: Rapport statique (artefact, sans Pages)
     needs: [prepare, plan]
