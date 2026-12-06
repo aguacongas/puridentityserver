@@ -19,6 +19,7 @@ from puridentityserver.domain.authorization import (
     SubjectType,
     TokenEndpointAuthMethod,
 )
+from puridentityserver.domain.ssf import SseTransmitter, parse_sse_transmitter
 
 from .base import (
     DEFAULT_LOCK_WAIT_TIMEOUT_MS,
@@ -115,6 +116,12 @@ class ClientRow(PersistenceBase):
     )
     sector_identifier_uri: Mapped[str] = mapped_column(
         String(512), default="", server_default=text("''")
+    )
+    #: Transmitter de confiance déclaré par le client (issue #327) :
+    #: ``{issuer, events}`` ou ``{}`` — colonne auto-migrée à
+    #: l'initialisation (`migrate_add_missing_columns`).
+    sse_transmitter: Mapped[dict[str, object]] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'")
     )
 
 
@@ -227,7 +234,22 @@ def _to_row(client: Client) -> ClientRow:
         fapi2_enabled=client.fapi2_enabled,
         subject_type=client.subject_type.value,
         sector_identifier_uri=client.sector_identifier_uri,
+        sse_transmitter=_sse_to_row(client.sse_transmitter),
     )
+
+
+def _sse_to_row(transmitter: SseTransmitter) -> dict[str, object]:
+    """Serialise le transmitter de confiance d'une ligne (vide si non déclaré)."""
+    if not transmitter.is_configured:
+        return {}
+    return {"issuer": transmitter.issuer, "events": list(transmitter.events)}
+
+
+def _sse_from_row(raw: object) -> SseTransmitter:
+    """Reconstruit le transmitter de confiance persisté (``{}`` = non déclaré)."""
+    if not isinstance(raw, dict) or not raw.get("issuer"):
+        return SseTransmitter()
+    return parse_sse_transmitter(raw)
 
 
 def _cors_origins(row: ClientRow) -> frozenset[str]:
@@ -321,4 +343,5 @@ def _from_row(row: ClientRow) -> Client:
         fapi2_enabled=row.fapi2_enabled,
         subject_type=_subject_type(row.subject_type),
         sector_identifier_uri=_text(row.sector_identifier_uri),
+        sse_transmitter=_sse_from_row(row.sse_transmitter),
     )

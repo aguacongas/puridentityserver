@@ -1155,3 +1155,148 @@ class TestRegistrationDcrFullGrantsMatrix:
                 usecase.register(RegisterRequest(metadata, initial_access_token=_INITIAL_TOKEN))
             )
             assert isinstance(result, expected), (extra, type(result))
+
+
+class TestRegisterSseTransmitter:
+    """Couvre le champ ``sse_transmitter`` de la DCR (issue #327)."""
+
+    def test_registers_string_transmitter_and_persists_it(self) -> None:
+        usecase = _usecase()
+
+        result = run(
+            usecase.register(
+                RegisterRequest(
+                    {**_REGISTRATION, "sse_transmitter": "https://tx.example"},
+                    initial_access_token=_INITIAL_TOKEN,
+                )
+            )
+        )
+
+        assert isinstance(result, ClientRegistration)
+        assert result.sse_transmitter == {"issuer": "https://tx.example", "events": []}
+        stored = run(usecase._clients.find_by_id(result.client_id))
+        assert stored is not None
+        assert stored.sse_transmitter.issuer == "https://tx.example"
+        assert stored.sse_transmitter.events == ()
+        read = run(
+            usecase.read(ReadClientRequest(result.client_id, result.registration_access_token))
+        )
+        assert isinstance(read, ClientRegistration)
+        assert read.sse_transmitter == result.sse_transmitter
+
+    def test_registers_table_transmitter_with_events(self) -> None:
+        usecase = _usecase()
+        event = "https://schemas.openid.net/secevent/risc/event-type/sessions-revoked"
+
+        result = run(
+            usecase.register(
+                RegisterRequest(
+                    {
+                        **_REGISTRATION,
+                        "sse_transmitter": {"issuer": "https://tx.example", "events": [event]},
+                    },
+                    initial_access_token=_INITIAL_TOKEN,
+                )
+            )
+        )
+
+        assert isinstance(result, ClientRegistration)
+        assert result.sse_transmitter == {"issuer": "https://tx.example", "events": [event]}
+        stored = run(usecase._clients.find_by_id(result.client_id))
+        assert stored is not None
+        assert stored.sse_transmitter.events == (event,)
+
+    def test_accepts_full_metadata_url_as_issuer(self) -> None:
+        usecase = _usecase()
+        url = "https://tx.example/.well-known/ssf-configuration"
+
+        result = run(
+            usecase.register(
+                RegisterRequest(
+                    {**_REGISTRATION, "sse_transmitter": url},
+                    initial_access_token=_INITIAL_TOKEN,
+                )
+            )
+        )
+
+        assert isinstance(result, ClientRegistration)
+        stored = run(usecase._clients.find_by_id(result.client_id))
+        assert stored is not None
+        assert stored.sse_transmitter.metadata_url == url
+
+    def test_rejects_invalid_transmitter_values(self) -> None:
+        usecase = _usecase()
+
+        for bad in (
+            "ftp://tx.example",
+            "https://tx.example/#frag",
+            {"issuer": "https://tx.example", "unknown": True},
+            {"issuer": ""},
+            42,
+            ["https://tx.example"],
+        ):
+            result = run(
+                usecase.register(
+                    RegisterRequest(
+                        {**_REGISTRATION, "sse_transmitter": bad},
+                        initial_access_token=_INITIAL_TOKEN,
+                    )
+                )
+            )
+            assert isinstance(result, RegistrationError), (bad, type(result))
+            assert result.error == "invalid_client_metadata", bad
+
+    def test_update_sets_then_clears_transmitter(self) -> None:
+        usecase = _usecase()
+        registered = _registered(usecase)
+        token = registered.registration_access_token
+        client_id = registered.client_id
+
+        posed = run(
+            usecase.update(
+                UpdateClientRequest(
+                    client_id,
+                    token,
+                    {**_REGISTRATION, "sse_transmitter": "https://tx.example"},
+                )
+            )
+        )
+
+        assert isinstance(posed, ClientRegistration)
+        assert posed.sse_transmitter["issuer"] == "https://tx.example"
+        stored = run(usecase._clients.find_by_id(client_id))
+        assert stored is not None
+        assert stored.sse_transmitter.is_configured is True
+
+        cleared = run(usecase.update(UpdateClientRequest(client_id, token, dict(_REGISTRATION))))
+
+        assert isinstance(cleared, ClientRegistration)
+        assert cleared.sse_transmitter == {}
+        stored = run(usecase._clients.find_by_id(client_id))
+        assert stored is not None
+        assert stored.sse_transmitter.is_configured is False
+
+    def test_http_response_echoes_transmitter(self) -> None:
+        settings = _ENDPOINT_SETTINGS
+
+        with TestClient(create_app(settings)) as client:
+            response = client.post(
+                "/register",
+                json={**_REGISTRATION, "sse_transmitter": "https://tx.example"},
+                headers={"authorization": f"Bearer {_INITIAL_TOKEN}"},
+            )
+
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["sse_transmitter"] == {"issuer": "https://tx.example", "events": []}
+
+    def test_http_rejects_invalid_transmitter(self) -> None:
+        with TestClient(create_app(_ENDPOINT_SETTINGS)) as client:
+            response = client.post(
+                "/register",
+                json={**_REGISTRATION, "sse_transmitter": "not-a-url"},
+                headers={"authorization": f"Bearer {_INITIAL_TOKEN}"},
+            )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["error"] == "invalid_client_metadata"

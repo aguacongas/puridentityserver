@@ -8,8 +8,9 @@ compatible SQLite, PostgreSQL et MySQL.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any, cast
 
-from sqlalchemy import JSON, Boolean, DateTime, String, text
+from sqlalchemy import JSON, Boolean, CursorResult, DateTime, String, delete, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -96,6 +97,16 @@ class SQLRefreshTokenRepository:
             if row is not None:
                 await session.delete(row)
                 await session.commit()
+
+    async def delete_by_subject(self, subject: str) -> int:
+        """Supprime tous les refresh tokens du ``subject`` ; retourne le compte (issue #327)."""
+        async with self._session_factory() as session:
+            result = await session.execute(
+                delete(RefreshTokenRow).where(RefreshTokenRow.subject == subject)
+            )
+            count = cast(CursorResult[Any], result).rowcount
+            await session.commit()
+        return int(count or 0)
 
 
 def _to_row(token: RefreshToken) -> RefreshTokenRow:

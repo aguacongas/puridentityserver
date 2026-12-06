@@ -1,11 +1,18 @@
-# Shared Signals Framework — transmitter (SSF / CAEP)
+# Shared Signals Framework — transmitter + receiver (SSF / CAEP / RISC)
 
-Implémentation du **transmitter** de l'[OpenID Shared Signals Framework
-1.0](https://openid.net/specs/openid-shared-signals-framework-1_0.html) :
-émission d'événements **CAEP** ([Continuous Assurance Evaluation
-Profile](https://openid.net/specs/openid-continuous-assurance-profile-1_0.html))
-vers des receivers via des **streams** de signaux partagés, avec les
-transports **push** (RFC 8935) et **poll** (RFC 8936).
+Implémentation de l'[OpenID Shared Signals Framework
+1.0](https://openid.net/specs/openid-shared-signals-framework-1_0.html)
+dans les deux rôles :
+
+- **transmitter** : émission d'événements **CAEP**
+  ([Continuous Assurance Evaluation
+  Profile](https://openid.net/specs/openid-continuous-assurance-profile-1_0.html))
+  vers des receivers via des **streams** de signaux partagés, avec les
+  transports **push** (RFC 8935) et **poll** (RFC 8936) ;
+- **receiver** (issue #327) : réception de **SET poussés** (RFC 8935)
+  par un transmitter tiers configuré et **révocation locale** des jetons
+  du sujet concerné (événements **RISC**
+  [sessions-revoked / tokens-revoked / session-revoked]).
 
 La feature est **désactivée par défaut** (`ssf_enabled = false`) : tous
 les endpoints SSF répondent `404` tant que le flag n'est pas activé.
@@ -33,6 +40,7 @@ export PURIDENTITYSERVER_SSF_ENABLED=true
 | `/sse/verification` | POST | Rejeu du SET de vérification (SSF §8.1.4.2) → **204** |
 | `/sse/{stream_id}/events` | POST | Poll des SET en attente (RFC 8936 §2.2) — URL unique par stream |
 | `/admin/ssf/events` | POST | Déclenchement d'un événement de gestion (voir plus bas) |
+| `/sse/events` | POST | **Receiver** : SET poussés par un transmitter tiers (RFC 8935 §2.2) → **200 `{}`** (montage conditionnel, voir « Receiver ») |
 
 Toutes les routes SSF exigent un `Authorization: Bearer <access_token>`
 valide portant les scopes `ssf.read` (lecture/poll/vérification) ou
@@ -147,11 +155,95 @@ Chaque SET est ensuite distribué **uniquement** aux streams `enabled`
 dont `events_delivered` contient le type d'événement — les streams sont
 la source de vérité des abonnements (modèle SSF §8.1).
 
+## Receiver : SET poussés (RFC 8935)
+
+L'OP peut consommer les signaux d'un **transmitter tiers** : il expose
+`POST /sse/events`, accepte les SET signés qu'on lui pousse et
+**révoque localement** les jetons des sujets concernés (RISC).
+
+### Monter le receiver
+
+Le receiver n'est monté que si **les deux** conditions sont réunies :
+
+1. `ssf_enabled = true` ;
+2. au moins un client seed déclare un champ `sse_transmitter`
+   (`config.toml`, surchargeable par
+   `PURIDENTITYSERVER_CLIENTS_SEED` en JSON).
+
+Sans cela, `POST /sse/events` répond `404` (aucun coût ni surface
+inutile).
+
+```toml
+[[settings.clients_seed]]
+client_id = "sample-ssf-receiver-client"
+scopes = "openid profile"
+client_type = "confidential"
+client_secret = "sample-ssf-receiver-secret"
+redirect_uris = ["http://127.0.0.1:8000/callback"]
+sse_transmitter = { issuer = "http://127.0.0.1:8011" }
+```
+
+- **clé** : `client_id` du client seed (le champ n'est lisible qu'au
+  démarrage, dans la configuration seed — voir plus bas) ;
+- **valeur** : l'issuer du transmitter (résolution de sa metadata
+  `/.well-known/ssf-configuration` → `jwks_uri` → vérification de la
+  signature des SET), **ou** l'URL directe de ce document ; ou une
+  table `{issuer = ..., events = [...]}` pour borner la souscription
+  (défaut : tous les événements recevables). Via DCR, le champ accepte
+  la même forme en `sse_transmitter` de `client_metadata`
+  (`invalid_client_metadata` si valeur invalide).
+
+### Traitement d'un SET reçu
+
+Ordre strict (le `jti` n'est mémorisé **qu'après** validation
+sémantique, jamais en cas d'échec) :
+
+1. corps présent et typé `application/secevent+jwt` → sinon **400**
+   `invalid_request` (jamais de 500) ;
+2. décodage du `iss` **non vérifié** pour résoudre le transmitter
+   déclaré (fetch de sa metadata, cache) → `iss` inconnu : **400** ;
+3. vérification de la **signature** (JWKS du transmitter) → **400** si
+   erronée ;
+4. **fraîcheur** `iat` (horloge ±60 s) → **400** si expiré/futur ;
+5. **anti-replay** : lecture du `jti` (fenêtre 600 s, namespace
+   `ssf-set:`) → si déjà vu, **200 `{}`** acquitté sans re-traitement ;
+6. **événement souscrit** : présent dans `RECEIVABLE_EVENTS` (RISC
+   sessions-revoked / tokens-revoked / session-revoked) **et** dans la
+   souscription `sse_transmitter` → sinon **200 ack silencieux** (jamais
+   d'erreur : l'événement est hors périmètre) ;
+7. **sujet résolvable** : `sub_id` au format `iss_sub` dont `iss` vaut
+   l'issuer local ou l'issuer du transmitter déclaré, et `sub` trouvé
+   dans le user store → sinon **400** (format `opaque` rejeté) ;
+8. mémorisation du `jti` puis **révocation locale** du sujet : jetons
+   révoqués (`revoked_subjects` + purge des refresh tokens du sujet) et
+   jetons dont le `sub` correspond invalidés via l'introspection
+   (`/introspect` → `active: false`, `/userinfo` → `401`).
+
+Aucun SET n'est **réémis** à la réception (l'OP n'est pas un relais) ;
+l'effet observable est la révocation locale.
+
+### Souscription par client
+
+```toml
+sse_transmitter = { issuer = "https://transmitter.example", events = [
+  "https://schemas.openid.net/secevent/risc/event-type/sessions-revoked",
+] }
+```
+
+Un événement connu mais non souscrit → `200` ack silencieux (SSF : le
+receiver ignore ce qu'il n'a pas demandé, sans erreur).
+
 ## Échantillon pas-à-pas
 
-Voir [`samples/ssf-transmitter-client/`](../samples/ssf-transmitter-client/README.md)
-(scénario de bout en bout automatisé, port dédié) et la configuration de
-démonstration [`config.toml`](../config.toml) (`ssf_enabled = true`).
+- [`samples/ssf-transmitter-client/`](../samples/ssf-transmitter-client/README.md)
+  : scénario transmitter de bout en bout automatisé ;
+- [`samples/ssf-receiver-client/`](../samples/ssf-receiver-client/README.md)
+  : scénario receiver (SET poussés → révocation locale du sujet,
+  anti-replay, rejets 400) + transmitter statif local (`transmitter.py`,
+  port `8011`) ;
+
+et la configuration de démonstration [`config.toml`](../config.toml)
+(`ssf_enabled = true`, clients seed des deux samples).
 
 ## Certification
 

@@ -168,6 +168,9 @@ class UserInfoUseCase:
         if await self._blacklist.is_revoked(token_hash(request.access_token)):
             return UserInfoError(error="invalid_token", error_description="Access token révoqué")
 
+        if await self._blacklist.is_subject_revoked(str(claims.get("sub", ""))):
+            return UserInfoError(error="invalid_token", error_description="Sujet révoqué")
+
         certificate_error = certificate_binding_error(claims, request.tls_certificate)
         if certificate_error:
             return UserInfoError(error="invalid_token", error_description=certificate_error)

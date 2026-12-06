@@ -87,6 +87,7 @@ max-complexity = 10
 "src/puridentityserver/infrastructure/request_object.py" = ["suspicious-url-open-usage"]  # urllib GET du request_uri : schéma http(s) imposé, destination filtrée (anti-SSRF), sans redirection, taille/délai bornés (# NOSONAR(S310) in situ)
 "src/puridentityserver/infrastructure/status_list.py" = ["suspicious-url-open-usage"]  # urllib GET de la status list (OTSL §8.1) : schéma http(s) imposé, destination filtrée (anti-SSRF), sans redirection, type MIME, taille/délai bornés (# NOSONAR(S310) in situ)
 "src/puridentityserver/infrastructure/ssf_delivery.py" = ["suspicious-url-open-usage"]  # urllib POST du SET push (RFC 8935) : endpoint_url du stream créé par le receiver, sans redirection, un seul essai, délai borné (# NOSONAR(S310) in situ)
+"src/puridentityserver/infrastructure/ssf_receiver.py" = ["suspicious-url-open-usage"]  # urllib GET de la metadata SSF et du JWKS du transmitter tiers (issuer déclaré en config), schéma http(s) contraint, sans redirection, délai borné (# NOSONAR(S310) in situ)
 "scripts/**" = ["print", "suspicious-subprocess-import", "subprocess-without-shell-equals-true", "suspicious-xml-etree-import", "suspicious-xml-element-tree-usage"]  # scripts de dev : print + subprocess ok ; XML non traité comme fiable si outillage ajouté
 "samples/**/smoke_test.py" = ["assert", "print", "suspicious-subprocess-import", "subprocess-without-shell-equals-true", "try-except-in-loop", "hardcoded-password-string", "hardcoded-password-func-arg", "weak-cryptographic-key"]  # smoke test : print + assert + subprocess + polling retries + valeurs de référence (token/secret client démo) + clé RSA 1024 bits volontaire pour prouver la défense du serveur (RFC 7518 §4.3)
 "samples/oidc_harness/**" = ["assert", "undocumented-public-module", "undocumented-public-class", "undocumented-public-method", "undocumented-public-function", "hardcoded-password-string", "hardcoded-password-func-arg", "weak-cryptographic-key"]  # mini-RP de démonstration repris du rejeu conformance : asserts de flux, seeds client/user de référence, clé RSA 1024 bits volontaire (rejet prouvé côté OP)
@@ -96,6 +97,7 @@ max-complexity = 10
 "certification/local/oid4vci_initiator.py" = ["suspicious-url-open-usage"]  # initiateur de certification : urlopen limité aux endpoints OP (http(s) de l'environnement) et à la suite (CONFORMANCE_SERVER), sans schéma utilisateur
 "certification/generate_pki.py" = ["print"]  # CLI d'outillage : affiche les PEM à réinjecter dans les plans oid4vci (stdout)
 "samples/**/client.py" = ["print", "weak-cryptographic-key"]  # démo CLI : affichage de résultats ; clé RSA 1024 bits volontaire pour prouver le rejet d'une clé courte
+"samples/**/transmitter.py" = ["print"]  # CLI du transmitter statif : affichage de résultats (metadata/JWKS servis, SET poussé)
 
 [tool.ruff.format]
 quote-style = "double"

@@ -241,6 +241,8 @@ class SsfTransmitterUseCase:
             return invalid_token()
         if await self._revoked_tokens.is_revoked(token_hash(token.strip())):
             return invalid_token()
+        if await self._revoked_tokens.is_subject_revoked(str(claims.get("sub", ""))):
+            return invalid_token()
         if required_scope not in str(claims.get("scope", "")).split():
             return insufficient_scope()
         return SsfPrincipal(subject=str(claims.get("sub", "")) or self._config.issuer)

@@ -251,10 +251,14 @@ Le fichier contient actuellement :
   `PURIDENTITYSERVER_CIBA_*`) ;
 - le **Shared Signals Framework** (`ssf_enabled` — OpenID SSF 1.0 :
   transmitter d'événements CAEP, metadata `/.well-known/ssf-configuration`,
-  streams `/sse`, poll RFC 8936, voir `PURIDENTITYSERVER_SSF_ENABLED` et
-  [`docs/ssf.md`](ssf.md)) avec le client
+  streams `/sse`, poll RFC 8936, **receiver** de SET poussés RFC 8935
+  (`POST /sse/events`, monté si au moins un client seed déclare un
+  `sse_transmitter`), voir `PURIDENTITYSERVER_SSF_ENABLED` et
+  [`docs/ssf.md`](ssf.md)) avec les clients
   `sample-ssf-transmitter-client` (`ssf.read ssf.manage admin`, voir
-  `samples/ssf-transmitter-client/`) ;
+  `samples/ssf-transmitter-client/`) et
+  `sample-ssf-receiver-client` (`sse_transmitter` → issuer
+  `http://127.0.0.1:8011`, voir `samples/ssf-receiver-client/`) ;
 - le **resource server intégré** (`protected_resource_enabled` — RFC 8707 /
   FAPI-R-6.2.1 : endpoint `GET /protected-resource` validant le Bearer
   présenté, voir `PURIDENTITYSERVER_PROTECTED_RESOURCE_ENABLED`) et le

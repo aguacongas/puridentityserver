@@ -82,7 +82,7 @@ les politiques de sécurité** — le glue entre la spec et la lib crypto.
 - [Migration OpenID 2.0 vers OpenID Connect](docs/openid20-migration.md) — spec OIDF, scope `openid2`, claim `openid2_id`, parcours RP
 - [Identité assurance (verified_claims)](docs/identity-assurance.md) — spec OIDF, claim `verified_claims`, metadata eKYC, parcours RP
 - [Fédération (OpenID Federation 1.1)](docs/federation.md) — entity statement de l'OP, chaîne de confiance, clés dédiées ; **désactivé par défaut** (`federation_enabled`)
-- [Shared Signals Framework (SSF / CAEP)](docs/ssf.md) — transmitter d'événements, streams, transport RFC 8935/8936, échantillon [samples/ssf-transmitter-client](samples/ssf-transmitter-client/README.md) ; **désactivé par défaut** (`ssf_enabled`)
+- [Shared Signals Framework (SSF / CAEP / RISC)](docs/ssf.md) — transmitter d'événements, streams, transport RFC 8935/8936, receiver de SET poussés (`POST /sse/events` → révocation locale des sujets), échantillons [samples/ssf-transmitter-client](samples/ssf-transmitter-client/README.md) et [samples/ssf-receiver-client](samples/ssf-receiver-client/README.md) ; **désactivé par défaut** (`ssf_enabled`)
 
 ## Structure (Clean Architecture)
 

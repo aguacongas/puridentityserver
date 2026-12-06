@@ -27,6 +27,22 @@ class RevokedToken:
     revoked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+@dataclass(frozen=True, slots=True)
+class RevokedSubject:
+    """Sujet révoqué avant l'expiration naturelle de ses jetons (issue #327).
+
+    Index complémentaire du denylist : le hash de jeton ne permet pas
+    d'atteindre les jetons déjà délivrés à un sujet. ``expires_at`` borne
+    la fenêtre de révocation (tout access token émis avant elle meurt en
+    même temps que la fenêtre), la purge suit la même règle que les
+    empreintes.
+    """
+
+    subject: str
+    expires_at: datetime
+    revoked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
 def token_hash(token: str) -> str:
     """Empreinte SHA-256 (hexadécimale) d'un jeton JWT.
 

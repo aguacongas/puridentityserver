@@ -73,6 +73,7 @@ from puridentityserver.application.revocation import RevocationConfig, Revocatio
 from puridentityserver.application.scope_registry import ScopeRegistry
 from puridentityserver.application.session_management import SessionManagementUseCase
 from puridentityserver.application.ssf import SsfConfig, SsfTransmitterUseCase
+from puridentityserver.application.ssf_receiver import SsfReceiverConfig, SsfReceiverUseCase
 from puridentityserver.application.token import TokenConfig, TokenDependencies, TokenUseCase
 from puridentityserver.application.userinfo import UserInfoConfig, UserInfoUseCase
 from puridentityserver.domain.authorization import Scope, TokenEndpointAuthMethod
@@ -137,6 +138,7 @@ from puridentityserver.infrastructure.signed_request_object import (
     PyJWTSignedRequestObjectVerifier,
 )
 from puridentityserver.infrastructure.ssf_delivery import HTTPSetPushNotifier
+from puridentityserver.infrastructure.ssf_receiver import HttpSsfMetadataFetcher, JwksSetVerifier
 from puridentityserver.infrastructure.status_list import StatusListFetcher
 from puridentityserver.infrastructure.tokens import PyJWTTokenManager
 from puridentityserver.interfaces.api.authorize import _TrustChainRedirectResolver, authorize_router
@@ -163,6 +165,7 @@ from puridentityserver.interfaces.api.revocation import revocation_router
 from puridentityserver.interfaces.api.same_origin import SameOriginFormGuardMiddleware
 from puridentityserver.interfaces.api.session_management import session_management_router
 from puridentityserver.interfaces.api.ssf import ssf_router
+from puridentityserver.interfaces.api.ssf_receiver import ssf_receiver_router
 from puridentityserver.interfaces.api.token import token_router
 from puridentityserver.interfaces.api.userinfo import userinfo_router
 from puridentityserver.interfaces.domain.bearer import BearerTokenVerifier
@@ -503,6 +506,19 @@ def _ssf_transmitter(
     return usecase, authorizer
 
 
+def _ssf_receiver_enabled(settings: Settings) -> bool:
+    """Active le receiver si ``ssf_enabled`` et au moins un client le déclare (issue #327).
+
+    Le montage dépend des clients seedés (seule source lisible
+    synchroniquement au montage des routes) : un ``sse_transmitter``
+    enregistré par DCR est honoré dès qu'au moins un client seed
+    déclare la configuration — voir ``docs/ssf.md``.
+    """
+    if not settings.ssf_enabled:
+        return False
+    return any(client.sse_transmitter.is_configured for client in settings.seed_clients)
+
+
 class ProtocolDependencies:
     """Conteneur des dépendances du serveur protocole (repos, managers, usecases).
 
@@ -703,6 +719,24 @@ class ProtocolDependencies:
                 self.key_manager,
                 self.bearer_verifier,
                 self.jwks_usecase.rotate_signing_keys,
+            )
+        self.ssf_receiver_usecase: SsfReceiverUseCase | None = None
+        if _ssf_receiver_enabled(settings):
+            # Receiver Shared Signals (issue #173, sous-issue #327) :
+            # reçoit les SET poussés par les transmitters de confiance
+            # déclarés et révoque localement les sujets concernés.
+            self.ssf_receiver_usecase = SsfReceiverUseCase(
+                SsfReceiverConfig(
+                    issuer=settings.issuer,
+                    access_token_ttl_seconds=settings.access_token_ttl_seconds,
+                ),
+                self.readers.client,
+                self.readers.user,
+                stores.revoked,
+                stores.refresh,
+                stores.dpop_replay,
+                metadata_fetcher=HttpSsfMetadataFetcher(),
+                set_verifier=JwksSetVerifier(),
             )
         self.token_usecase = TokenUseCase(
             TokenConfig(
@@ -981,6 +1015,20 @@ class ProtocolDependencies:
         seed = load_credential_key_pair(self.settings.oid4vci_encryption_key_pem)
         await self.stores.key_pair.save(seed)
 
+    def _mount_ssf(self, app: FastAPI) -> None:
+        """Monte transmitter et receiver Shared Signals (issues #326 et #327).
+
+        Le transmitter s'il est construit (``ssf_enabled``), le receiver
+        s'il l'est aussi (``ssf_enabled`` + client seed déclarant un
+        ``sse_transmitter``) : sans feature, aucune route SSF n'existe.
+        """
+        if self.ssf_usecase is not None:
+            app.include_router(
+                ssf_router(self.ssf_usecase, admin_authorizer=self.ssf_admin_authorizer)
+            )
+        if self.ssf_receiver_usecase is not None:
+            app.include_router(ssf_receiver_router(self.ssf_receiver_usecase))
+
     def mount(self, app: FastAPI) -> None:
         """Monte les endpoints de protocole OIDC/OAuth sur ``app``."""
         app.include_router(discovery_router(self.discovery_usecase))
@@ -1080,12 +1128,7 @@ class ProtocolDependencies:
             )
         app.include_router(introspect_router(self.introspect_usecase))
         app.include_router(revocation_router(self.revocation_usecase))
-        if self.ssf_usecase is not None:
-            # Feature `ssf_enabled` : metadata, streams, vérification,
-            # poll et endpoint admin de déclenchement (issue #326).
-            app.include_router(
-                ssf_router(self.ssf_usecase, admin_authorizer=self.ssf_admin_authorizer)
-            )
+        self._mount_ssf(app)
         app.include_router(logout_router(self.logout_usecase))
         app.include_router(session_management_router(self.session_management, self.readers.client))
         if self.settings.registration_enabled:

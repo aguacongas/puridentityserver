@@ -206,7 +206,10 @@ ciba_interval_seconds = 5
 #   statut (`/sse/status`), vérification (`/sse/verification`), poll des SET
 #   (`POST /sse/{stream_id}/events`, RFC 8936) et émission des événements
 #   `session-revoked` (révocation de jeton) et `credential-change` (rotation
-#   de clés). Désactivé par défaut en production (404 sinon) ; actif ici pour
+#   de clés) — et, si au moins un client seed déclare un
+#   `sse_transmitter`, le receiver `POST /sse/events` (RFC 8935) qui
+#   révoque localement les sujets des SET reçus (issue #327).
+#   Désactivé par défaut en production (404 sinon) ; actif ici pour
 #   la démonstration et les samples.
 # Surchargeable via `PURIDENTITYSERVER_SSF_ENABLED`.
 ssf_enabled = true
@@ -677,6 +680,23 @@ client_id = "sample-ssf-transmitter-client"
 scopes = "ssf.read ssf.manage admin"
 client_type = "confidential"
 client_secret = "sample-ssf-secret"
+
+# client du sample receiver Shared Signals (issue #327) : déclare le
+# transmitter tiers de confiance dont il consomme les SET poussés sur
+# `POST /sse/events` (révocation locale du sujet reçu). La valeur est
+# l'issuer du transmitter (ou l'URL de son document `ssf-configuration`) ;
+# `events = [...]` optionnel borne la souscription (défaut : tous les
+# événements recevables : sessions-revoked, tokens-revoked,
+# session-revoked). L'issuer vise le transmitter statique du sample —
+# échantillon samples/ssf-receiver-client/. Le redirect_uri autorise le
+# flow Authorization Code du scénario manuel (login Alice).
+[[settings.clients_seed]]
+client_id = "sample-ssf-receiver-client"
+scopes = "openid profile"
+client_type = "confidential"
+client_secret = "sample-ssf-receiver-secret"
+redirect_uris = ["http://127.0.0.1:8000/callback"]
+sse_transmitter = { issuer = "http://127.0.0.1:8011" }
 
 [[settings.clients_seed]]
 client_id = "sample-introspect-client"
