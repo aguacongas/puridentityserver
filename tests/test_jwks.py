@@ -284,6 +284,7 @@ def test_settings_client_seed_reads_defaults_from_config_toml(
         "sample-api-client",
         "sample-admin-client",
         "sample-ssf-transmitter-client",
+        "sample-ssf-receiver-client",
         "sample-introspect-client",
         "sample-resource-client",
         "sample-device-client",
@@ -327,6 +328,14 @@ def test_settings_client_seed_reads_defaults_from_config_toml(
         c for c in settings.seed_clients if c.client_id == "sample-prompt-create-client"
     )
     assert prompt_create_client.redirect_uris == frozenset({"http://127.0.0.1:8124/callback"})
+    receiver_client = next(
+        c for c in settings.seed_clients if c.client_id == "sample-ssf-receiver-client"
+    )
+    assert receiver_client.sse_transmitter.is_configured is True
+    assert receiver_client.sse_transmitter.issuer == "http://127.0.0.1:8011"
+    assert receiver_client.sse_transmitter.metadata_url == (
+        "http://127.0.0.1:8011/.well-known/ssf-configuration"
+    )
 
 
 def test_settings_client_seed_parses_lifetime_fields() -> None:

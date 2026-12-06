@@ -96,6 +96,7 @@ max-complexity = 10
 "certification/local/oid4vci_initiator.py" = ["suspicious-url-open-usage"]  # initiateur de certification : urlopen limité aux endpoints OP (http(s) de l'environnement) et à la suite (CONFORMANCE_SERVER), sans schéma utilisateur
 "certification/generate_pki.py" = ["print"]  # CLI d'outillage : affiche les PEM à réinjecter dans les plans oid4vci (stdout)
 "samples/**/client.py" = ["print", "weak-cryptographic-key"]  # démo CLI : affichage de résultats ; clé RSA 1024 bits volontaire pour prouver le rejet d'une clé courte
+"samples/**/transmitter.py" = ["print"]  # CLI du transmitter statif : affichage de résultats (metadata/JWKS servis, SET poussé)
 
 [tool.ruff.format]
 quote-style = "double"

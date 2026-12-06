@@ -181,6 +181,7 @@ def _registration_json(result: ClientRegistration) -> str:
             result.backchannel_authentication_request_signing_alg,
         ),
         ("sector_identifier_uri", result.sector_identifier_uri),
+        ("sse_transmitter", result.sse_transmitter),
     )
     data.update({name: value for name, value in optional_fields if value})
     return json.dumps(data, separators=(",", ":"))

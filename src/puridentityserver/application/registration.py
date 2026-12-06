@@ -80,6 +80,7 @@ from puridentityserver.domain.key_validation import (
     require_signing_key,
     validate_client_jwks,
 )
+from puridentityserver.domain.ssf import SseTransmitter, parse_sse_transmitter
 from puridentityserver.interfaces.domain.registration import SectorIdentifierFetcher
 from puridentityserver.interfaces.domain.secrets import SecretCipher
 from puridentityserver.interfaces.repositories.client_repository import ClientRepository
@@ -227,6 +228,7 @@ class RegistrationMetadata:
     fapi_enabled: bool = False
     fapi2_enabled: bool = False
     backchannel_user_code_parameter: bool = False
+    sse_transmitter: SseTransmitter = field(default_factory=SseTransmitter)
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,6 +312,7 @@ class ClientRegistration:
     sector_identifier_uri: str = ""
     fapi_enabled: bool = False
     fapi2_enabled: bool = False
+    sse_transmitter: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -419,6 +422,7 @@ class RegistrationUseCase:
             ),
             subject_type=SubjectType(metadata.subject_type),
             sector_identifier_uri=metadata.sector_identifier_uri,
+            sse_transmitter=metadata.sse_transmitter,
         )
         await self._clients.save(client)
         return self._response(
@@ -515,6 +519,7 @@ class RegistrationUseCase:
             ),
             subject_type=SubjectType(metadata.subject_type),
             sector_identifier_uri=metadata.sector_identifier_uri,
+            sse_transmitter=metadata.sse_transmitter,
         )
         await self._clients.save(updated)
         return self._response(updated, client_secret=rotation.issued_secret)
@@ -999,6 +1004,7 @@ class RegistrationUseCase:
             sector_identifier_uri=client.sector_identifier_uri,
             fapi_enabled=client.fapi_enabled,
             fapi2_enabled=client.fapi2_enabled,
+            sse_transmitter=_sse_registration_value(client.sse_transmitter),
         )
 
     def _base_url(self) -> str:
@@ -1032,6 +1038,9 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
     sector_identifier_uri = _parse_sector_identifier_uri(raw)
     if isinstance(sector_identifier_uri, RegistrationError):
         return sector_identifier_uri
+    sse_transmitter = _parse_sse_transmitter(raw)
+    if isinstance(sse_transmitter, RegistrationError):
+        return sse_transmitter
     userinfo_signing_alg = _parse_userinfo_signing_alg(raw)
     if isinstance(userinfo_signing_alg, RegistrationError):
         return userinfo_signing_alg
@@ -1113,6 +1122,7 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
         fapi2_enabled=fapi2_enabled,
         grant_types=grant_types,
         backchannel_user_code_parameter=backchannel_user_code_parameter,
+        sse_transmitter=sse_transmitter,
     )
 
 
@@ -1425,6 +1435,30 @@ def _parse_sector_identifier_uri(raw: dict[str, object]) -> str | RegistrationEr
             "sector_identifier_uri doit être une URI https absolue sans fragment",
         )
     return value
+
+
+def _parse_sse_transmitter(raw: dict[str, object]) -> SseTransmitter | RegistrationError:
+    """Lit ``sse_transmitter`` (issue #327, §5) : issuer du transmitter de confiance.
+
+    Chaîne (issuer ou URL de metadata SSF) ou table ``{issuer, events}`` ;
+    absent = client ne consommant aucun SET. ``ValueError`` du parseur du
+    domaine (clé inconnue, type erroné, issuer non http(s)) →
+    ``invalid_client_metadata``.
+    """
+    value = raw.get("sse_transmitter")
+    if value is None or value == "":
+        return SseTransmitter()
+    try:
+        return parse_sse_transmitter(value)
+    except ValueError as error:
+        return RegistrationError("invalid_client_metadata", str(error))
+
+
+def _sse_registration_value(transmitter: SseTransmitter) -> dict[str, object]:
+    """Serialise le transmitter de confiance pour la réponse d'enregistrement."""
+    if not transmitter.is_configured:
+        return {}
+    return {"issuer": transmitter.issuer, "events": list(transmitter.events)}
 
 
 def _parse_scopes(

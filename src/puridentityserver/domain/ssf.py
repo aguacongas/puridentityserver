@@ -1,16 +1,19 @@
-"""Entités du périmètre Shared Signals — rôle transmitter (SSF 1.0).
+"""Entités du périmètre Shared Signals — rôles transmitter et receiver (SSF 1.0).
 
-Modélise les streams de signaux de sécurité et les SET (Security Event
-Token, RFC 8417) émis vers les receivers : entités pures, sans
-dépendance vers FastAPI, SQLAlchemy ou PyJWT. Les URI d'événements
-reprennent les constantes de la suite de certification (CAEP 1.0,
-RISC 1.0, SSF 1.0) ; le domaine décide quel événement est livré à
-quel stream, l'infrastructure se charge de la signature et du transport.
+Modélise les streams de signaux de sécurité, les SET (Security Event
+Token, RFC 8417) émis vers les receivers, la configuration de
+transmitter de confiance consommée par le receiver et le contrat des
+événements recevables : entités pures, sans dépendance vers FastAPI,
+SQLAlchemy ou PyJWT. Les URI d'événements reprennent les constantes de
+la suite de certification (CAEP 1.0, RISC 1.0, SSF 1.0) ; le domaine
+décide quel événement est livré à quel stream, l'infrastructure se
+charge de la signature et du transport.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 # Méthodes de livraison (SSF 1.0 §6.1, RFC 8935 / RFC 8936).
@@ -23,6 +26,9 @@ EVENT_VERIFICATION = "https://schemas.openid.net/secevent/ssf/event-type/verific
 EVENT_SESSION_REVOKED = "https://schemas.openid.net/secevent/caep/event-type/session-revoked"
 EVENT_CREDENTIAL_CHANGE = "https://schemas.openid.net/secevent/caep/event-type/credential-change"
 EVENT_SESSIONS_REVOKED = "https://schemas.openid.net/secevent/risc/event-type/sessions-revoked"
+#: Événement RISC émis par un transmitter tiers : jamais publié dans
+#: ``events_supported`` (le receiver local le consomme, issue #327).
+EVENT_TOKENS_REVOKED = "https://schemas.openid.net/secevent/risc/event-type/tokens-revoked"
 
 #: Events publiés au document de metadata (``events_supported``).
 SUPPORTED_EVENTS: tuple[str, ...] = (
@@ -30,6 +36,15 @@ SUPPORTED_EVENTS: tuple[str, ...] = (
     EVENT_SESSION_REVOKED,
     EVENT_CREDENTIAL_CHANGE,
     EVENT_SESSIONS_REVOKED,
+)
+
+#: Événements qu'un receiver local sait traiter (RISC 1.0, CAEP 1.0) :
+#: ils déclenchent la révocation du sujet concerné. ``credential-change``
+#: et ``verification`` en sont exclus (aucun effet local attendu).
+RECEIVABLE_EVENTS: tuple[str, ...] = (
+    EVENT_SESSION_REVOKED,
+    EVENT_SESSIONS_REVOKED,
+    EVENT_TOKENS_REVOKED,
 )
 
 #: Statuts admis d'un stream (SSF 1.0 §8.1.2).
@@ -44,6 +59,88 @@ SET_TYP = "secevent+jwt"
 #: Scopes d'accès à l'API transmitter (CAEPIOP-2.7.3).
 SCOPE_SSF_READ = "ssf.read"
 SCOPE_SSF_MANAGE = "ssf.manage"
+
+
+@dataclass(frozen=True, slots=True)
+class SseTransmitter:
+    """Transmitter de confiance déclaré par un client (issue #327, §5).
+
+    ``issuer`` accepte l'issuer du transmitter **ou** l'URL complète de
+    son document de metadata ``/.well-known/ssf-configuration`` ;
+    ``events`` liste les événements souscrits. Une liste vide vaut
+    ``RECEIVABLE_EVENTS`` entiers : configurer l'issuer seul suffit à
+    s'abonner à tous les événements localement traitables.
+    """
+
+    issuer: str = ""
+    events: tuple[str, ...] = ()
+
+    @property
+    def is_configured(self) -> bool:
+        """Indique qu'un transmitter de confiance est déclaré."""
+        return bool(self.issuer)
+
+    @property
+    def subscribed_events(self) -> frozenset[str]:
+        """Événements effectivement souscrits (défaut : tous les recevables)."""
+        return frozenset(self.events) if self.events else frozenset(RECEIVABLE_EVENTS)
+
+    @property
+    def metadata_url(self) -> str:
+        """URL du document de metadata SSF du transmitter (issue #327).
+
+        ``issuer`` peut être l'issuer lui-même (on y append le chemin
+        well-known) ou l'URL du document (reprise telle quelle).
+        """
+        base = self.issuer.rstrip("/")
+        if base.endswith("/.well-known/ssf-configuration"):
+            return base
+        return f"{base}/.well-known/ssf-configuration"
+
+
+#: Clés admises dans une déclaration ``sse_transmitter`` sous forme de table.
+SSE_TRANSMITTER_KEYS = frozenset({"issuer", "events"})
+
+
+def parse_sse_transmitter(raw: object) -> SseTransmitter:
+    """Interprète la valeur d'un champ ``sse_transmitter`` (issue #327).
+
+    ``raw`` est ``None`` (absent), une chaîne (issuer ou URL de metadata
+    SSF) ou une table ``{issuer, events}``. Toute valeur incohérente —
+    clé inconnue, type erroné, issuer sans schéma http(s), fragment —
+    lève ``ValueError`` : le seed TOML échoue au démarrage et la DCR y
+    répond ``invalid_client_metadata``.
+    """
+    if raw is None:
+        return SseTransmitter()
+    if isinstance(raw, str):
+        return SseTransmitter(issuer=_sse_transmitter_issuer(raw))
+    if not isinstance(raw, dict):
+        raise ValueError("sse_transmitter doit être une chaîne (issuer) ou une table")
+    unknown = set(raw) - SSE_TRANSMITTER_KEYS
+    if unknown:
+        raise ValueError(
+            f"sse_transmitter contient des clés inconnues : {', '.join(sorted(unknown))}"
+        )
+    events = raw.get("events", ())
+    if not isinstance(events, (list, tuple)):
+        raise ValueError("sse_transmitter.events doit être un tableau d'URI d'événements")
+    return SseTransmitter(
+        issuer=_sse_transmitter_issuer(str(raw.get("issuer", ""))),
+        events=tuple(str(event) for event in events),
+    )
+
+
+def _sse_transmitter_issuer(value: str) -> str:
+    """Valide l'issuer/URL du transmitter : absolu http(s), sans fragment."""
+    if not value:
+        raise ValueError("sse_transmitter.issuer est requis")
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError("sse_transmitter.issuer doit être une URI http(s) absolue")
+    if parts.fragment:
+        raise ValueError("sse_transmitter.issuer ne doit pas porter de fragment")
+    return value
 
 
 @dataclass(frozen=True, slots=True)

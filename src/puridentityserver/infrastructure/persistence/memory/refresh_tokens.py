@@ -46,6 +46,14 @@ class InMemoryRefreshTokenRepository:
         async with self._lock:
             self._tokens.pop(token_hash, None)
 
+    async def delete_by_subject(self, subject: str) -> int:
+        """Retire tous les jetons du ``subject`` ; retourne le nombre supprimés."""
+        async with self._lock:
+            doomed = [h for h, token in self._tokens.items() if token.subject == subject]
+            for hash_value in doomed:
+                del self._tokens[hash_value]
+        return len(doomed)
+
     async def initialise(self) -> None:
         """Rien à préparer : le magasin existe dès la construction."""
 

@@ -38,6 +38,7 @@ from puridentityserver.domain.jwe import (
 )
 from puridentityserver.domain.jwks import ALL_SIGNING_ALGORITHMS, JWTAlgorithm
 from puridentityserver.domain.password_policy import PasswordPolicy, PasswordPolicyPatch
+from puridentityserver.domain.ssf import parse_sse_transmitter
 from puridentityserver.infrastructure.persistence.sql.base import DEFAULT_LOCK_WAIT_TIMEOUT_MS
 
 _STORAGE_TYPES = ("memory", "sql")
@@ -178,6 +179,7 @@ def _parse_client(raw: dict[str, object]) -> Client:
         backchannel_user_code_parameter=bool(raw.get("backchannel_user_code_parameter")),
         binding_message_max_length=_optional_int(raw, "binding_message_max_length"),
         password_policy=_parse_password_policy_patch(raw.get("password_policy")),
+        sse_transmitter=parse_sse_transmitter(raw.get("sse_transmitter")),
         par_required=bool(raw.get("par_required")),
         fapi_enabled=fapi_enabled,
         fapi2_enabled=fapi2_enabled,

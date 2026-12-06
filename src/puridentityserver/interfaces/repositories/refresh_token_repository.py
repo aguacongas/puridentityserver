@@ -38,6 +38,10 @@ class RefreshTokenRepository(Protocol):
         """Supprime le refresh token (purgé des jetons expirés)."""
         ...
 
+    async def delete_by_subject(self, subject: str) -> int:
+        """Supprime tous les refresh tokens d'un ``subject`` ; retourne le compte (issue #327)."""
+        ...
+
     async def initialise(self) -> None:
         """Prépare le stockage (crée le schéma si nécessaire)."""
         ...

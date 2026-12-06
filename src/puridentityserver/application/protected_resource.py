@@ -123,6 +123,8 @@ class ProtectedResourceUseCase:
             return ProtectedResourceError(
                 error="invalid_token", error_description="Access token révoqué"
             )
+        if await self._revoked_tokens.is_subject_revoked(str(claims.get("sub", ""))):
+            return ProtectedResourceError(error="invalid_token", error_description="Sujet révoqué")
         certificate_error = certificate_binding_error(claims, request.tls_certificate)
         if certificate_error:
             return ProtectedResourceError(

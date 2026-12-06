@@ -726,6 +726,12 @@ class TokenUseCase:
             return self._error("invalid_grant", "Refresh token déjà utilisé (rotation)")
         if stored.expires_at < datetime.now(timezone.utc):
             return self._error("invalid_grant", "Refresh token expiré")
+        if (
+            stored.subject
+            and self._revoked_tokens is not None
+            and await self._revoked_tokens.is_subject_revoked(stored.subject)
+        ):
+            return self._error("invalid_grant", "Sujet révoqué (révocation de session)")
         scopes = stored.scopes
         if request.scope:
             requested = Scope.from_space_separated(request.scope)

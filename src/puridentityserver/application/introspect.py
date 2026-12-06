@@ -100,6 +100,8 @@ class IntrospectUseCase:
             return IntrospectResponse(active=False)
         if await self._blacklist.is_revoked(token_hash(request.token)):
             return IntrospectResponse(active=False)
+        if await self._blacklist.is_subject_revoked(str(claims.get("sub", ""))):
+            return IntrospectResponse(active=False)
         return IntrospectResponse(active=True, claims=self._select_claims(claims))
 
     @staticmethod

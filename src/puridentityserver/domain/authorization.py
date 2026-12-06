@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from puridentityserver.domain.password_policy import PasswordPolicyPatch
+from puridentityserver.domain.ssf import SseTransmitter
 
 
 class Scope(str):
@@ -275,6 +276,11 @@ class Client:
      l'enregistrement** (https, document JSON liste contenant les
      ``redirect_uris``, Core §8.1) — jamais au runtime, le secteur de
      dérivation n'étant plus qu'un hôte.
+
+     ``sse_transmitter`` (issue #327, §5) déclare le transmitter de
+     confiance dont ce client consomme les SET poussés : issuer (ou URL
+     de metadata SSF) et événements souscrits. Un client sans
+     ``sse_transmitter`` n'active aucun traitement d'événement reçu.
     """
 
     client_id: str
@@ -340,6 +346,10 @@ class Client:
     #: définit le secteur de dérivation ``pairwise`` ; ``""`` = secteur
     #: déduit de l'hôte unique des ``redirect_uris``.
     sector_identifier_uri: str = ""
+    #: Transmitter de confiance dont ce client consomme les SET
+    #: (issue #327, §5) : issuer (ou URL de metadata SSF) + événements
+    #: souscrits. ``""`` = client ne consommant aucun événement.
+    sse_transmitter: SseTransmitter = field(default_factory=SseTransmitter)
 
     @property
     def effective_auth_method(self) -> TokenEndpointAuthMethod:
