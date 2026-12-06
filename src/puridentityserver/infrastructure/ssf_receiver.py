@@ -134,7 +134,7 @@ def _oidc_metadata_url(metadata_url: str) -> str:
 
 def _fetch_json(url: str) -> dict[str, object] | None:
     """GET JSON ; ``None`` si inaccessible, non JSON ou non-objet."""
-    request = urllib.request.Request(  # ruff: ignore[suspicious-url-open-usage] NOSONAR(S310)
+    request = urllib.request.Request(  # NOSONAR(S310)
         url, headers={"Accept": "application/json"}, method="GET"
     )
     opener = urllib.request.build_opener()

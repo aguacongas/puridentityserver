@@ -1012,6 +1012,21 @@ class RegistrationUseCase:
         return (self._config.base_url or self._config.issuer).rstrip("/")
 
 
+def _parse_fapi_flags(raw: dict[str, object]) -> tuple[bool, bool] | RegistrationError:
+    """Valide les drapeaux FAPI 1 et 2, exclusifs entre eux (§fapi)."""
+    fapi_enabled = _parse_bool_flag(raw, "fapi_enabled", default=False)
+    if isinstance(fapi_enabled, RegistrationError):
+        return fapi_enabled
+    fapi2_enabled = _parse_bool_flag(raw, "fapi2_enabled", default=False)
+    if isinstance(fapi2_enabled, RegistrationError):
+        return fapi2_enabled
+    if fapi_enabled and fapi2_enabled:
+        return RegistrationError(
+            "invalid_client_metadata", "fapi_enabled et fapi2_enabled sont exclusifs"
+        )
+    return fapi_enabled, fapi2_enabled
+
+
 def _parse_metadata(  # ruff: ignore[complex-structure]
     raw: object, known_scopes: frozenset[str]
 ) -> RegistrationMetadata | RegistrationError:
@@ -1072,16 +1087,10 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
     ) = extras
 
     client_type = ClientType.PUBLIC if auth_method == "none" else ClientType.CONFIDENTIAL
-    fapi_enabled = _parse_bool_flag(raw, "fapi_enabled", default=False)
-    if isinstance(fapi_enabled, RegistrationError):
-        return fapi_enabled
-    fapi2_enabled = _parse_bool_flag(raw, "fapi2_enabled", default=False)
-    if isinstance(fapi2_enabled, RegistrationError):
-        return fapi2_enabled
-    if fapi_enabled and fapi2_enabled:
-        return RegistrationError(
-            "invalid_client_metadata", "fapi_enabled et fapi2_enabled sont exclusifs"
-        )
+    fapi_flags = _parse_fapi_flags(raw)
+    if isinstance(fapi_flags, RegistrationError):
+        return fapi_flags
+    fapi_enabled, fapi2_enabled = fapi_flags
     backchannel_user_code_parameter = _parse_bool_flag(
         raw, "backchannel_user_code_parameter", default=False
     )

@@ -513,8 +513,10 @@ class TestSsfReceiverUseCase:
         first = run(usecase.receive(_token(claims)))
         second = run(usecase.receive(_token(claims)))
 
-        assert first is not None and first.status_code == 400
-        assert second is not None and second.status_code == 400
+        assert first is not None
+        assert first.status_code == 400
+        assert second is not None
+        assert second.status_code == 400
 
     def test_metadata_fetcher_receives_document_url(self) -> None:
         fetcher = _StaticFetcher(_TX_METADATA)

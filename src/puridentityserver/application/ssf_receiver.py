@@ -228,9 +228,9 @@ class SsfReceiverUseCase:
 def _unverified_claims(token: str) -> dict[str, object] | None:
     """Décode le payload d'un SET **sans** vérifier sa signature (lecture ``iss``)."""
     try:
-        claims: object = pyjwt.decode(  # NOSONAR(S5659) — non vérifié volontairement
+        claims: object = pyjwt.decode(
             token,
-            options={
+            options={  # NOSONAR(S5659) — décodage non vérifié volontaire, vérif. ensuite
                 "verify_signature": False,
                 "verify_exp": False,
                 "verify_nbf": False,
