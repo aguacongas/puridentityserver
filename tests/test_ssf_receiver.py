@@ -431,8 +431,6 @@ class TestSsfReceiverUseCase:
             _claims(sub_id={"format": "iss_sub", "iss": _ISSUER, "sub": "carol"}),
             _claims(sub_id={"format": "iss_sub", "iss": _ISSUER, "sub": ""}),
             _claims(sub_id="not-an-object"),
-            _claims(iat=int(time.time()) - 3600),
-            _claims(iat=int(time.time()) + 600),
             _claims(iat="now"),
         ],
     )
@@ -444,6 +442,34 @@ class TestSsfReceiverUseCase:
         assert error is not None
         assert error.status_code == 400
         assert error.error == "invalid_request"
+
+    @pytest.mark.parametrize(
+        ("offset", "accepted"),
+        [
+            (-3600, False),
+            (-30, True),
+            (30, True),
+            (600, False),
+        ],
+    )
+    def test_iat_freshness_window(self, offset: int, accepted: bool) -> None:
+        """Le ``iat`` est admis dans une fenêtre glissante [-60 s, +600 s].
+
+        Les décalages sont calculés **au moment de l'exécution** : une
+        valeur figée à la collecte des paramètres serait rattrapée par la
+        durée du run et ferait basculer un SET futur hors fenêtre (un
+        ``iat`` de +600 s évalué au démarrage devient « frais » si le
+        test s'exécute plus de 540 s plus tard).
+        """
+        claims = _claims(iat=int(time.time()) + offset)
+        usecase, _, _ = _usecase(claims)
+
+        error = run(usecase.receive(_token(claims)))
+
+        assert (error is None) is accepted
+        if error is not None:
+            assert error.status_code == 400
+            assert error.error == "invalid_request"
 
     def test_rejects_unreadable_token(self) -> None:
         usecase, _, _ = _usecase()
