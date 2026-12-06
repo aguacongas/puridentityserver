@@ -1,0 +1,65 @@
+name: OWASP ZAP Full Scan (Render)
+
+# Scan DAST actif de l'instance publique Render de PurIdentityServer.
+# Déclenchement manuel uniquement : ce scan envoie des requêtes d'attaque
+# et peut modifier des données ou soumettre des formulaires.
+# Il ne redéploie PAS Render et ne lance PAS les plans OpenID Foundation.
+
+on:
+  workflow_dispatch:
+
+# Même groupe que le workflow de certification hébergé : le Full Scan ne doit
+# pas perturber les plans OIDF qui utilisent la même instance Render.
+concurrency:
+  group: certification
+  cancel-in-progress: false
+
+env:
+  OP_URL: ${{ vars.CERTIFICATION_OP_URL || 'https://puridentityserver-certification.onrender.com' }}
+
+permissions:
+  contents: read
+
+jobs:
+  zap-full-scan:
+    name: OWASP ZAP Full Scan sur Render
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Réveil et vérification de l'OP Render
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 300))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if discovery=$(curl -fsS --max-time 20 "$OP_URL/.well-known/openid-configuration" 2>/dev/null); then
+              issuer=$(printf '%s' "$discovery" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("issuer", ""))')
+              if [ "$issuer" = "$OP_URL" ]; then
+                echo "OP Render prêt : $issuer"
+                exit 0
+              fi
+              echo "Issuer annoncé : ${issuer:-absent} (attendu : $OP_URL)"
+            else
+              echo "Render n'est pas encore joignable (cold start)..."
+            fi
+            sleep 15
+          done
+          echo "::error::L'OP Render n'a pas répondu avec l'issuer attendu sous 5 minutes : $OP_URL"
+          exit 1
+
+      - name: OWASP ZAP Full Scan
+        uses: zaproxy/action-full-scan@v0.13.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          target: ${{ env.OP_URL }}
+          # Limite le spider initial à 10 minutes et active aussi le Modern Spider.
+          # Le scan actif complet est ensuite exécuté par ZAP.
+          cmd_options: '-m 10 -j'
+          allow_issue_writing: true
+          issue_title: 'PurIdentityServer - OWASP ZAP Full Scan'
+          artifact_name: zap-full-scan
+          # Les alertes sont publiées dans l'issue et l'artefact sans bloquer
+          # le workflow lors de cette première phase d'observation.
+          fail_action: false
