@@ -79,6 +79,14 @@ on:
           - oid4vci-issuer-initiated
           - oid4vci-mdoc-issuer-initiated
           - oid4vp
+      zap:
+        description: "Analyse de sécurité OWASP ZAP"
+        type: choice
+        required: true
+        default: baseline
+        options:
+          - baseline
+          - none
 permissions:
   contents: read
   # Lecture des jobs du run courant : le step « vague 1 » attend la fin du
@@ -569,11 +577,14 @@ jobs:
           echo "Export du plan ${{ matrix.plan }} présent : OK"
   zap-baseline:
     name: OWASP ZAP Baseline Scan
+    if: ${{ inputs.zap == 'baseline' }}
     # Le scan attend le déploiement et la disponibilité de l'OP, puis tourne
     # en parallèle des plans. Il reste indépendant du rapport de certification.
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # L'écriture est limitée à ce job : ZAP peut créer/mettre à jour son issue
+    # de suivi sans accorder cette permission aux jobs de certification.
     permissions:
       issues: write
     steps:
@@ -587,7 +598,6 @@ jobs:
           # le workflow à ce stade (phase initiale d'observation).
           fail_action: false
           allow_issue_writing: true
-          issue_title: "OWASP ZAP Baseline Scan"
           artifact_name: zap-baseline
 
   report:
