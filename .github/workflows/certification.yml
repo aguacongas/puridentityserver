@@ -24,7 +24,8 @@ name: Certification OIDC
 # l'issue #164, formpost par l'issue #165, dynamic par l'issue #168) : ~3 h
 # séquentielles deviennent la durée
 # du plan le plus long (~40 min), SOUS RÉSERVE des deux vagues ci-dessous :
-# - job `prepare` UNIQUE : matrice depuis l'input `plan`, deploy hook Render
+# - job `prepare` UNIQUE : matrice depuis l'input `plan` (avec `zap` comme sélection
+#   exclusive et `all` incluant ZAP), deploy hook Render
 #   (UNE SEULE fois — un redejob par plan remplacerait l'OP en plein run) et
 #   captures Playwright (artefact partagé) ;
 # - job `plan` ×N (`fail-fast: false`) : clone + patches de la suite, un seul
@@ -56,12 +57,13 @@ on:
         # `ekyc` de `CERTIFICATION_PLANS` (certification/selectors.sh) — le
         # workflow local, lui, épingle la dernière release et n'est pas
         # concerné.
-        description: "Plan(s) à exécuter (all = Basic + Implicit + Hybrid + Form Post + Dynamic + CIBA + CIBA Ping + FAPI1 + FAPI2 + FAPI2 Message Signing + ekyc + federation + oid4vci + oid4vci-mdoc + oid4vci-issuer-initiated + oid4vci-mdoc-issuer-initiated + oid4vp ; ekyc = identité assurance, federation = OpenID Federation, oid4vp = vérificateur OpenID4VP, hors programme officiel)"
+        description: "Plan(s) à exécuter (all = tous les plans OpenID Foundation + OWASP ZAP ; zap = OWASP ZAP uniquement)"
         type: choice
         required: false
         default: all
         options:
           - all
+          - zap
           - basic
           - implicit
           - hybrid
@@ -79,14 +81,6 @@ on:
           - oid4vci-issuer-initiated
           - oid4vci-mdoc-issuer-initiated
           - oid4vp
-      zap:
-        description: "Analyse de sécurité OWASP ZAP"
-        type: choice
-        required: true
-        default: baseline
-        options:
-          - baseline
-          - none
 permissions:
   contents: read
   # Lecture des jobs du run courant : le step « vague 1 » attend la fin du
@@ -119,7 +113,7 @@ concurrency:
 
 jobs:
   prepare:
-    name: Préparation (OP, déploiement, captures)
+    name: Préparation (OP, déploiement éventuel, captures)
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
@@ -141,7 +135,11 @@ jobs:
           # local et le lancement local (certification/local/run-plan.sh).
           source certification/selectors.sh
           plans=("${CERTIFICATION_PLANS[@]}")
-          if [ "$PLAN_FILTER" != "all" ]; then
+          if [ "$PLAN_FILTER" = "zap" ]; then
+            # ZAP est sélectionné au même niveau que les plans, mais ne
+            # constitue pas un plan OpenID Foundation : aucune matrice `plan`.
+            plans=()
+          elif [ "$PLAN_FILTER" != "all" ]; then
             selector_for "$PLAN_FILTER" > /dev/null || { echo "::error::Plan inconnu : $PLAN_FILTER"; exit 1; }
             plans=("$PLAN_FILTER")
           fi
@@ -150,7 +148,11 @@ jobs:
             entries+=("{\"plan\":\"$p\",\"selector\":\"$(selector_for "$p")\"}")
           done
           echo "matrix={\"include\":[$(IFS=,; echo "${entries[*]}")]}" >> "$GITHUB_OUTPUT"
-          echo "Plans du run : ${plans[*]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$PLAN_FILTER" = "zap" ]; then
+            echo "Sélection : ZAP uniquement (aucun plan OpenID Foundation)." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Plans du run : ${plans[*]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Réveil Render (sans condition issuer)
         # Le déploiement Render est asynchrone : ce premier appel réveille
         # un service endormi et garantit que `jwks_kids` du hook suivant aboutit.
@@ -166,6 +168,7 @@ jobs:
           done
           echo "::error::Render $RENDER_OP_URL n'a pas répondu sous 5 minutes" && exit 1
       - name: Redéploiement de l'OP sur Render (deploy hook)
+        if: ${{ inputs.plan != 'zap' }}
         # ÉTAPE CRITIQUE DU JOB UNIQUE : le remplacement de l'instance n'est
         # pas observable via le discovery (ancienne et nouvelle répondent
         # pareil) : on compare les `kid` relevés avant le hook. Le disque
@@ -232,9 +235,11 @@ jobs:
           echo "::error::L'OP public $OP_URL n'a pas annoncé l'issuer attendu sous 15 minutes" && exit 1
 
       - name: Vérification de la validité des fichiers de plans
+        if: ${{ inputs.plan != 'zap' }}
         run: python3 -c "import json,glob; [json.load(open(p)) for p in glob.glob('certification/plans/*.json')]"
 
       - name: Vérification de la présence du secret CONFORMANCE_TOKEN
+        if: ${{ inputs.plan != 'zap' }}
         # Run hébergé : l'accès à l'API de certification.openid.net
         # passe par un Bearer token délivré par l'OpenID Foundation. Un secret
         # manquant doit échouer SEC maintenant (message clair), pas via un
@@ -248,6 +253,7 @@ jobs:
           fi
           echo "Token CONFORMANCE présent (36 caractères attendus)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Attente de l'API de certification.openid.net (Bearer $CONFORMANCE_TOKEN)
+        if: ${{ inputs.plan != 'zap' }}
         # L'automation navigateur (WebRunner/Selenium) tourne dans l'infra stable
         # de l'OpenID Foundation qui atteint notre OP Render public : plus aucune
         # suite/driver docker à démarrer sur le runner éphémère.
@@ -265,6 +271,7 @@ jobs:
           done
           echo "::error::L'API de certification.openid.net n'a pas répondu (token invalide ou réseau) en 10 min" && exit 1
       - name: Captures d'écran réelles des modules de relecture (Playwright)
+        if: ${{ inputs.plan != 'zap' }}
         # Les modules laissés en REVIEW par la suite (4 modules Core + 6 dynamic
         # + 2 modules FAPI1 servis en page + 1 module fédéré, issues #138/#168/
         # #212 — retrait des captures FAPI redondantes, issue #214) exigent une
@@ -288,6 +295,7 @@ jobs:
             --out "$GITHUB_WORKSPACE/screenshots"
           ls -l "$GITHUB_WORKSPACE/screenshots"
       - name: Upload des captures d'écran réelles
+        if: ${{ inputs.plan != 'zap' }}
         # Les PNG téléversés aux modules de relecture (ImageAPI) sont gardés
         # sous la main pour contrôle humain : c'est la preuve visible des
         # verdicts REVIEW, au même titre que le rapport sur GitHub Pages.
@@ -301,6 +309,7 @@ jobs:
 
   plan:
     name: Plan ${{ matrix.plan }} (strict)
+    if: ${{ inputs.plan != 'zap' }}
     needs: prepare
     runs-on: ubuntu-latest
     env:
@@ -577,7 +586,7 @@ jobs:
           echo "Export du plan ${{ matrix.plan }} présent : OK"
   zap-baseline:
     name: OWASP ZAP Baseline Scan
-    if: ${{ inputs.zap == 'baseline' }}
+    if: ${{ inputs.plan == 'all' || inputs.plan == 'zap' }}
     # Le scan attend le déploiement et la disponibilité de l'OP, puis tourne
     # en parallèle des plans. Il reste indépendant du rapport de certification.
     needs: prepare
@@ -598,6 +607,7 @@ jobs:
           # le workflow à ce stade (phase initiale d'observation).
           fail_action: false
           allow_issue_writing: true
+          issue_title: "PurIdentityServer - OWASP ZAP Baseline"
           artifact_name: zap-baseline
 
   report:
@@ -611,7 +621,7 @@ jobs:
     # GitHub Pages n'est PLUS publiée ici (cf. issue #150) : le workflow local
     # (certification-local.yml) en est seul propriétaire ; les résultats de ce
     # run hébergé seront soumis à l'OpenID Foundation (à venir).
-    if: ${{ always() && needs.prepare.result == 'success' }}
+    if: ${{ always() && inputs.plan != 'zap' && needs.prepare.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout du dépôt
