@@ -55,7 +55,6 @@ def authorize_api_router(usecase: AuthorizeApiUseCase) -> APIRouter:
     @router.get(
         AUTHZEN_METADATA_PATH,
         summary="Métadonnées du PDP (AuthZEN §9)",
-        response_model=AuthzenPdpMetadata,
     )
     async def pdp_metadata() -> AuthzenPdpMetadata:
         """Publie les métadonnées du point de décision (§9.1.1)."""
