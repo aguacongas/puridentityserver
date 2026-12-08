@@ -52,7 +52,7 @@ on:
     inputs:
       plan:
         # Permet un cycle de diagnostic rapide : ne lancer qu'un seul plan au
-        # lieu des dix-huit (~30 min, même en parallèle le gain nul).
+        # lieu des dix-neuf (~30 min, même en parallèle le gain nul).
         # `ekyc` (identité assurance) est HORS programme officiel de
         # certification mais est joué dans le run `all` comme les autres.
         # ⚠ Le plan `ekyc-test-plan-oidccore` n'existe que depuis le tag
@@ -86,6 +86,7 @@ on:
           - oid4vci-mdoc-issuer-initiated
           - oid4vp
           - ssf-transmitter
+          - authzen
 permissions:
   contents: read
   # Lecture des jobs du run courant : le step « vague 1 » attend la fin du
@@ -132,7 +133,7 @@ jobs:
         # toute consommation d'infra (deploy hook, Playwright, clone).
         id: matrix
         env:
-          # Vide sur push/schedule : les dix-huit sont joués.
+          # Vide sur push/schedule : les dix-neuf sont joués.
           PLAN_FILTER: ${{ inputs.plan || 'all' }}
         run: |
           set -euo pipefail
@@ -332,6 +333,13 @@ jobs:
       # ssf-transmitter) ; le declencheur d'evenements CAEP s'en sert pour
       # le jeton `ssf.read` (liste des streams). Jamais commitee.
       CERTIFICATION_SSF_CLIENT_SECRET: ${{ secrets.CERTIFICATION_SSF_CLIENT_SECRET }}
+      # Secret du client PEP AuthZEN (issue #174) : seed
+      # `certification-authzen-pep` (certification/config.render.toml), meme
+      # valeur que la variable Render du meme nom. La suite l'authentifie en
+      # `Basic` (RFC 7617, variante pdp_auth_type=client_secret_basic) sur
+      # POST /access/v1/evaluation. Jamais commitee - sans la variable Render,
+      # le seed resout un secret vide et le plan echoue en 401.
+      CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET: ${{ secrets.CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET }}
     strategy:
       # Chaque plan continue même si un autre échoue : le rapport consolidé
       # doit montrer l'état complet du run, pas s'arrêter au premier plan
@@ -485,13 +493,17 @@ jobs:
         # /authorize de l'OP qui contient elle aussi « callback » dans son
         # paramètre redirect_uri) ; {SSF_CLIENT_SECRET} : secret du client
         # `certification-ssf-transmitter` (issue #328), jamais committé.
+        # {AUTHZEN_PEP_CLIENT_SECRET} : secret du client PEP AuthZEN
+        # `certification-authzen-pep` (issue #174), jamais committé.
         run: |
           for f in certification/plans/*.json; do
             sed -i "s#{OPURL}#${OP_URL}#g" "$f"
             sed -i "s#{SUITEURL}#${CONFORMANCE_SERVER}#g" "$f"
             sed -i "s#{SSF_CLIENT_SECRET}#${CERTIFICATION_SSF_CLIENT_SECRET}#g" "$f"
+            sed -i "s#{AUTHZEN_PEP_CLIENT_SECRET}#${CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET}#g" "$f"
           done
-          if grep -qF -e '{OPURL}' -e '{SUITEURL}' -e '{SSF_CLIENT_SECRET}' certification/plans/*.json; then
+          if grep -qF -e '{OPURL}' -e '{SUITEURL}' -e '{SSF_CLIENT_SECRET}' \
+              -e '{AUTHZEN_PEP_CLIENT_SECRET}' certification/plans/*.json; then
             echo "::error::Substitution incomplète dans un plan"
             exit 1
           fi

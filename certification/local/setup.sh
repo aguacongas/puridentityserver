@@ -285,6 +285,11 @@ export CERTIFICATION_ADMIN_CLIENT_SECRET="${CERTIFICATION_ADMIN_CLIENT_SECRET:-l
 # par le déclencheur d'événements CAEP (ssf_event_trigger.py). Même principe
 # que le secret d'administration ci-dessus.
 export CERTIFICATION_SSF_CLIENT_SECRET="${CERTIFICATION_SSF_CLIENT_SECRET:-local-certification-ssf-transmitter-secret}"
+# Secret du client PEP AuthZEN de la certification (issue #174) : seed
+# `certification-authzen-pep` de certification/config.render.toml, presente en
+# `Basic` (RFC 7617) sur POST /access/v1/evaluation par la suite. Meme principe
+# que les secrets ci-dessus (valeur locale par defaut, jamais commise).
+export CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET="${CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET:-local-certification-authzen-pep-secret}"
 # PURIDENTITYSERVER_REQUEST_URI_ALLOW_LOCAL_TARGETS : la suite sert le document
 # request_uri sur localhost.emobix.co.uk (→127.0.0.1), destination loopback
 # refusée par la garde anti-SSRF tant que l'OP bind 0.0.0.0 (issue #152).

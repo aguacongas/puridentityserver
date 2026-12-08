@@ -705,6 +705,22 @@ class Settings(BaseSettings):
     # rallument via `config.toml`.
     protected_resource_enabled: bool = False
 
+    # API d'autorisation AuthZEN 1.0 - PDP (issue #174) : POST
+    # /access/v1/evaluation (décision `permit`/`deny` sur sujet x action x
+    # ressource) + métadonnées /.well-known/authzen-configuration. Le PEP
+    # s'authentifie en `Basic` (RFC 7617, AuthZEN §11.2) avec un client
+    # confidentiel seedé. Désactivé par défaut : sans activation, les deux
+    # chemins répondent 404 (voir docs/authzen.md).
+    authzen_enabled: bool = False
+    # Règles de politique, ordonnées : la première applicable l'emporte et
+    # l'absence de correspondance vaut refus. Une règle porte `decision`
+    # (`permit`/`deny`), des critères d'entité optionnels (`subject_type`,
+    # `subject_id`, `action`, `resource_type`, `resource_id`), des tables
+    # de propriétés (`subject_properties`, `action_properties`,
+    # `resource_properties`, comparées à l'identique) et un `context`
+    # rendu dans la réponse. Une règle invalide refuse le démarrage.
+    authzen_rules: Annotated[tuple[dict[str, object], ...], NoDecode] = ()
+
     # Reverse proxy : reconstruction de l'URL publique requêtée à partir
     # des en-têtes `X-Forwarded-Proto`/`X-Forwarded-Host`/
     # `X-Forwarded-Port` (claim `htu` des preuves DPoP, RFC 9449 §4.3).
