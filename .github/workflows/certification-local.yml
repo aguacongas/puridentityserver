@@ -64,6 +64,7 @@ on:
           - oid4vci-issuer-initiated
           - oid4vci-mdoc-issuer-initiated
           - oid4vp
+          - ssf-transmitter
   pull_request:
     paths:
       - "certification/**"
@@ -191,6 +192,12 @@ jobs:
       # l'environnement, jamais committé. Valeur locale par défaut (le job
       # local joue sur localhost) ; un secret GitHub permet de la surcharger.
       CERTIFICATION_ADMIN_CLIENT_SECRET: ${{ secrets.CERTIFICATION_ADMIN_CLIENT_SECRET || 'local-certification-admin-secret' }}
+      # Secret du client SSF de la certification (issue #328) : seed
+      # `certification-ssf-transmitter`, utilisé par la suite (variante
+      # client_secret_basic du plan ssf-transmitter) et par le déclencheur
+      # d'événements CAEP. Même valeur dans setup.sh (seed de l'OP) et dans
+      # la substitution {SSF_CLIENT_SECRET} du plan.
+      CERTIFICATION_SSF_CLIENT_SECRET: ${{ secrets.CERTIFICATION_SSF_CLIENT_SECRET || 'local-certification-ssf-transmitter-secret' }}
     strategy:
       # Chaque plan continue même si un autre échoue : le rapport consolidé
       # montre l'état complet du run. Le job lui-même échoue dès que le driver
@@ -255,14 +262,21 @@ jobs:
           f="certification/plans/${{ matrix.file }}"
           sed -i "s#{OPURL}#${OP_URL}#g" "$f"
           sed -i "s#{SUITEURL}#${SUITE_URL}#g" "$f"
+          # Secret du client SSF (issue #328) : jamais committé, lu dans
+          # l'environnement du job (setup.sh le seme aussi dans l'OP).
+          sed -i "s#{SSF_CLIENT_SECRET}#${CERTIFICATION_SSF_CLIENT_SECRET}#g" "$f"
+          if grep -qF -e '{OPURL}' -e '{SUITEURL}' -e '{SSF_CLIENT_SECRET}' "$f"; then
+            echo "::error::Substitution incomplète dans $f"
+            exit 1
+          fi
           grep -h '"match"' "$f" | sort -u
 
       - name: Dépendances Python du driver officiel (httpx)
         run: python3 -m pip install --disable-pip-version-check --quiet httpx
 
-      - name: Patch du driver (6 patches, idem job hébergé)
+      - name: Patch du driver (7 patches, idem job hébergé)
         # Helper partage avec le lancement local (run-plan.sh) : application
-        # idempotente des 6 patches + timeout parametrable.
+        # idempotente des 7 patches + timeout parametrable.
         run: bash certification/local/prepare-suite.sh
 
       - name: Récupération des captures d'écran réelles (artefact capture)
@@ -320,6 +334,15 @@ jobs:
           # que le jeton d'administration).
           OID4VCI_INITIATOR: ${{ github.workspace }}/certification/local/oid4vci_initiator.py
           OID4VCI_INITIATOR_OP_URL: http://127.0.0.1:8000
+          # Déclencheur d'événements CAEP (issue #328) : lancé par le hook en
+          # amont du module openid-ssf-transmitter-stream-caep-interop (patch
+          # conformance-ssf-trigger) — il prend l'inventaire des streams, attend
+          # leur création puis déclenche session-revoked + credential-change
+          # (POST /admin/ssf/events, jeton client certification-admin). Inerte
+          # sur les autres plans (hook conditionné au nom du module). L'OP cible
+          # est l'instance locale (même boucle que le jeton d'administration).
+          SSF_EVENT_TRIGGER: ${{ github.workspace }}/certification/local/ssf_event_trigger.py
+          SSF_EVENT_TRIGGER_OP_URL: http://127.0.0.1:8000
         run: |
           set +e
           mkdir -p results

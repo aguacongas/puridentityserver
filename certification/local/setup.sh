@@ -279,6 +279,12 @@ log "démarrage de l'OP (uvicorn :$OP_PORT, issuer https://$OP_ALIAS:$MTLS_PORT)
 # harnais local (instance sur localhost) ; l'instance hébergée fournit la
 # sienne via le tableau de bord Render.
 export CERTIFICATION_ADMIN_CLIENT_SECRET="${CERTIFICATION_ADMIN_CLIENT_SECRET:-local-certification-admin-secret}"
+# Secret du client SSF de la certification (issue #328) : seed
+# `certification-ssf-transmitter` de certification/config.render.toml, utilisé
+# par la suite (variante `client_secret_basic` du plan `ssf-transmitter`) et
+# par le déclencheur d'événements CAEP (ssf_event_trigger.py). Même principe
+# que le secret d'administration ci-dessus.
+export CERTIFICATION_SSF_CLIENT_SECRET="${CERTIFICATION_SSF_CLIENT_SECRET:-local-certification-ssf-transmitter-secret}"
 # PURIDENTITYSERVER_REQUEST_URI_ALLOW_LOCAL_TARGETS : la suite sert le document
 # request_uri sur localhost.emobix.co.uk (→127.0.0.1), destination loopback
 # refusée par la garde anti-SSRF tant que l'OP bind 0.0.0.0 (issue #152).

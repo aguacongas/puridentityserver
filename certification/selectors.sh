@@ -6,11 +6,12 @@
 # shellcheck shell=bash
 
 # Les plans joues par defaut (filtre `all` des workflows) : les neuf plans du
-# programme officiel de certification, plus `ekyc` (identite assurance) et
-# `federation` (OpenID Federation 1.1) - HORS programme officiel, mais joues
+# programme officiel de certification, plus `ekyc` (identite assurance),
+# `federation` (OpenID Federation 1.1) et `ssf-transmitter` (Shared Signals
+# transmitter, profil CAEP Interop) - HORS programme officiel, mais joues
 # dans les deux workflows a la demande du maintainer (les plans sont publies
 # par la suite dans les deux cas).
-CERTIFICATION_PLANS=(basic implicit hybrid formpost dynamic ciba ciba-ping fapi1 fapi2 fapi2-message-signing ekyc federation oid4vci oid4vci-mdoc oid4vci-issuer-initiated oid4vci-mdoc-issuer-initiated oid4vp)
+CERTIFICATION_PLANS=(basic implicit hybrid formpost dynamic ciba ciba-ping fapi1 fapi2 fapi2-message-signing ekyc federation oid4vci oid4vci-mdoc oid4vci-issuer-initiated oid4vci-mdoc-issuer-initiated oid4vp ssf-transmitter)
 
 # Retourne le selecteur de variante d'un plan sur stdout ; code retour 1 si le
 # plan est inconnu (appelant : message d'erreur + sortie securisee).
@@ -113,6 +114,20 @@ selector_for() {
     oid4vci-mdoc-issuer-initiated) echo 'oid4vci-1_0-issuer-haip-test-plan[credential_format=mdoc][grant_management=disabled][vci_authorization_code_flow_variant=issuer_initiated]' ;;
     # OID4VP (issue #172 / #224) : plan HAIP verifier.
     oid4vp) echo 'oid4vp-1final-verifier-haip-test-plan[credential_format=sd_jwt_vc][response_mode=direct_post.jwt]' ;;
+    # SSF transmitter (issue #328) : plan « OpenID Shared Signals Framework
+    # CAEP Interop » - HORS programme officiel (plan ALPHA, certifiable =
+    # false : « email certification@oidf.org »), 28 modules dont le module
+    # interop qui exige la demonstration des evenements CAEP qualifies
+    # annonces dans `events_delivered` (session-revoked + credential-change).
+    # Toutes les variantes sans defaut doivent etre explicites (lecon fapi2)
+    # ; ssf_profile est forcee par le plan (CAEP_INTEROP) et ne doit pas etre
+    # choisie ici. poll : ni reseau OP -> suite ni push sur certificat TLS
+    # auto-signe du proxy local ; dynamic : le token est obtenu au demarrage
+    # de chaque module (le jeton statique expire a 3600 s) ; static_client et
+    # client_secret_basic seules variantes client supportees par les modules
+    # SSF (dynamic_client leve UnsupportedOperationException, private_key_jwt
+    # exigerait une cle privee a commiter).
+    ssf-transmitter) echo 'openid-ssf-transmitter-caep-test-plan[server_metadata=discovery][ssf_server_metadata=discovery][ssf_auth_mode=dynamic][ssf_delivery_mode=poll][client_registration=static_client][client_auth_type=client_secret_basic]' ;;
     *) return 1 ;;
   esac
 }

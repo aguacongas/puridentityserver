@@ -59,6 +59,12 @@ registration_initial_access_token_mode = "disabled"
 # identique dans les deux harness.
 federation_enabled = true
 
+# Shared Signals Framework (issues #326 / #328) : routes transmitter SSF
+# (metadata /.well-known/ssf-configuration, /sse, /sse/verification, poll et
+# /admin/ssf/events) pour le plan de certification `ssf-transmitter`. Sans ce
+# réglage, aucune route SSF n'existe (le plan échoue sur la metadata).
+ssf_enabled = true
+
 # OpenID4VCI (issue #172) : activation pour la certification locale.
 oid4vci_enabled = true
 # Chiffrement ECDH-ES des credential requests/reponses (OID4VCI 1.0 s8.2,
@@ -274,6 +280,22 @@ redirect_uris = []
 # credential (POST /credential-offer) via l'initiateur oid4vci_initiator.py.
 scopes = "openid openid4vci"
 client_type = "confidential"
+
+# Client de la suite pour le plan `ssf-transmitter` (issue #328) : la suite
+# l'authentifie en `client_secret_basic` pour obtenir l'access token
+# (`ssf.read` / `ssf.manage`) qui porte la création, la lecture et la
+# suppression des streams. Le secret n'est PAS committé (env
+# `CERTIFICATION_SSF_CLIENT_SECRET` - tableau de bord Render pour l'instance
+# hebergee, variable du job CI pour le harnais local) ; la valeur doit être
+# la même que celle substituée dans `certification/plans/ssf-transmitter.json`
+# ({SSF_CLIENT_SECRET}).
+[[settings.clients_seed]]
+client_id = "certification-ssf-transmitter"
+client_secret = "${CERTIFICATION_SSF_CLIENT_SECRET}"
+redirect_uris = []
+scopes = "ssf.read ssf.manage"
+client_type = "confidential"
+token_endpoint_auth_method = "client_secret_basic"
 
 # Clients statiques FAPI (issue #113) : voir l'en-tête.
 [[settings.clients_seed]]

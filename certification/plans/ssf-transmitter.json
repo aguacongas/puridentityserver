@@ -1,0 +1,18 @@
+{
+  "alias": "puridentityserver-ssf-transmitter",
+  "description": "PurIdentityServer - Shared Signals transmitter (CAEP Interop) certification (CI)",
+  "server": {
+    "discoveryUrl": "{OPURL}/.well-known/openid-configuration"
+  },
+  "client": {
+    "client_id": "certification-ssf-transmitter",
+    "client_secret": "{SSF_CLIENT_SECRET}",
+    "scope": "ssf.read ssf.manage"
+  },
+  "ssf": {
+    "transmitter": {
+      "issuer": "{OPURL}",
+      "metadata_suffix": ""
+    }
+  }
+}
