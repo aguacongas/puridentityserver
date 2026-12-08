@@ -21,9 +21,9 @@ name: Certification OIDC
 #
 # Issue #122 : les plans s'exécutent EN PARALLÈLE (matrix de jobs, même
 # patron que certification-local.yml ; fapi2-message-signing ajouté par
-# l'issue #164, formpost par l'issue #165, dynamic par l'issue #168) : ~3 h
-# séquentielles deviennent la durée
-# du plan le plus long (~40 min), SOUS RÉSERVE des deux vagues ci-dessous :
+# l'issue #164, formpost par l'issue #165, dynamic par l'issue #168,
+# ssf-transmitter par l'issue #328) : ~3 h séquentielles deviennent la durée
+# du plan le plus long (~40 min), SOUS RÉSERVE des trois vagues ci-dessous :
 # - job `prepare` UNIQUE : matrice depuis l'input `plan` (avec `zap` comme sélection
 #   exclusive et `all` incluant ZAP), deploy hook Render
 #   (UNE SEULE fois — un redejob par plan remplacerait l'OP en plein run) et
@@ -31,6 +31,10 @@ name: Certification OIDC
 # - job `plan` ×N (`fail-fast: false`) : clone + patches de la suite, un seul
 #   plan joué en mode STRICT (tout module hors SUCCESS/REVIEW fait échouer le
 #   job), export → artefact `certification-results-<plan>`.
+#   VAGUES d'isolation de la rotation des clés de l'OP unique (Render) :
+#   1) `dynamic` seul (oidcc-server-rotate-keys), 2) `ssf-transmitter` seul
+#   (credential-change du module interop CAEP pivote aussi les clés),
+#   3) les autres en parallèle — cf. les steps « Vague 1/2 » du job `plan`.
 #   Parallélisation sûre : chaque plan porte un alias distinct
 #   (`puridentityserver-<plan>`) et `release_alias` ne stoppe que son propre
 #   alias — voir certification/README.md (« Conflits d'alias ») ;
@@ -48,7 +52,7 @@ on:
     inputs:
       plan:
         # Permet un cycle de diagnostic rapide : ne lancer qu'un seul plan au
-        # lieu des dix-sept (~30 min, même en parallèle le gain nul).
+        # lieu des dix-huit (~30 min, même en parallèle le gain nul).
         # `ekyc` (identité assurance) est HORS programme officiel de
         # certification mais est joué dans le run `all` comme les autres.
         # ⚠ Le plan `ekyc-test-plan-oidccore` n'existe que depuis le tag
@@ -81,6 +85,7 @@ on:
           - oid4vci-issuer-initiated
           - oid4vci-mdoc-issuer-initiated
           - oid4vp
+          - ssf-transmitter
 permissions:
   contents: read
   # Lecture des jobs du run courant : le step « vague 1 » attend la fin du
@@ -127,7 +132,7 @@ jobs:
         # toute consommation d'infra (deploy hook, Playwright, clone).
         id: matrix
         env:
-          # Vide sur push/schedule : les dix-sept sont joués.
+          # Vide sur push/schedule : les dix-huit sont joués.
           PLAN_FILTER: ${{ inputs.plan || 'all' }}
         run: |
           set -euo pipefail
@@ -320,6 +325,13 @@ jobs:
       # `POST /signing-keys/rotate` (le module oidcc-server-rotate-keys
       # reproduit alors son ecart attendu).
       CERTIFICATION_ADMIN_CLIENT_SECRET: ${{ secrets.CERTIFICATION_ADMIN_CLIENT_SECRET }}
+      # Secret du client SSF de la certification (issue #328) : seed
+      # `certification-ssf-transmitter` (certification/config.render.toml),
+      # meme valeur que la variable Render du meme nom. La suite
+      # l'authentifie en client_secret_basic (variante du plan
+      # ssf-transmitter) ; le declencheur d'evenements CAEP s'en sert pour
+      # le jeton `ssf.read` (liste des streams). Jamais commitee.
+      CERTIFICATION_SSF_CLIENT_SECRET: ${{ secrets.CERTIFICATION_SSF_CLIENT_SECRET }}
     strategy:
       # Chaque plan continue même si un autre échoue : le rapport consolidé
       # doit montrer l'état complet du run, pas s'arrêter au premier plan
@@ -340,7 +352,8 @@ jobs:
         # des autres plans les fait échouer : la suite valide les id_token
         # avec le JWKS relevé au DÉBUT du module, qui ne contient pas encore
         # la nouvelle clé (cf. run 40494694247, `oidcc-max-age-1` de `basic`).
-        # Deux vagues donc : `dynamic` seul, puis les autres en parallèle.
+        # Deux vagues d'attente donc : `dynamic` seul, puis `ssf-transmitter`
+        # seul (vague 2), puis les autres en parallèle (vague 3).
         # Sans `dynamic` dans la matrice, aucune rotation possible → passage
         # immédiat. Un `dynamic` rouge n'empêche pas les autres plans de
         # tourner (leur résultat reste exploitable ; le run est de toute
@@ -352,7 +365,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! grep -q '"plan":"dynamic"' <<<"$MATRIX"; then
-            echo "Plan dynamic absent de ce run : aucune rotation de clés possible, vague 2 immédiate."
+            echo "Plan dynamic absent de ce run : aucune rotation de clés possible, vague 2 (ssf-transmitter) immédiate."
             exit 0
           fi
           echo "Attente du job « Plan dynamic (strict) » avant de lancer les autres plans..."
@@ -380,7 +393,7 @@ jobs:
                   echo "- $name : $conclusion"
                 done
               } | tee -a "$GITHUB_STEP_SUMMARY"
-              echo "Vague 2 : lancement des autres plans en parallèle."
+              echo "Vague 2 (ssf-transmitter) puis vague 3 : lancement des autres plans."
               exit 0
             fi
             if [ "$SECONDS" -ge "$deadline" ]; then
@@ -388,6 +401,60 @@ jobs:
               exit 1
             fi
             echo "dynamic : $done_n/$total job(s) terminé(s) — nouvelle tentative dans 30 s"
+            sleep 30
+          done
+
+      - name: "Vague 2 : attente du plan ssf-transmitter (isolation de la rotation CAEP)"
+        # Le module interop CAEP du plan `ssf-transmitter` déclenche un
+        # `credential-change` qui fait pivoter les clés de l'OP Render
+        # partagé (même panne que la vague 1, cf. run 40494694247) : ce plan
+        # tourne donc SEUL entre `dynamic` et les autres. Le job
+        # `ssf-transmitter` saute ce step (il attend déjà la vague 1) et le
+        # job `dynamic` aussi (sinon il attendrait `ssf-transmitter`, qui
+        # l'attend lui-même en vague 1 : interblocage) ; les jobs restants
+        # l'attendent ici. Sans `ssf-transmitter` dans la matrice, aucune
+        # rotation CAEP possible → passage immédiat.
+        if: matrix.plan != 'ssf-transmitter' && matrix.plan != 'dynamic'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MATRIX: ${{ needs.prepare.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          if ! grep -q '"plan":"ssf-transmitter"' <<<"$MATRIX"; then
+            echo "Plan ssf-transmitter absent de ce run : aucune rotation CAEP possible, vague 3 immédiate."
+            exit 0
+          fi
+          echo "Attente du job « Plan ssf-transmitter (strict) » avant de lancer les autres plans..."
+          deadline=$((SECONDS + 3600))
+          while :; do
+            report=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name | startswith("Plan ssf-transmitter")) | "\(.status)\t\(.conclusion // "-")\t\(.name)"') \
+              || { echo "::error::Lecture des jobs du run impossible (permission actions: read)"; exit 1; }
+            total=0
+            done_n=0
+            while IFS=$'\t' read -r status conclusion name; do
+              [ -n "${name:-}" ] || continue
+              total=$((total + 1))
+              if [ "$status" = "completed" ]; then
+                done_n=$((done_n + 1))
+              fi
+              ssf_conclusion="$conclusion"
+            done <<<"$report"
+            if [ "$total" -gt 0 ] && [ "$done_n" -eq "$total" ]; then
+              {
+                echo "### Vague 2 (ssf-transmitter) terminée — $ssf_conclusion"
+                printf '%s\n' "$report" | while IFS=$'\t' read -r status conclusion name; do
+                  echo "- $name : $conclusion"
+                done
+              } | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "Vague 3 : lancement des autres plans en parallèle."
+              exit 0
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::Délai de 60 min dépassé en attente du plan ssf-transmitter"
+              exit 1
+            fi
+            echo "ssf-transmitter : $done_n/$total job(s) terminé(s) — nouvelle tentative dans 30 s"
             sleep 30
           done
 
@@ -416,12 +483,18 @@ jobs:
         # l'instance de la suite (les tâches « attente de l'envoi implicite »
         # ne doivent matcher QUE le callback de la suite, jamais l'URL
         # /authorize de l'OP qui contient elle aussi « callback » dans son
-        # paramètre redirect_uri).
+        # paramètre redirect_uri) ; {SSF_CLIENT_SECRET} : secret du client
+        # `certification-ssf-transmitter` (issue #328), jamais committé.
         run: |
           for f in certification/plans/*.json; do
             sed -i "s#{OPURL}#${OP_URL}#g" "$f"
             sed -i "s#{SUITEURL}#${CONFORMANCE_SERVER}#g" "$f"
+            sed -i "s#{SSF_CLIENT_SECRET}#${CERTIFICATION_SSF_CLIENT_SECRET}#g" "$f"
           done
+          if grep -qF -e '{OPURL}' -e '{SUITEURL}' -e '{SSF_CLIENT_SECRET}' certification/plans/*.json; then
+            echo "::error::Substitution incomplète dans un plan"
+            exit 1
+          fi
           grep -h '"match"' certification/plans/*.json | sort -u
       - name: Attente de l'API de certification.openid.net (Bearer $CONFORMANCE_TOKEN)
         # Reprise du garde-fou de `prepare` (le secret a été validé là-bas) :
@@ -443,7 +516,7 @@ jobs:
       - name: Dépendances Python du driver officiel (httpx)
         run: python3 -m pip install --disable-pip-version-check --quiet httpx
 
-      - name: Patch du driver (captures de relecture + libération d'alias + diagnostic d'interruption + rotation des clés + initiateur OID4VP + initiateur OID4VCI)
+      - name: Patch du driver (captures de relecture + libération d'alias + diagnostic d'interruption + rotation des clés + initiateur OID4VP + initiateur OID4VCI + déclencheur CAEP SSF)
         # Issue #132 : conformance-reuse-plan et conformance-stale-plan-recovery
         # retires -> chaque run cree ses plans frais (POST /api/plan).
         run: |
@@ -459,6 +532,8 @@ jobs:
           grep -n "oid4vp_rc" conformance-suite/scripts/run-test-plan.py
           git -C conformance-suite apply "$GITHUB_WORKSPACE/certification/conformance-oid4vci-initiator.patch"
           grep -n "oid4vci_rc" conformance-suite/scripts/run-test-plan.py
+          git -C conformance-suite apply "$GITHUB_WORKSPACE/certification/conformance-ssf-trigger.patch"
+          grep -n "ssf_trigger_proc" conformance-suite/scripts/run-test-plan.py
       - name: Timeout par module piloté par CONFORMANCE_MODULE_TIMEOUT
         # Le driver upstream hardcode timeout=240 dans wait_for_state : on rend
         # cette valeur réglable sans dévier du script officiel (patch sémantique).
@@ -533,6 +608,15 @@ jobs:
           # l'instance Render herbergee.
           OID4VCI_INITIATOR: ${{ format('{0}/certification/local/oid4vci_initiator.py', github.workspace) }}
           OID4VCI_INITIATOR_OP_URL: ${{ env.OP_URL }}
+          # Déclencheur d'événements CAEP (issue #328) : lancé par le hook en
+          # amont du module openid-ssf-transmitter-stream-caep-interop (patch
+          # conformance-ssf-trigger) — il prend l'inventaire des streams,
+          # attend leur création puis déclenche session-revoked +
+          # credential-change (POST /admin/ssf/events, jeton client
+          # certification-admin). Inerte sur les autres plans (hook conditionné
+          # au nom du module). L'OP cible est l'instance Render hébergée.
+          SSF_EVENT_TRIGGER: ${{ format('{0}/certification/local/ssf_event_trigger.py', github.workspace) }}
+          SSF_EVENT_TRIGGER_OP_URL: ${{ env.OP_URL }}
         run: |
           # Le driver écrit les exports (.zip) dans --export-dir : le créer
           # sinon chaque téléchargement échoue en FileNotFoundError.

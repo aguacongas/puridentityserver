@@ -1,0 +1,58 @@
+diff --git a/scripts/run-test-plan.py b/scripts/run-test-plan.py
+--- a/scripts/run-test-plan.py
++++ b/scripts/run-test-plan.py
+@@ -297,6 +297,9 @@ async def run_test_module(moduledict, plan_id, test_info, test_time_taken, varia
+     test_start_time = time.time()
+     module_id = ''
+     module_info = {}
++    # SSF (issue #328) : declencheur d'evenements CAEP du module interop,
++    # lance en amont de la creation du module et recolte en fin de module.
++    ssf_trigger_proc = None
+ 
+     max_attempts = int(os.getenv('CONFORMANCE_RESTART_RETRIES', '2')) + 1
+ 
+@@ -311,6 +314,24 @@ async def run_test_module(moduledict, plan_id, test_info, test_time_taken, varia
+                 module_info = {}
+ 
+             print('Running test module: {}'.format(module_with_variants))
++            # SSF CAEP (issue #328) : le module interop exige la demonstration
++            # des evenements qualifies annonces dans events_delivered
++            # (session-revoked + credential-change) pendant son execution. Le
++            # declencheur prend l'inventaire des streams existants puis attend
++            # la creation du stream ; sa premiere ligne stdout (BASELINE_OK)
++            # valide l'inventaire AVANT la creation du module, ce qui exclut
++            # toute course avec la creation du stream. Sans SSF_EVENT_TRIGGER,
++            # le hook est inerte (le module echoue de lui-meme sur la
++            # non-reception des evenements).
++            if module == 'openid-ssf-transmitter-stream-caep-interop' and os.environ.get('SSF_EVENT_TRIGGER'):
++                if ssf_trigger_proc is not None and ssf_trigger_proc.poll() is None:
++                    ssf_trigger_proc.terminate()
++                ssf_trigger_proc = subprocess.Popen([sys.executable, os.environ['SSF_EVENT_TRIGGER']],
++                                                    stdout=subprocess.PIPE, text=True)
++                ssf_trigger_ack = ssf_trigger_proc.stdout.readline()
++                if not ssf_trigger_ack.startswith('BASELINE_OK'):
++                    raise Exception('SSF event trigger did not report a baseline for {}'.format(module_with_variants))
++                print('SSF event trigger baseline recorded: {}'.format(ssf_trigger_ack.strip()))
+             # Libere l'alias avant de creer le module : le module precedent peut encore
+             # etre actif (timeout depasse, run precedent annule) et la creation le ferait
+             # interrompre avec un conflit d'alias.
+@@ -530,6 +551,19 @@ async def run_test_module(moduledict, plan_id, test_info, test_time_taken, varia
+             record_module_did_not_complete(module_with_variants)
+             break
+ 
++    # SSF (issue #328) : recolte du declencheur d'evenements CAEP. Il a
++    # normalement quitte apres l'emission des deux evenements ; un delai
++    # depasse signifie qu'aucun stream n'a jamais ete cree (module echoue de
++    # lui-meme) - on arrete alors le processus.
++    if ssf_trigger_proc is not None:
++        try:
++            ssf_trigger_rc = ssf_trigger_proc.wait(timeout=30)
++            if ssf_trigger_rc != 0:
++                print('SSF event trigger exited with code {} for {}'.format(ssf_trigger_rc, module_with_variants))
++        except subprocess.TimeoutExpired:
++            ssf_trigger_proc.kill()
++            print('SSF event trigger did not exit after {} completed, killed'.format(module_with_variants))
++
+     if module_id != '':
+         test_time_taken[module_id] = time.time() - test_start_time
+         try:

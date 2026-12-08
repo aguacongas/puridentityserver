@@ -4,8 +4,9 @@
 # Reproduit la sequence stricte du workflow CI `certification-local.yml` :
 #   1. readiness du harness (suite + OP) ; bootstrap via setup.sh si absent ;
 #   2. application idempotente des patches du driver (prepare-suite.sh) ;
-#   3. substitution des URLs locales {OPURL}/{SUITEURL} dans une copie generee
-#      du clone (plans/<plan>.json, gitignore — le working tree git reste
+#   3. substitution des URLs locales {OPURL}/{SUITEURL} et du secret client
+#      SSF {SSF_CLIENT_SECRET} dans une copie generee du clone
+#      (plans/<plan>.json, gitignore — le working tree git reste
 #      propre ; chemin relatif impose par la grammaire du driver) ;
 #   4. lancement du driver officiel en sortie stricte (code retour non nul des
 #      qu'un module est FAILED/INTERRUPTED ou un warning inattendu survient) ;
@@ -18,11 +19,15 @@
 #
 # Usage : bash certification/local/run-plan.sh <plan> [--export-dir <dir>]
 #   plans : basic | implicit | hybrid | formpost | dynamic | ciba | ciba-ping | fapi1 | fapi2 |
-#           fapi2-message-signing | ekyc | federation | oid4vci | oid4vci-mdoc | oid4vp
+#           fapi2-message-signing | ekyc | federation | oid4vci | oid4vci-mdoc |
+#           oid4vci-issuer-initiated | oid4vci-mdoc-issuer-initiated | oid4vp | ssf-transmitter
 #
 # Variables d'environnement (defauts en accord avec setup.sh) :
 #   REPO_ROOT, SUITE_DIR, LOCAL_DIR  chemins racine du depot / clone suite /
 #                                    artefacts du harness.
+#   CERTIFICATION_SSF_CLIENT_SECRET  secret du client `certification-ssf-transmitter`
+#                                    (plan ssf-transmitter : substitution
+#                                    {SSF_CLIENT_SECRET} + declencheur CAEP).
 #
 # Windows : se lancer depuis git-bash (pas PowerShell).
 set -euo pipefail
@@ -48,7 +53,8 @@ log() { printf '[run-plan] %s\n' "$*"; }
 usage() {
   echo "Usage : bash certification/local/run-plan.sh <plan> [--export-dir <dir>]"
   echo "  plans : basic | implicit | hybrid | formpost | dynamic | ciba | ciba-ping | fapi1 | fapi2 |"
-  echo "          fapi2-message-signing | ekyc | federation | oid4vci | oid4vci-mdoc | oid4vp"
+  echo "          fapi2-message-signing | ekyc | federation | oid4vci | oid4vci-mdoc |"
+  echo "          oid4vci-issuer-initiated | oid4vci-mdoc-issuer-initiated | oid4vp | ssf-transmitter"
 }
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then usage; exit 0; fi
@@ -98,6 +104,13 @@ bash "$SCRIPT_DIR/prepare-suite.sh"
 # (grant `client_credentials`, client seed `certification-admin`). Le secret
 # n'est jamais commite : il est lu dans l'environnement.
 export CERTIFICATION_ADMIN_CLIENT_SECRET="${CERTIFICATION_ADMIN_CLIENT_SECRET:-local-certification-admin-secret}"
+# Secret du client SSF de la certification (issue #328) : seed
+# `certification-ssf-transmitter` de certification/config.render.toml. Il sert
+# deux fois : substitution {SSF_CLIENT_SECRET} du plan ssf-transmitter (la
+# suite obtient l'access token en client_secret_basic) et obtention du jeton
+# `ssf.read` par le declencheur d'evenements CAEP. Meme principe que le
+# secret d'administration ci-dessus (valeur locale par defaut, jamais commise).
+export CERTIFICATION_SSF_CLIENT_SECRET="${CERTIFICATION_SSF_CLIENT_SECRET:-local-certification-ssf-transmitter-secret}"
 admin_token="$(bash "$SCRIPT_DIR/admin-token.sh" "http://127.0.0.1:${OP_PORT:-8000}" \
   "$LOCAL_DIR/op-config.toml" || true)"
 if [ -n "$admin_token" ]; then
@@ -117,8 +130,9 @@ src="$REPO_ROOT/certification/plans/$plan.json"
 gen="$SUITE_DIR/plans/$plan.json"
 driver_cfg="plans/$plan.json"
 mkdir -p "$(dirname "$gen")"
-sed -e "s|{OPURL}|$OP_URL|g" -e "s|{SUITEURL}|$SUITE_URL|g" "$src" > "$gen"
-if grep -qF -e '{OPURL}' -e '{SUITEURL}' "$gen"; then
+sed -e "s|{OPURL}|$OP_URL|g" -e "s|{SUITEURL}|$SUITE_URL|g" \
+    -e "s|{SSF_CLIENT_SECRET}|$CERTIFICATION_SSF_CLIENT_SECRET|g" "$src" > "$gen"
+if grep -qF -e '{OPURL}' -e '{SUITEURL}' -e '{SSF_CLIENT_SECRET}' "$gen"; then
   echo "[run-plan] substitution incomplete dans $gen" >&2
   exit 1
 fi
@@ -154,6 +168,17 @@ oid4vci_initiator="$REPO_ROOT/certification/local/oid4vci_initiator.py"
 if command -v cygpath >/dev/null 2>&1; then oid4vci_initiator="$(cygpath -m "$oid4vci_initiator")"; fi
 export OID4VCI_INITIATOR="$oid4vci_initiator"
 export OID4VCI_INITIATOR_OP_URL="http://127.0.0.1:${OP_PORT:-8000}"
+# Declencheur d'evenements CAEP (issue #328) : appele par le hook en amont du
+# module `openid-ssf-transmitter-stream-caep-interop` (patch
+# conformance-ssf-trigger). Il prend l'inventaire des streams, attend leur
+# creation puis declenche `session-revoked` + `credential-change`
+# (POST /admin/ssf/events, jeton client certification-admin). Meme forme
+# Windows (cygpath) et meme OP direct que les initiateurs ci-dessus. Inerte
+# pour tous les autres plans (hook conditionne au nom du module).
+ssf_event_trigger="$REPO_ROOT/certification/local/ssf_event_trigger.py"
+if command -v cygpath >/dev/null 2>&1; then ssf_event_trigger="$(cygpath -m "$ssf_event_trigger")"; fi
+export SSF_EVENT_TRIGGER="$ssf_event_trigger"
+export SSF_EVENT_TRIGGER_OP_URL="http://127.0.0.1:${OP_PORT:-8000}"
 [ -n "$export_dir" ] || export_dir="$LOCAL_DIR/results/$plan"
 mkdir -p "$export_dir"
 run_log="$LOCAL_DIR/last-$plan.log"

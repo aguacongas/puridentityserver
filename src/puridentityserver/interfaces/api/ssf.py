@@ -29,6 +29,7 @@ from puridentityserver.interfaces.api.security import authorization_dependencies
 
 _JSON_MEDIA_TYPE = "application/json"
 _ADMIN_EVENT_CREDENTIAL_CHANGE = "credential-change"
+_ADMIN_EVENT_SESSION_REVOKED = "session-revoked"
 
 
 def ssf_router(
@@ -172,12 +173,14 @@ def _register_admin(
         if body is None:
             return _error(_bad_body())
         event = str(body.get("event", ""))
-        if event != _ADMIN_EVENT_CREDENTIAL_CHANGE:
+        subject = str(body.get("sub", ""))
+        reason = str(body.get("reason", ""))
+        if event == _ADMIN_EVENT_SESSION_REVOKED:
+            error = await usecase.trigger_session_revoked(subject, reason)
+        elif event == _ADMIN_EVENT_CREDENTIAL_CHANGE:
+            error = await usecase.trigger_credential_change(subject, reason)
+        else:
             return _error(_unsupported_event(event))
-        error = await usecase.trigger_credential_change(
-            subject=str(body.get("sub", "")),
-            reason=str(body.get("reason", "")),
-        )
         if error is not None:
             return _error(error)
         return _json({"emitted": event})

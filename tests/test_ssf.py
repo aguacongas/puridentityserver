@@ -304,7 +304,7 @@ class TestSsfDomain:
             )
         )
 
-        assert body["credential_type"] == "asymmetric_key"
+        assert body["credential_type"] == "x509"
         assert body["change_type"] in {"create", "revoke", "update", "delete"}
         assert body["annex"] == 1
 
@@ -1000,6 +1000,31 @@ class TestSsfEmission:
         stored = run(streams.get(stream_id))
         assert [item.event_type for item in stored.pending_sets] == [EVENT_CREDENTIAL_CHANGE]
 
+    def test_trigger_session_revoked_requires_subject(self) -> None:
+        usecase, _, _ = _usecase()
+
+        result = run(usecase.trigger_session_revoked("", "Révocation"))
+
+        assert isinstance(result, SsfError)
+        assert result.status_code == 400
+
+    def test_trigger_session_revoked_emits_with_default_reason(self) -> None:
+        usecase, streams, _ = _usecase()
+        created = run(
+            usecase.create_stream(
+                SsfCreateStreamRequest(events_requested=(EVENT_SESSION_REVOKED,)),
+                SsfPrincipal(subject="ssf-app"),
+            )
+        )
+        assert not isinstance(created, SsfError)
+        stream_id = str(created["stream_id"])
+
+        error = run(usecase.trigger_session_revoked("alice", ""))
+
+        assert error is None
+        stored = run(streams.get(stream_id))
+        assert [item.event_type for item in stored.pending_sets] == [EVENT_SESSION_REVOKED]
+
 
 # ---------------------------------------------------------------------------
 # Routes HTTP
@@ -1263,7 +1288,7 @@ class TestSsfRoutes:
             polled = _poll(client, token, created["stream_id"])
             (payload,) = _decode_sets(client, polled["sets"])
             body = payload["events"][EVENT_CREDENTIAL_CHANGE]
-            assert body["credential_type"] == "asymmetric_key"
+            assert body["credential_type"] == "x509"
             assert body["change_type"] == "create"
             assert body["reason_admin"]["en"] == "Rotation planifiée"
             assert payload["sub_id"]["sub"] == "user-42"
@@ -1273,17 +1298,47 @@ class TestSsfRoutes:
             )
             assert after.status_code == 200
 
+    def test_admin_endpoint_emits_session_revoked(self) -> None:
+        with _app() as client:
+            token = _token(client)
+            admin_token = _token(client, "openid admin")
+            created = _create_stream(client, token, (EVENT_SESSION_REVOKED,))
+
+            response = client.post(
+                "/admin/ssf/events",
+                json={
+                    "event": "session-revoked",
+                    "sub": "user-42",
+                    "reason": "Révocation administrative",
+                },
+                headers=_auth(admin_token),
+            )
+
+            assert response.status_code == 200
+            assert response.json() == {"emitted": "session-revoked"}
+            polled = _poll(client, token, created["stream_id"])
+            (payload,) = _decode_sets(client, polled["sets"])
+            body = payload["events"][EVENT_SESSION_REVOKED]
+            assert body["initiating_entity"] == "admin"
+            assert body["reason_admin"]["en"] == "Révocation administrative"
+            assert payload["sub_id"]["sub"] == "user-42"
+
     def test_admin_endpoint_validates_input(self) -> None:
         with _app() as client:
             admin_token = _token(client, "openid admin")
             unknown_event = client.post(
                 "/admin/ssf/events",
-                json={"event": "session-revoked", "sub": "u"},
+                json={"event": "device-compliance-change", "sub": "u"},
                 headers=_auth(admin_token),
             )
             missing_sub = client.post(
                 "/admin/ssf/events",
                 json={"event": "credential-change", "reason": "r"},
+                headers=_auth(admin_token),
+            )
+            missing_sub_session = client.post(
+                "/admin/ssf/events",
+                json={"event": "session-revoked", "reason": "r"},
                 headers=_auth(admin_token),
             )
             broken_body = client.post(
@@ -1294,6 +1349,7 @@ class TestSsfRoutes:
 
         assert unknown_event.status_code == 400
         assert missing_sub.status_code == 400
+        assert missing_sub_session.status_code == 400
         assert broken_body.status_code == 400
 
     def test_admin_route_absent_when_admin_protection_disabled(self) -> None:
