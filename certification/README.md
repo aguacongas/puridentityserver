@@ -334,8 +334,14 @@ métadonnées `/.well-known/authzen-configuration` (§9.1.1), évaluation
 
   | Où | Variable | Valeur |
   |---|---|---|
-  | Instance hébergée (tableau de bord Render) | `CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET` | définie à la main |
+  | Instance hébergée (tableau de bord Render) | `CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET` | secret de l'opérateur |
+  | Secret GitHub du dépôt | `CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET` | **la même** valeur |
   | Harnais local / job CI local | `CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET` | valeur locale par défaut (`local-certification-authzen-pep-secret`) |
+
+  Si le secret GitHub manque, le job hébergé substitue une chaîne vide dans
+  le plan : le driver interrompt **tous** les modules dès le premier
+  (`'client_secret' field in the 'Client' section of the test
+  configuration is empty`).
 
   La même valeur doit servir au seed de l'OP **et** à la substitution
   `{AUTHZEN_PEP_CLIENT_SECRET}` du plan (`setup.sh` / `run-plan.sh` /
