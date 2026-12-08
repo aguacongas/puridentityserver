@@ -24,12 +24,16 @@ scénario :
 6. ``POST /sse/{stream_id}/events`` rend le SET de vérification une
    seule fois (``sets`` = map ``jti -> SET JWT``, RFC 8936 §2.3), puis la
    file est vide (``moreAvailable: false``) ;
-7. ``POST /admin/ssf/events`` (``credential-change``) exécute la
+7. ``POST /admin/ssf/events`` (``session-revoked``) émet le SET CAEP
+   correspondant sans aucune action concrète : le corps porte
+   ``initiating_entity: admin`` et le ``reason_admin`` fourni
+   (CAEPIOP-3.1) ;
+8. ``POST /admin/ssf/events`` (``credential-change``) exécute la
    rotation réelle des clés : l'événement devient éligible (fenêtre de
    60 s) et le poll suivant livre le SET CAEP, dont le corps porte
    l'URI ``credential-change`` et l'identité opaque ``sub_id`` (aucune
    ``sub`` en clair, aucun ``exp``) ;
-8. ``DELETE /sse?stream_id=…`` répond 204, puis ``GET``/``DELETE`` du
+9. ``DELETE /sse?stream_id=…`` répond 204, puis ``GET``/``DELETE`` du
    stream supprimé répondent 404.
 
 Exécution (le serveur est lancé par le test lui-même)::
@@ -223,6 +227,37 @@ def _check_verification(http: httpx.Client, token: str, stream_id: str) -> None:
     print("  [ok] SET de vérification signé RS256 + rendu unique au poll")
 
 
+def _check_session_revoked(http: httpx.Client, token: str, stream_id: str) -> None:
+    """Déclenche ``session-revoked`` (administration) et contrôle le SET livré."""
+    admin = http.post(
+        "/admin/ssf/events",
+        json={
+            "event": "session-revoked",
+            "sub": CLIENT_ID,
+            "reason": "Révocation administrative (smoke test)",
+        },
+        headers=_auth(token),
+    )
+    if admin.status_code not in (200, 202):
+        raise AssertionError(f"/admin/ssf/events HTTP {admin.status_code} : {admin.text}")
+    print("  [ok] POST /admin/ssf/events -> session-revoked émis")
+
+    delivered = _poll(http, token, stream_id)
+    if len(delivered["sets"]) != 1:
+        raise AssertionError(f"poll session-revoked : {len(delivered['sets'])} SET au lieu de 1")
+    (set_token,) = delivered["sets"].values()
+    session_set = _verify_set(http, set_token)
+    body = session_set.get("events", {}).get(_SESSION_REVOKED)
+    if not isinstance(body, dict):
+        raise AssertionError(f"SET CAEP : session-revoked absent ({session_set.get('events')})")
+    if body.get("initiating_entity") != "admin":
+        raise AssertionError(f"initiating_entity inattendu : {body.get('initiating_entity')!r}")
+    reason = body.get("reason_admin")
+    if not isinstance(reason, dict) or reason.get("en") != "Révocation administrative (smoke test)":
+        raise AssertionError(f"reason_admin absent ou incorrect : {reason!r}")
+    print("  [ok] SET CAEP session-revoked (initiating_entity=admin, reason_admin)")
+
+
 def _check_credential_change(http: httpx.Client, token: str, stream_id: str) -> None:
     """Déclenche une rotation de clés réelle et contrôle le SET CAEP livré."""
     admin = http.post(
@@ -286,6 +321,7 @@ def _scenario(http: httpx.Client) -> None:
     token = _fetch_token(http)
     stream_id = _check_stream(http, token)
     _check_verification(http, token, stream_id)
+    _check_session_revoked(http, token, stream_id)
     _check_credential_change(http, token, stream_id)
     _check_delete(http, token, stream_id)
 

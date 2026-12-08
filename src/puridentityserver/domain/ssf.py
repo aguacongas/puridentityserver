@@ -273,11 +273,17 @@ def _credential_change_body(event: SsfEvent) -> dict[str, object]:
     """Corps CAEP ``credential-change`` (CAEP 1.0 §3.2, CAEPIOP-3.2).
 
     ``credential_type`` et ``change_type`` (ensemble fermé
-    ``create``/``revoke``/``update``/``delete``) sont requis.
+    ``create``/``revoke``/``update``/``delete``) sont requis. La valeur
+    retenue pour ``credential_type`` est ``x509`` : c'est la seule valeur
+    standard couvrant une credential asymétrique côté transmitter
+    (scénarios CAEP « certificate enrollment, renewal… ») — une valeur
+    d'extension déclencherait l'avertissement
+    ``OIDSSFWarnNonStandardCaepCredentialChangeValues`` de la suite de
+    certification.
     """
     payload: dict[str, object] = {
         "event_timestamp": 0,
-        "credential_type": "asymmetric_key",
+        "credential_type": "x509",
         "change_type": "create",
     }
     if event.reason_admin:

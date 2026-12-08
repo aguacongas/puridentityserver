@@ -104,7 +104,7 @@ la file (le poll reste possible en secours).
 
 | Événement | URI | Déclenchement |
 | --- | --- | --- |
-| `session-revoked` | `https://schemas.openid.net/secevent/caep/event-type/session-revoked` | `POST /revoke` d'un jeton (hook sur la révocation), ou révocation massive (`sessions-revoked`) |
+| `session-revoked` | `https://schemas.openid.net/secevent/caep/event-type/session-revoked` | `POST /revoke` d'un jeton (hook sur la révocation), révocation massive (`sessions-revoked`) ou `POST /admin/ssf/events` |
 | `session(s)-revoked` sur replay | même URI | échange d'un code d'autorisation déjà utilisé (`_revoke_issued_tokens`) |
 | `credential-change` | `https://schemas.openid.net/secevent/caep/event-type/credential-change` | `POST /admin/ssf/events` ou rotation réelle des clés |
 
@@ -118,6 +118,11 @@ curl -s -X POST http://127.0.0.1:8000/admin/ssf/events \
   -H "Authorization: Bearer <ACCESS_TOKEN_ADMIN>" \
   -H "Content-Type: application/json" \
   -d '{"event": "credential-change", "sub": "alice", "reason": "rotation planifiée"}'
+
+curl -s -X POST http://127.0.0.1:8000/admin/ssf/events \
+  -H "Authorization: Bearer <ACCESS_TOKEN_ADMIN>" \
+  -H "Content-Type: application/json" \
+  -d '{"event": "session-revoked", "sub": "alice", "reason": "révocation administrative"}'
 ```
 
 - Protégé par le claim d'administration configuré
@@ -126,6 +131,14 @@ curl -s -X POST http://127.0.0.1:8000/admin/ssf/events \
 - `credential-change` exécute une **vraie rotation des clés de
   signature** (OIDC Core 1.0 §10.1) puis émet l'événement : le signal
   décrit un changement survenu, pas une notification vide.
+- `session-revoked` n'exécute aucune action concrète : le SET porte
+  `initiating_entity: admin` et le `reason_admin` fourni (CAEPIOP-3.1,
+  `reason_admin` non vide obligatoire).
+- Les deux événements sont exigés par le module
+  `openid-ssf-transmitter-stream-caep-interop` de la suite de
+  certification (profil CAEP Interop) : c'est le harnais
+  `certification/local/ssf_event_trigger.py` qui les déclenche pendant
+  le run (plan `ssf-transmitter`).
 - L'événement n'est éligible qu'à partir du `iat` du SET (fenêtre de
   60 s côté suite de certification) : déclenchez **après** la création
   du stream et interrogez le poll juste après.

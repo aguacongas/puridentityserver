@@ -26,12 +26,16 @@ Le scénario vérifie :
 6. `POST /sse/{stream_id}/events` rend le SET de vérification **une
    seule fois** (format `sets` = map `jti -> SET JWT`, `moreAvailable`
    booléen, RFC 8936 §2.3), puis la file est vide ;
-7. `POST /admin/ssf/events` (`credential-change`) exécute une **rotation
+7. `POST /admin/ssf/events` (`session-revoked`) émet le SET CAEP
+   correspondant **sans aucune action concrète** : le corps porte
+   `initiating_entity: admin` et le `reason_admin` fourni
+   (CAEPIOP-3.1) ;
+8. `POST /admin/ssf/events` (`credential-change`) exécute une **rotation
    réelle des clés de signature** : l'événement devient éligible
    (fenêtre de 60 s) et le poll suivant livre le SET CAEP, dont le corps
    porte l'URI `credential-change` et une `sub_id` au format `iss_sub` ou
    `opaque` — jamais de `sub` ni `exp` en clair ;
-8. `DELETE /sse?stream_id=…` répond **204**, puis `GET`/`DELETE` du
+9. `DELETE /sse?stream_id=…` répond **204**, puis `GET`/`DELETE` du
    stream supprimé répondent **404**.
 
 ## Lancement
@@ -52,11 +56,25 @@ Démarrage du serveur puridentityserver (config générée par le test)...
   [ok] POST /sse corps malformé -> 400 sans WWW-Authenticate
   [ok] POST /sse/verification -> 204
   [ok] SET de vérification signé RS256 + rendu unique au poll
+  [ok] POST /admin/ssf/events -> session-revoked émis
+  [ok] SET CAEP session-revoked (initiating_entity=admin, reason_admin)
   [ok] POST /admin/ssf/events -> rotation de clés exécutée
   [ok] SET CAEP credential-change (sub_id sans sub/exp en clair)
   [ok] DELETE /sse?stream_id= -> 204, puis 404 après suppression
 smoke SSF transmitter OK
 ```
+
+## Lien avec la certification OIDC
+
+Ces deux événements — `session-revoked` et `credential-change` — sont
+exactement les **événements CAEP qualifiés** exigés par le module
+`openid-ssf-transmitter-stream-caep-interop` de la suite officielle
+(profil CAEP Interop, CAEPIOP-3.1 / 3.2). Le smoke test ci-dessus prouve
+en local que l'OP sait les émettre ; pendant le run de certification
+(plan `ssf-transmitter`), c'est le harnais
+`certification/local/ssf_event_trigger.py` qui les déclenche depuis
+l'extérieur, sur commande du driver — voir `certification/README.md`
+(section « Plan `ssf-transmitter` »).
 
 ## Configuration
 

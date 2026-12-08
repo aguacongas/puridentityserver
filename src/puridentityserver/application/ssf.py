@@ -33,6 +33,7 @@ from puridentityserver.domain.ssf import (
     DELIVERY_POLL,
     DELIVERY_PUSH,
     EVENT_CREDENTIAL_CHANGE,
+    EVENT_SESSION_REVOKED,
     EVENT_VERIFICATION,
     SET_TYP,
     STREAM_ENABLED,
@@ -380,6 +381,27 @@ class SsfTransmitterUseCase:
                 subject=subject,
                 payload={},
                 reason_admin=reason or "OP signing key rotation",
+            )
+        )
+        return None
+
+    async def trigger_session_revoked(self, subject: str, reason: str) -> SsfError | None:
+        """Émet ``session-revoked`` sur commande de l'administration.
+
+        Déclencheur sans action concrète attachée (contrairement à
+        :meth:`trigger_credential_change`, qui fait pivoter les clés) : le
+        SET porte ``initiating_entity: admin`` et un ``reason_admin`` non
+        vide exigés par CAEPIOP-3.1. ``sub`` du sujet est requis
+        (CAEPIOP-2.5).
+        """
+        if not subject:
+            return _bad_request("Le champ 'sub' du sujet touché est requis")
+        await self.emit(
+            SsfEvent(
+                event_type=EVENT_SESSION_REVOKED,
+                subject=subject,
+                payload={},
+                reason_admin=reason or "Révocation de session administrative",
             )
         )
         return None
