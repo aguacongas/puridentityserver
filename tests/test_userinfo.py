@@ -123,6 +123,22 @@ class TestValidateAccessToken:
 
         assert run(tm.validate_access_token(token=token, issuer=_ISSUER)) is None
 
+    def test_rejects_id_token_header(self) -> None:
+        """RFC 9068 §4 : un id_token (``typ`` JWT) n'est pas un access token."""
+        tm = _make_token_manager()
+        token = run(
+            tm.create_id_token(
+                algorithm=JWTAlgorithm.RS256,
+                issuer=_ISSUER,
+                subject="alice",
+                audience="web-app",
+                expires_at=9999999999,
+                issued_at=1000000000,
+            )
+        )
+
+        assert run(tm.validate_access_token(token=token, issuer=_ISSUER)) is None
+
     def test_rejects_wrong_issuer(self) -> None:
         tm = _make_token_manager()
         token = _access_token(tm, issuer="https://other.example")
@@ -495,14 +511,15 @@ class TestUserInfoEndpoint:
         digest = hashlib.sha256(verifier.encode("ascii")).digest()
         return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
-    def _access_token(
+    def _token_response(
         self,
         client: TestClient,
         *,
         client_id: str = "web-app",
         client_secret: str = "super-secret",  # ruff: ignore[hardcoded-password-default] (secret du client seed de test)
         redirect_uri: str = "https://app.example/callback",
-    ) -> str:
+    ) -> dict[str, object]:
+        """Exécute le flux code + PKCE et retourne la réponse complète du token endpoint."""
         auth = client.get(
             "/authorize",
             params={
@@ -527,7 +544,21 @@ class TestUserInfoEndpoint:
                 "code_verifier": "verifier-verifier",
             },
         )
-        payload = response.json()
+        payload: dict[str, object] = response.json()
+        return payload
+
+    def _access_token(
+        self,
+        client: TestClient,
+        *,
+        client_id: str = "web-app",
+        client_secret: str = "super-secret",  # ruff: ignore[hardcoded-password-default] (secret du client seed de test)
+        redirect_uri: str = "https://app.example/callback",
+    ) -> str:
+        """Échange un code d'autorisation et retourne l'access token émis."""
+        payload = self._token_response(
+            client, client_id=client_id, client_secret=client_secret, redirect_uri=redirect_uri
+        )
         return str(payload["access_token"])
 
     def test_serves_signed_jwt_for_client_with_userinfo_alg(self) -> None:
@@ -576,6 +607,17 @@ class TestUserInfoEndpoint:
         claims = response.json()
         assert claims["sub"] == ""
         assert len(claims) == 1
+
+    def test_rejects_id_token_as_bearer(self) -> None:
+        """RFC 9068 §4/§5 : un id_token présenté en Bearer est refusé (``invalid_token``)."""
+        with TestClient(self._app()) as client:
+            payload = self._token_response(client)
+            id_token = str(payload["id_token"])
+            response = client.get("/userinfo", headers={"Authorization": f"Bearer {id_token}"})
+
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"].startswith("Bearer")
+        assert response.json()["error"] == "invalid_token"
 
     def test_rejects_missing_authorization_header(self) -> None:
         with TestClient(self._app()) as client:

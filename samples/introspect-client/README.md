@@ -16,13 +16,17 @@ Le scénario vérifie :
    (`scope`, `client_id`, `username`, `token_type`, `iss`/`sub`/`aud`/`iat`/`exp`) ;
 5. `/introspect` sur un token inconnu → `active: false` (HTTP 200,
    jamais d'erreur serveur sur un token invalide) ;
-6. `/introspect` avec un secret client erroné → `401 invalid_client` ;
-7. `/introspect` avec un token vide → `400 invalid_request` ;
-8. `/revoke` sur le token valide → HTTP 200, corps vide ;
-9. `/introspect` sur le token révoqué → `active: false` (le denylist
-   est consulté par l'introspection) ;
-10. `/revoke` sur un token inconnu → HTTP 200, corps vide (RFC 7009 §2.2) ;
-11. `/revoke` avec un secret client erroné → `401 invalid_client`.
+6. `/introspect` sur l'`id_token` du flux → `active: false` : un
+   `id_token` n'est pas un access token (RFC 9068 §4) ;
+7. `/userinfo` avec l'`id_token` en Bearer → `401 invalid_token` :
+   la confusion cross-JWT est refusée (RFC 9068 §5) ;
+8. `/introspect` avec un secret client erroné → `401 invalid_client` ;
+9. `/introspect` avec un token vide → `400 invalid_request` ;
+10. `/revoke` sur le token valide → HTTP 200, corps vide ;
+11. `/introspect` sur le token révoqué → `active: false` (le denylist
+    est consulté par l'introspection) ;
+12. `/revoke` sur un token inconnu → HTTP 200, corps vide (RFC 7009 §2.2) ;
+13. `/revoke` avec un secret client erroné → `401 invalid_client`.
 
 ## Lancement
 
@@ -34,17 +38,19 @@ Sortie attendue :
 
 ```text
 Démarrage du serveur puridentityserver (config générée par le test)...
-  [1/11] discovery OK ...
-  [2/11] code d'autorisation émis (...)
-  [3/11] échange code → access_token OK
-  [4/11] introspection token valide OK ...
-  [5/11] introspection token inconnu → active=false OK
-  [6/11] secret client erroné → 401 invalid_client OK
-  [7/11] token vide → 400 invalid_request OK
-  [8/11] révocation du token valide → HTTP 200 corps vide OK
-  [9/11] introspection token révoqué → active=false OK
-  [10/11] révocation token inconnu → HTTP 200 corps vide OK
-  [11/11] secret client erroné → 401 invalid_client OK
+  [1/13] discovery OK ...
+  [2/13] code d'autorisation émis (...)
+  [3/13] échange code → access_token OK
+  [4/13] introspection token valide OK ...
+  [5/13] introspection token inconnu → active=false OK
+  [6/13] introspection id_token → active=false OK (RFC 9068 §4)
+  [7/13] userinfo avec l'id_token en Bearer → 401 invalid_token OK (RFC 9068 §4)
+  [8/13] secret client erroné → 401 invalid_client OK
+  [9/13] token vide → 400 invalid_request OK
+  [10/13] révocation du token valide → HTTP 200 corps vide OK
+  [11/13] introspection token révoqué → active=false OK
+  [12/13] révocation token inconnu → HTTP 200 corps vide OK
+  [13/13] secret client erroné → 401 invalid_client OK
 
 === SCÉNARIO OK en X.Xs ===
 ```

@@ -39,7 +39,7 @@ class LocalBearerVerifier:
         self._issuer = issuer
 
     async def verify(self, token: str) -> dict[str, object] | None:
-        """Valide le jeton contre les clés locales (signature, ``iss``, ``exp``)."""
+        """Valide le jeton contre les clés locales (signature, ``iss``, ``exp``, ``typ``)."""
         return await self._token_manager.validate_access_token(token=token, issuer=self._issuer)
 
 

@@ -153,6 +153,26 @@ class TestIntrospectUseCase:
         assert isinstance(result, IntrospectResponse)
         assert result.active is False
 
+    def test_returns_inactive_for_id_token(self) -> None:
+        """RFC 9068 §4 : un id_token n'est pas un access token → ``active: false``."""
+        uc, tm = _make_usecase()
+        token = run(
+            tm.create_id_token(
+                algorithm=JWTAlgorithm.RS256,
+                issuer=_ISSUER,
+                subject="alice",
+                audience="web-app",
+                expires_at=9999999999,
+                issued_at=1000000000,
+            )
+        )
+
+        result = _introspect(uc, token)
+
+        assert isinstance(result, IntrospectResponse)
+        assert result.active is False
+        assert result.claims == {}
+
     def test_rejects_unknown_client(self) -> None:
         uc, tm = _make_usecase()
         token = _access_token(tm)
