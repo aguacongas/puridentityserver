@@ -226,6 +226,13 @@ class TestDerivation:
         assert claims == {"client_id": "c", "subject_material": "sid-1"}
         assert access_token_subject_claims(client, "alice") == {"client_id": "c"}
 
+    def test_access_token_claims_identify_client_without_subject(self) -> None:
+        """RFC 9068 §2.2 : ``client_id`` présent même sans sujet, sans matière."""
+        client = Client(client_id="c", subject_type=SubjectType.EPHEMERAL)
+
+        assert access_token_subject_claims(client, "", material="sid-1") == {"client_id": "c"}
+        assert access_token_subject_claims(client, "") == {"client_id": "c"}
+
 
 class TestSeedClientsValidation:
     """Fail-fast du seed et du secteur au démarrage (``Settings.seed_clients``)."""

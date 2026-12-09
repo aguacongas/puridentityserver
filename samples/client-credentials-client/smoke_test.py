@@ -8,8 +8,9 @@ port 8102, client confidentiel ``sample-cc-client``, scopes
 ``openid profile``), puis joue le scénario :
 
 1. le discovery annonce ``grant_types_supported`` incluant ``client_credentials`` ;
-2. ``/token`` (client_credentials + secret) -> access_token seul (scope
-   ``openid profile``, aucun ``id_token``) ;
+2. ``/token`` (client_credentials + secret) -> access_token seul
+   (scope ``openid profile``, aucun ``id_token``), en-tête
+   ``typ: at+jwt`` (RFC 9068 §2.1) ;
 3. scop restreint ``openid`` -> access_token au scop ``openid`` ;
 4. scop non enregistré pour le client (``email``) -> ``400 invalid_scope`` ;
 5. secret erroné -> ``400 invalid_client`` ;
@@ -31,6 +32,7 @@ import time
 from pathlib import Path
 
 import httpx
+import jwt
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -88,9 +90,11 @@ def _run_scenario() -> None:
         assert first["token_type"] == "Bearer"
         assert first["scope"] == "openid profile"
         assert "id_token" not in first
+        header = jwt.get_unverified_header(first["access_token"])
+        assert header["typ"] == "at+jwt", header
         print(
             f"  [2/7] client_credentials -> access_token seul "
-            f"(scope={first['scope']}, expires_in={first['expires_in']}) OK"
+            f"(scope={first['scope']}, typ={header['typ']}, expires_in={first['expires_in']}) OK"
         )
 
         response = _token(http, scope="openid")
