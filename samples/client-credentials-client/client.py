@@ -73,6 +73,7 @@ def main() -> None:
     print(f"  client_id : {_CLIENT_ID}")
     print(f"  scope     : {body['scope']}")
     print(f"  expires_in: {body['expires_in']} s")
+    print(f"  typ       : {pyjwt.get_unverified_header(token)['typ']} (RFC 9068 §2.1)")
     print(f"  id_token  : {'oui' if body.get('id_token') else 'aucun (normal)'}")
     print("\nClaims du access_token (décodés, non vérifiés — démo) :")
     print(json.dumps(claims, indent=2, ensure_ascii=False))

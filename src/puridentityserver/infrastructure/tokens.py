@@ -27,6 +27,11 @@ from puridentityserver.interfaces.domain.tokens import IdTokenConditionalClaims
 
 _HMAC_ALGORITHMS = frozenset(SYMMETRIC_ALGORITHMS)
 
+#: Valeur de l'en-tête ``typ`` d'un access token (RFC 9068 §2.1) : le media
+#: type ``application/at+jwt`` déclare le jeton comme access token du profil,
+#: sans le préfixe ``application/`` recommandé omis (RFC 7515 §4.1.9).
+ACCESS_TOKEN_TYP = "at+jwt"  # ruff: ignore[hardcoded-password-string]  (en-tête JWT, pas un secret)
+
 
 class PyJWTTokenManager:
     """Crée et valide des jetons JWT à l'aide de la clé de l'algorithme demandé."""
@@ -112,6 +117,9 @@ class PyJWTTokenManager:
         ``additional_claims`` complètent le payload sans jamais écraser
         les claims standards (ex. le claim ``claims`` portant les noms
         de claims userinfo demandés, relus par ``/userinfo``).
+        L'en-tête ``typ`` vaut ``at+jwt`` (RFC 9068 §2.1) : un resource
+        server conforme rejette tout autre valeur — à distinguer du
+        ``typ: JWT`` par défaut de l'``id_token``.
         """
         payload: dict[str, object] = {
             "iss": issuer,
@@ -124,7 +132,7 @@ class PyJWTTokenManager:
         }
         for name, value in (additional_claims or {}).items():
             payload.setdefault(name, value)
-        return await self._sign(algorithm, payload)
+        return await self._sign(algorithm, payload, typ=ACCESS_TOKEN_TYP)
 
     async def create_logout_token(
         self,
@@ -254,7 +262,11 @@ class PyJWTTokenManager:
         return None
 
     async def _sign(
-        self, algorithm: JWTAlgorithm, payload: dict[str, object], shared_secret: str = ""
+        self,
+        algorithm: JWTAlgorithm,
+        payload: dict[str, object],
+        shared_secret: str = "",
+        typ: str = "",
     ) -> str:
         """Signe le payload avec la clé de l'algorithme (serveur ou secret client).
 
@@ -262,11 +274,17 @@ class PyJWTTokenManager:
         de signature (``base64(header).base64(payload).``) : c'est le jeton
         demandé par un client ayant enregistré
         ``id_token_signed_response_alg=none`` (OIDC Core 1.0 §3.1.3.7).
+
+        ``typ`` non vide remplace l'en-tête ``typ`` par défaut (``JWT``, JWA
+        RFC 7519 §5.1) : seuls les access tokens le fournissent, avec la
+        valeur ``at+jwt`` exigée par RFC 9068 §2.1. ``kid`` complète
+        l'en-tête pour les algorithmes asymétriques (JWKS).
         """
+        extra_headers: dict[str, object] = {"typ": typ} if typ else {}
         if algorithm is JWTAlgorithm.NONE:
             # La signature de ``jwt.encode`` n'accepte pas ``None`` alors que
             # le JWT non signé n'embarque aucune clé (JWA RFC 7519 §6).
-            return pyjwt.encode(payload, None, algorithm="none")  # type: ignore[arg-type]
+            return pyjwt.encode(payload, None, algorithm="none", headers=extra_headers)  # type: ignore[arg-type]
         if algorithm in _HMAC_ALGORITHMS:
             if not shared_secret:
                 raise ValueError(
@@ -276,6 +294,7 @@ class PyJWTTokenManager:
                 payload,
                 shared_secret.encode("utf-8"),
                 algorithm=algorithm.value,
+                headers=extra_headers,
             )
         key_pair = await self._first_active_key(algorithm)
         private_key = cast(
@@ -285,7 +304,7 @@ class PyJWTTokenManager:
             payload,
             private_key,
             algorithm=algorithm.value,
-            headers={"kid": key_pair.kid},
+            headers={**extra_headers, "kid": key_pair.kid},
         )
 
     async def _first_active_key(self, algorithm: JWTAlgorithm) -> KeyPair:

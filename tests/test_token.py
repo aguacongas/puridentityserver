@@ -723,9 +723,12 @@ class TestClientCredentialsGrant:
         assert result.id_token == ""
         assert result.refresh_token == ""
         assert result.scope == "openid"
+        header = jwt.get_unverified_header(result.access_token)
+        assert header["typ"] == "at+jwt"
         claims = jwt.decode(result.access_token, options={"verify_signature": False})
         assert claims["sub"] == "web-app"
         assert claims["aud"] == "web-app"
+        assert claims["client_id"] == "web-app"
 
     def test_requested_scope_subset_is_honoured(self) -> None:
         uc, _, _, _ = _make_usecase()
@@ -914,6 +917,46 @@ class TestPyJWTTokenManager:
 
         with pytest.raises(RuntimeError, match="Aucune clé active"):
             run(create)
+
+    def test_access_token_declares_at_jwt_typ(self) -> None:
+        """L'access token porte l'en-tête ``at+jwt`` exigé par RFC 9068 §2.1."""
+        km = DefaultKeyManager(InMemoryKeyPairRepository())
+        tm = PyJWTTokenManager(km)
+
+        token = run(
+            tm.create_access_token(
+                algorithm=JWTAlgorithm.RS256,
+                issuer=_ISSUER,
+                subject="sub",
+                audience="aud",
+                expires_at=9999999999,
+                issued_at=1000000000,
+                scopes=frozenset({Scope.OPENID}),
+            )
+        )
+
+        header = jwt.get_unverified_header(token)
+        assert header["typ"] == "at+jwt"
+        assert header["alg"] == "RS256"
+        assert header["kid"]
+
+    def test_id_token_keeps_default_jwt_typ(self) -> None:
+        """L'id_token reste ``typ: JWT`` : seul l'access token est typé."""
+        km = DefaultKeyManager(InMemoryKeyPairRepository())
+        tm = PyJWTTokenManager(km)
+
+        token = run(
+            tm.create_id_token(
+                algorithm=JWTAlgorithm.RS256,
+                issuer=_ISSUER,
+                subject="sub",
+                audience="client-1",
+                expires_at=9999999999,
+                issued_at=1000000000,
+            )
+        )
+
+        assert jwt.get_unverified_header(token)["typ"] == "JWT"
 
     def test_create_logout_token_embeds_events_sub_sid_aud(self) -> None:
         km = DefaultKeyManager(InMemoryKeyPairRepository())

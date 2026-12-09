@@ -88,14 +88,13 @@ def access_token_subject_claims(
 
     ``client_id`` identifie le client du jeton : ``/userinfo`` le recharge
     pour dériver la ``sub`` (OIDC Core 1.0 §8.1) et décider de signer sa
-    réponse (§5.3.2) — il est donc émis dès qu'un sujet l'est, quel que
-    soit le ``subject_type``. ``subject_material`` porte la matière de
-    session ephemeral ; sans sujet (grant ``client_credentials``), rien
-    n'est ajouté.
+    réponse (§5.3.2). RFC 9068 §2.2 le rend REQUIRED dans tous les access
+    tokens, il est donc émis même sans sujet (aucun grant actuel n'en émet
+    un vide), quel que soit le ``subject_type``. ``subject_material`` porte
+    la matière de session ephemeral : jamais émise sans sujet, la matière
+    n'a de sens que dérivée d'une ``sub`` existante.
     """
-    if not subject:
-        return {}
     claims = {"client_id": client.client_id}
-    if client.subject_type is SubjectType.EPHEMERAL and material:
+    if subject and client.subject_type is SubjectType.EPHEMERAL and material:
         claims["subject_material"] = material
     return claims

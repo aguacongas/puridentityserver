@@ -9,12 +9,14 @@ port `8102`, client confidentiel `sample-cc-client`, scopes
 Ce flow est purement *machine à machine* : le client s'authentifie avec
 son `client_secret`, le `sub` de l'access token est le `client_id`
 lui-même (aucun utilisateur final, aucun `id_token`, aucun refresh token).
+L'access token porte l'en-tête `typ: at+jwt` (RFC 9068 §2.1) et le claim
+`client_id` (RFC 9068 §2.2).
 
 Le scénario vérifie :
 
 1. le discovery annonce `grant_types_supported` incluant `client_credentials` ;
 2. `/token` (client_credentials + secret) → access_token seul, scope
-   `openid profile`, aucun `id_token` ;
+   `openid profile`, aucun `id_token`, en-tête `typ: at+jwt` ;
 3. scop restreint (`openid`) → access_token au scop `openid` ;
 4. scop non enregistré pour le client (`email`) → `400 invalid_scope` ;
 5. secret erroné → `400 invalid_client` ;
@@ -32,7 +34,7 @@ Sortie attendue :
 ```text
 Démarrage du serveur puridentityserver (config générée par le test)...
   [1/7] discovery OK ...
-  [2/7] client_credentials -> access_token seul ...
+  [2/7] client_credentials -> access_token seul (scope=openid profile, typ=at+jwt, expires_in=3600) OK
   [3/7] scope restreint (openid) OK
   [4/7] scope non enregistré -> 400 invalid_scope OK
   [5/7] secret erroné -> 400 invalid_client OK
@@ -53,8 +55,9 @@ uv run python samples/client-credentials-client/client.py
 ```
 
 `client.py` demande un access token avec le grand client_credentials puis
-affiche ses claims (décodés, non vérifiés — simple démonstration) :
-`sub` = `client_id`, `scope` = `openid profile`, et l'absence d'`id_token`.
+affiche son en-tête et ses claims (décodés, non vérifiés — simple
+démonstration) : `typ` = `at+jwt` (RFC 9068 §2.1), `sub` = `client_id`,
+`scope` = `openid profile`, et l'absence d'`id_token`.
 
 ## Configuration
 

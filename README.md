@@ -37,7 +37,7 @@ les politiques de sécurité** — le glue entre la spec et la lib crypto.
 - [OAuth 2.0 Token Revocation] (RFC 7009)
 - [OAuth 2.0 Token Introspection] (RFC 7662)
 - [Device Authorization Grant] (RFC 8628) — `/device_authorization` + page `/device`
-- [OAuth 2.0 JWT Access Tokens] (RFC 9068) — extension
+- [OAuth 2.0 JWT Access Tokens] (RFC 9068) - extension : en-tête `typ: at+jwt`, claim `client_id` toujours émis
 - [Pushed Authorization Requests] (RFC 9126) — extension
 - [OAuth 2.0 Demonstrating Proof-of-Possession] (RFC 9449) — extension DPoP : access token lié à une clé (`cnf.jkt`, `token_type: DPoP`)
 - [OpenID Connect RP-Initiated Logout] (OIDC spec) — `/end_session`
