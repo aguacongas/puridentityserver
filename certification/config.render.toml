@@ -136,6 +136,15 @@ ciba_approval_enabled = true
 # content-type JSON ; 200 attendu, 401 sans jeton).
 protected_resource_enabled = true
 
+# API d'autorisation AuthZEN 1.0 - PDP (issue #174) : POST
+# /access/v1/evaluation + metadonnees /.well-known/authzen-configuration,
+# montes seulement si le flag est actif. Le PEP de la suite s'authentifie
+# en `Basic` (RFC 7617) avec le client seed `certification-authzen-pep`
+# (secret jamais commis : `${CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET}`),
+# et les regles de politique (fin de fichier) repondent aux 9 decisions
+# validees par le scenario de certification s4.4 - refus par defaut.
+authzen_enabled = true
+
 # Reverse proxy : reconstruction de l'URL publique (claim `htu` des preuves
 # DPoP, RFC 9449 §4.3). Instance Render ET harness local derrière un nginx
 # de terminaison TLS : sans ce réglage, `htu` (`https://op:9443/…` côté
@@ -420,3 +429,81 @@ fapi2_enabled = true
 require_consent = true
 require_dpop = true
 jwks = [{ kty = "EC", crv = "P-256", x = "s_NWNTpQOVcZXjZcZhq7pvX65ELfUuThVzidyRv1fYY", y = "BJf-9WwA5TxH4Jr_O7didISG75fC3r7XRbw-YVUyq1w", kid = "puridentityserver-oid4vci-client2-20261028", alg = "ES256", use = "sig" }]
+
+# Client PEP du plan `authzen` (issue #174) : seule identite d'appelant de
+# POST /access/v1/evaluation, authentification `Basic` (RFC 7617, AuthZEN
+# s11.2). Le secret n'est PAS commis (env
+# `CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET` - variable du job CI pour le
+# harnais local, tableau de bord Render pour l'instance hebergee) ; la
+# valeur doit etre la meme que celle substituee dans
+# `certification/plans/authzen.json` ({AUTHZEN_PEP_CLIENT_SECRET}).
+[[settings.clients_seed]]
+client_id = "certification-authzen-pep"
+client_secret = "${CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET}"
+scopes = ""
+client_type = "confidential"
+token_endpoint_auth_method = "client_secret_basic"
+
+# Politique AuthZEN (issue #174) : regles ORDONNEES repondant aux 9
+# decisions que le scenario de certification s4.4 valide (refus par defaut).
+# Les regles a proprietes (s4.4, regles 5 a 8) precedent les regles a
+# identifiants seuls (regles 1 a 4 et 9), et la regle "administrateur"
+# (regle 6) precede la regle "archivee" (regle 5) : un sujet `role=admin`
+# ecrit sur une ressource archivee, la ou le simple sujet `alice` est
+# refuse. Aucune regle ne porte de `contexte` : la reponse reste le seul
+# `{"decision": bool}` attendu par la suite.
+[[settings.authzen_rules]]
+decision = "permit"
+action = "write"
+subject_properties = { role = "admin" }
+resource_properties = { status = "archived" }
+
+[[settings.authzen_rules]]
+decision = "deny"
+subject_id = "alice"
+action = "write"
+resource_properties = { status = "archived" }
+
+[[settings.authzen_rules]]
+decision = "permit"
+subject_id = "alice"
+action = "delete"
+resource_id = "record-1"
+action_properties = { soft = true }
+
+[[settings.authzen_rules]]
+decision = "deny"
+subject_id = "alice"
+action = "delete"
+resource_id = "record-1"
+action_properties = { soft = false }
+
+[[settings.authzen_rules]]
+decision = "permit"
+subject_id = "alice"
+action = "read"
+resource_id = "record-1"
+
+[[settings.authzen_rules]]
+decision = "permit"
+subject_id = "alice"
+action = "write"
+resource_id = "record-1"
+
+[[settings.authzen_rules]]
+decision = "permit"
+subject_id = "bob"
+action = "read"
+resource_id = "record-1"
+
+[[settings.authzen_rules]]
+decision = "deny"
+subject_id = "bob"
+action = "write"
+resource_id = "record-1"
+
+[[settings.authzen_rules]]
+decision = "permit"
+subject_id = "alice"
+action = "read"
+resource_id = "record-2"

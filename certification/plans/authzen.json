@@ -1,0 +1,11 @@
+{
+  "alias": "puridentityserver-authzen",
+  "description": "PurIdentityServer - AuthZEN 1.0 PDP (Access Evaluation API) certification (CI)",
+  "pdp": {
+    "policy_decision_point": "{OPURL}"
+  },
+  "client": {
+    "client_id": "certification-authzen-pep",
+    "client_secret": "{AUTHZEN_PEP_CLIENT_SECRET}"
+  }
+}
