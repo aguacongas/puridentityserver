@@ -158,10 +158,12 @@ class TokenManager(Protocol):
         token: str,
         issuer: str,
     ) -> dict[str, object] | None:
-        """Décode et valide un access_token (signature JWKS, iss, exp).
+        """Décode et valide un access_token (signature JWKS, iss, exp, typ).
 
         Retourne les claims du jeton s'il est valide, ``None`` sinon
-        (signature invalide, émetteur inattendu, expiration…).
+        (signature invalide, émetteur inattendu, expiration…). L'en-tête
+        ``typ`` doit valoir ``at+jwt`` (RFC 9068 §4) : un ``id_token`` ou
+        tout autre JWT du même émetteur est refusé.
         """
         ...
 

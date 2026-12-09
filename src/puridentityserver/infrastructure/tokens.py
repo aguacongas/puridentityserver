@@ -32,6 +32,10 @@ _HMAC_ALGORITHMS = frozenset(SYMMETRIC_ALGORITHMS)
 #: sans le préfixe ``application/`` recommandé omis (RFC 7515 §4.1.9).
 ACCESS_TOKEN_TYP = "at+jwt"  # ruff: ignore[hardcoded-password-string]  (en-tête JWT, pas un secret)
 
+#: Valeurs de ``typ`` admises pour un access token à la réception (RFC 9068
+#: §4 : ``at+jwt`` ou ``application/at+jwt``, toute autre valeur rejetée).
+ACCESS_TOKEN_TYP_VALUES = frozenset({ACCESS_TOKEN_TYP, f"application/{ACCESS_TOKEN_TYP}"})
+
 
 class PyJWTTokenManager:
     """Crée et valide des jetons JWT à l'aide de la clé de l'algorithme demandé."""
@@ -192,8 +196,16 @@ class PyJWTTokenManager:
         token: str,
         issuer: str,
     ) -> dict[str, object] | None:
-        """Valide la signature (JWKS), l'issuer et l'expiration d'un access_token."""
-        return await self._validate(token, issuer)
+        """Valide la signature, l'issuer, l'expiration et le ``typ`` d'un AT.
+
+        RFC 9068 §4 : un resource server MUST rejeter tout jeton dont le
+        ``typ`` diffère de ``at+jwt`` / ``application/at+jwt`` — le contrôle
+        protège de la confusion cross-JWT : un ``id_token`` (même issuer,
+        même clé) ne doit jamais passer pour un access token (RFC 9068 §5,
+        RFC 8725 §2.8). L'introspection en bénéficie aussi : un jeton sans
+        ``typ`` conforme n'est pas un access token (RFC 7662).
+        """
+        return await self._validate(token, issuer, require_at_jwt=True)
 
     async def validate_id_token(
         self,
@@ -213,16 +225,30 @@ class PyJWTTokenManager:
         return await self._validate(token, issuer, allow_expired=allow_expired)
 
     async def _validate(
-        self, token: str, issuer: str, *, allow_expired: bool = False
+        self,
+        token: str,
+        issuer: str,
+        *,
+        allow_expired: bool = False,
+        require_at_jwt: bool = False,
     ) -> dict[str, object] | None:
-        """Décode et valide un jeton signé par le serveur (signature, iss, exp)."""
+        """Décode et valide un jeton signé par le serveur (signature, iss, exp).
+
+        ``require_at_jwt`` exige l'en-tête ``typ`` d'access token (RFC 9068
+        §4) : le contrôle porte sur l'en-tête non vérifié avant le décodage
+        — un rejet précoce ne peut que refuser, jamais accepter à tort, la
+        signature couvrant l'en-tête étant validée ensuite par pyjwt.decode.
+        """
         try:
-            # Le header (alg/kid) sert uniquement à choisir la clé de vérification ;
+            # Le header (alg/kid) sert à choisir la clé de vérification et, le cas
+            # échéant, à contrôler le typ avant décodage ;
             # la signature et les claims sont ensuite intégralement validés par pyjwt.decode
             # ci-dessous, de sorte qu'aucune donnée non vérifiée n'est jamais utilisée.
             header = pyjwt.get_unverified_header(token)  # NOSONAR(S5659)
             algorithm = JWTAlgorithm(header["alg"])
         except (pyjwt.PyJWTError, KeyError, ValueError):
+            return None
+        if require_at_jwt and header.get("typ") not in ACCESS_TOKEN_TYP_VALUES:
             return None
 
         key = await self._key_for(header.get("kid"), algorithm)

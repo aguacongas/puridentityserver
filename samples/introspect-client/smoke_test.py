@@ -12,12 +12,16 @@ le scénario :
 3. ``/token`` l'échange contre un access_token (client confidentiel) ;
 4. ``/introspect`` sur le token valide -> ``active: true`` + métadonnées ;
 5. ``/introspect`` sur un token inconnu -> ``active: false`` (HTTP 200) ;
-6. ``/introspect`` avec un secret client erroné -> ``401 invalid_client`` ;
-7. ``/introspect`` avec un token vide -> ``400 invalid_request`` ;
-8. ``/revoke`` sur le token valide -> HTTP 200, corps vide ;
-9. ``/introspect`` sur le token révoqué -> ``active: false`` ;
-10. ``/revoke`` sur un token inconnu -> HTTP 200, corps vide ;
-11. ``/revoke`` avec un secret client erroné -> ``401 invalid_client``.
+6. ``/introspect`` sur l'``id_token`` du flux -> ``active: false``
+   (RFC 9068 §4 : un id_token n'est pas un access token) ;
+7. ``/userinfo`` avec l'``id_token`` en Bearer -> ``401 invalid_token``
+   (rejet de la confusion cross-JWT, RFC 9068 §5) ;
+8. ``/introspect`` avec un secret client erroné -> ``401 invalid_client`` ;
+9. ``/introspect`` avec un token vide -> ``400 invalid_request`` ;
+10. ``/revoke`` sur le token valide -> HTTP 200, corps vide ;
+11. ``/introspect`` sur le token révoqué -> ``active: false`` ;
+12. ``/revoke`` sur un token inconnu -> HTTP 200, corps vide ;
+13. ``/revoke`` avec un secret client erroné -> ``401 invalid_client``.
 
 Le sous-processus est terminé dans tous les cas (``finally``) et un
 garde-fou borne la durée totale.
@@ -84,7 +88,7 @@ def _run_scenario() -> None:
         assert metadata["introspection_endpoint"] == f"{SERVER_URL}/introspect"
         assert metadata["revocation_endpoint"] == f"{SERVER_URL}/revoke"
         print(
-            f"  [1/11] discovery OK (introspection_endpoint={metadata['introspection_endpoint']}, "
+            f"  [1/13] discovery OK (introspection_endpoint={metadata['introspection_endpoint']}, "
             f"revocation_endpoint={metadata['revocation_endpoint']})"
         )
 
@@ -99,7 +103,7 @@ def _run_scenario() -> None:
         )
         assert response.status_code == 302, response.text
         code = parse_qs(urlparse(response.headers["location"]).query)["code"][0]
-        print(f"  [2/11] code d'autorisation émis ({code[:8]}...)")
+        print(f"  [2/13] code d'autorisation émis ({code[:8]}...)")
 
         response = http.post(
             f"{SERVER_URL}/token",
@@ -112,9 +116,11 @@ def _run_scenario() -> None:
             },
         )
         assert response.status_code == 200, response.text
-        access_token = response.json()["access_token"]
-        assert response.json()["token_type"] == "Bearer"
-        print("  [3/11] échange code -> access_token OK")
+        tokens = response.json()
+        access_token = tokens["access_token"]
+        id_token = tokens["id_token"]
+        assert tokens["token_type"] == "Bearer"
+        print("  [3/13] échange code -> access_token OK")
 
         response = _introspect(http, token=access_token)
         assert response.status_code == 200, response.text
@@ -126,44 +132,56 @@ def _run_scenario() -> None:
         assert "sub" in body
         assert body["exp"] > body["iat"]
         print(
-            "  [4/11] introspection token valide OK "
+            "  [4/13] introspection token valide OK "
             f"(sub={body['sub']!r}, exp-iat={body['exp'] - body['iat']}s)"
         )
 
         response = _introspect(http, token="token-inconnu")
         assert response.status_code == 200, response.text
         assert response.json() == {"active": False}
-        print("  [5/11] introspection token inconnu -> active=false OK")
+        print("  [5/13] introspection token inconnu -> active=false OK")
+
+        response = _introspect(http, token=id_token)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"active": False}
+        print("  [6/13] introspection id_token -> active=false OK (RFC 9068 §4)")
+
+        response = http.get(
+            f"{SERVER_URL}/userinfo", headers={"Authorization": f"Bearer {id_token}"}
+        )
+        assert response.status_code == 401, response.text
+        assert response.json()["error"] == "invalid_token"
+        print("  [7/13] userinfo avec l'id_token en Bearer -> 401 invalid_token OK (RFC 9068 §4)")
 
         response = _introspect(http, token=access_token, secret="mauvais-secret")
         assert response.status_code == 401, response.text
         assert response.json()["error"] == "invalid_client"
-        print("  [6/11] secret client erroné -> 401 invalid_client OK")
+        print("  [8/13] secret client erroné -> 401 invalid_client OK")
 
         response = _introspect(http, token="")
         assert response.status_code == 400, response.text
         assert response.json()["error"] == "invalid_request"
-        print("  [7/11] token vide -> 400 invalid_request OK")
+        print("  [9/13] token vide -> 400 invalid_request OK")
 
         response = _revoke(http, token=access_token)
         assert response.status_code == 200, response.text
         assert response.content == b""
-        print("  [8/11] révocation du token valide -> HTTP 200 corps vide OK")
+        print("  [10/13] révocation du token valide -> HTTP 200 corps vide OK")
 
         response = _introspect(http, token=access_token)
         assert response.status_code == 200, response.text
         assert response.json() == {"active": False}
-        print("  [9/11] introspection token révoqué -> active=false OK")
+        print("  [11/13] introspection token révoqué -> active=false OK")
 
         response = _revoke(http, token="token-inconnu")
         assert response.status_code == 200, response.text
         assert response.content == b""
-        print("  [10/11] révocation token inconnu -> HTTP 200 corps vide OK")
+        print("  [12/13] révocation token inconnu -> HTTP 200 corps vide OK")
 
         response = _revoke(http, token=access_token, secret="mauvais-secret")
         assert response.status_code == 401, response.text
         assert response.json()["error"] == "invalid_client"
-        print("  [11/11] secret client erroné -> 401 invalid_client OK")
+        print("  [13/13] secret client erroné -> 401 invalid_client OK")
     print()
 
 

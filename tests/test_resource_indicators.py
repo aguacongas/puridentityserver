@@ -898,6 +898,20 @@ class TestProtectedResourceEndpoint:
         assert 'error="invalid_token"' in response.headers["www-authenticate"]
         assert response.json()["error"] == "invalid_token"
 
+    def test_id_token_is_refused_as_bearer(self) -> None:
+        """RFC 9068 §4 : un id_token (``typ`` JWT) est refusé par le resource server."""
+        with TestClient(_app(protected_resource_enabled=True)) as client:
+            auth = client.get("/authorize", params=_authorize_query(), follow_redirects=False)
+            query = _redirect_query(auth.headers["location"])
+            tokens = _exchange_authorization_code(client, query["code"][0])
+            response = client.get(
+                "/protected-resource",
+                headers={"Authorization": f"Bearer {tokens['id_token']}"},
+            )
+
+        assert response.status_code == 401
+        assert response.json()["error"] == "invalid_token"
+
     def test_query_string_token_is_refused(self) -> None:
         with TestClient(_app(protected_resource_enabled=True)) as client:
             token = _client_credentials_token(client)
