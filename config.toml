@@ -364,6 +364,18 @@ par_ttl_seconds = 90
 # Surchargeable via `PURIDENTITYSERVER_PROTECTED_RESOURCE_ENABLED`.
 protected_resource_enabled = true
 
+# API d'autorisation AuthZEN 1.0 - PDP (issue #174) : POST
+# /access/v1/evaluation rend la decision `permit`/`deny` d'une demande
+# (sujet x action x ressource, propriete`s evaluees), le PEP s'authentifie
+# en `Basic` (RFC 7617, AuthZEN s11.2) avec un client confidentiel seedé,
+# et /.well-known/authzen-configuration publie les metadonnees du PDP
+# (s9.1.1). Les regles de politique sont declarees en fin de fichier
+# ([[settings.authzen_rules]]) : ordonnees, premiere applicable gagne,
+# refus par defaut. Sans activation, les deux chemins repondent 404
+# (voir docs/authzen.md et samples/authzen-pep/).
+# Surchargeable via `PURIDENTITYSERVER_AUTHZEN_ENABLED`.
+authzen_enabled = true
+
 # Certificat client mTLS (RFC 8705) transmis par le proxy de terminaison
 # TLS : noms d'en-têtes configurables selon la plateforme (Cloudflare
 # Transform Rules RFC 9440 `cf.tls_client_auth.*`, nginx `$ssl_client_cert`
@@ -890,3 +902,82 @@ password_policy = { min_length = 16 }
 #
 # oid4vci_enabled = true
 # oid4vci_encryption_enabled = true
+
+# ---------------------------------------------------------------------------
+# API d'autorisation AuthZEN 1.0 (issue #174) : client PEP du sample
+# samples/authzen-pep/ - confidentiel authentifie en `Basic` (RFC 7617)
+# sur POST /access/v1/evaluation. Aucun flux OAuth n'est joue : le client
+# sert uniquement d'identite d'appelant.
+[[settings.clients_seed]]
+client_id = "sample-authzen-pep"
+client_secret = "authzen-pep-demo-secret"
+scopes = ""
+client_type = "confidential"
+token_endpoint_auth_method = "client_secret_basic"
+
+# Politique AuthZEN (docs/authzen.md) : regles ORDONNEES, la premiere
+# applicable gagne, aucun arbitrage vaut refus. Les regles a proprietes
+# (5 a 8 du scenario de certification s4.4) precedent les regles a
+# identifiants seuls (1 a 4 et 9) pour que le portage des ecarts reste
+# lisible ; la regle "administrateur" (s4.4, regle 6) precede la regle
+# "archivee" (regle 5) : un sujet `role=admin` ecrit sur une ressource
+# archivee, la ou le simple sujet `alice` est refuse.
+#
+# Les 9 decisions ci-dessous sont celles que le scenario de certification
+# valide ; tout autre couple sujet/action/ressource est refuse (refus par
+# defaut), a moins qu'une regle ne le couvre.
+[[settings.authzen_rules]]
+decision = "permit"
+action = "write"
+subject_properties = { role = "admin" }
+resource_properties = { status = "archived" }
+
+[[settings.authzen_rules]]
+decision = "deny"
+subject_id = "alice"
+action = "write"
+resource_properties = { status = "archived" }
+
+[[settings.authzen_rules]]
+decision = "permit"
+subject_id = "alice"
+action = "delete"
+resource_id = "record-1"
+action_properties = { soft = true }
+
+[[settings.authzen_rules]]
+decision = "deny"
+subject_id = "alice"
+action = "delete"
+resource_id = "record-1"
+action_properties = { soft = false }
+
+[[settings.authzen_rules]]
+decision = "permit"
+subject_id = "alice"
+action = "read"
+resource_id = "record-1"
+
+[[settings.authzen_rules]]
+decision = "permit"
+subject_id = "alice"
+action = "write"
+resource_id = "record-1"
+
+[[settings.authzen_rules]]
+decision = "permit"
+subject_id = "bob"
+action = "read"
+resource_id = "record-1"
+
+[[settings.authzen_rules]]
+decision = "deny"
+subject_id = "bob"
+action = "write"
+resource_id = "record-1"
+
+[[settings.authzen_rules]]
+decision = "permit"
+subject_id = "alice"
+action = "read"
+resource_id = "record-2"

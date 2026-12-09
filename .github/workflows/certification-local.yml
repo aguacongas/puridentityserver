@@ -65,6 +65,7 @@ on:
           - oid4vci-mdoc-issuer-initiated
           - oid4vp
           - ssf-transmitter
+          - authzen
   pull_request:
     paths:
       - "certification/**"
@@ -198,6 +199,11 @@ jobs:
       # d'événements CAEP. Même valeur dans setup.sh (seed de l'OP) et dans
       # la substitution {SSF_CLIENT_SECRET} du plan.
       CERTIFICATION_SSF_CLIENT_SECRET: ${{ secrets.CERTIFICATION_SSF_CLIENT_SECRET || 'local-certification-ssf-transmitter-secret' }}
+      # Secret du client PEP AuthZEN (issue #174) : seed
+      # `certification-authzen-pep`, presente en `Basic` (RFC 7617) sur
+      # POST /access/v1/evaluation. Meme valeur dans setup.sh (seed de l'OP)
+      # et dans la substitution {AUTHZEN_PEP_CLIENT_SECRET} du plan authzen.
+      CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET: ${{ secrets.CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET || 'local-certification-authzen-pep-secret' }}
     strategy:
       # Chaque plan continue même si un autre échoue : le rapport consolidé
       # montre l'état complet du run. Le job lui-même échoue dès que le driver
@@ -265,7 +271,11 @@ jobs:
           # Secret du client SSF (issue #328) : jamais committé, lu dans
           # l'environnement du job (setup.sh le seme aussi dans l'OP).
           sed -i "s#{SSF_CLIENT_SECRET}#${CERTIFICATION_SSF_CLIENT_SECRET}#g" "$f"
-          if grep -qF -e '{OPURL}' -e '{SUITEURL}' -e '{SSF_CLIENT_SECRET}' "$f"; then
+          # Secret du client PEP AuthZEN (issue #174) : meme principe, semé
+          # dans l'OP par setup.sh (seed `certification-authzen-pep`).
+          sed -i "s#{AUTHZEN_PEP_CLIENT_SECRET}#${CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET}#g" "$f"
+          if grep -qF -e '{OPURL}' -e '{SUITEURL}' -e '{SSF_CLIENT_SECRET}' \
+              -e '{AUTHZEN_PEP_CLIENT_SECRET}' "$f"; then
             echo "::error::Substitution incomplète dans $f"
             exit 1
           fi

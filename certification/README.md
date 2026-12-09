@@ -88,7 +88,7 @@ retenue :
 - **En CI — local (courant)** : automatique à **chaque merge sur `main`**
   (sans filtre de chemins) et sur chaque PR touchant `certification/**` ;
   manuellement : *Actions → Certification OIDC (Local) → Run workflow* avec
-  le plan souhaité (défaut : `all`, les 18 plans). Seuls les runs sur `main` ou lancés à
+  le plan souhaité (défaut : `all`, les 19 plans). Seuls les runs sur `main` ou lancés à
   la main publient sur GitHub Pages.
 - **En CI — hébergé (à la demande)** : *Actions → Certification OIDC → Run
   workflow* (plus de cron ni de déclenchement au merge pour l'instant — le
@@ -98,21 +98,21 @@ retenue :
   photographie les `kid` du JWKS, déclenche le deploy hook puis patiente
   (15 min max) jusqu'à ce que les `kid` changent — preuve que le build est
   terminé **et** que le disque éphémère (donc l'état) a été recréé avant le
-  premier enregistrement de client ; joue ensuite les **dix-huit plans** en
+  premier enregistrement de client ; joue ensuite les **dix-neuf plans** en
   **trois vagues** : `dynamic` seul d'abord (vague 1, isolée car c'est le seul
   plan qui déclenche la rotation des clés de signature de l'OP partagé — une
   rotation pendant un module des autres plans ferait échouer leurs
   validations), puis `ssf-transmitter` seul (vague 2, issue #328 : son module
   interop CAEP déclenche aussi un `credential-change` qui fait pivoter les
-  clés de l'OP partagé — même raison d'isolement), puis les **seize autres en
-  parallèle** (vague 3 : 16 jobs
+  clés de l'OP partagé — même raison d'isolement), puis les **dix-sept autres en
+  parallèle** (vague 3 : 17 jobs
   matrix, `fail-fast: false` — ~40 min au lieu de ~3 h
   séquentielles, issue #122, isolation de la rotation en issue #219 ; les plans FAPI1 Advanced, FAPI2 Security
   Profile, FAPI2 Message Signing (JARM, issue #164), Form Post
   (issue #165), Dynamic (issue #168), Federation (issue #170), CIBA Ping
   (issue #293), OID4VCI issuer-initiated (issue #306), SSF transmitter
-  (issue #328) ont été
-  ajoutés par les issues #113, #164, #165, #168, #170, #293, #306 et #328), chaque
+  (issue #328) et AuthZEN PDP (issue #174) ont été
+  ajoutés par les issues #113, #164, #165, #168, #170, #293, #306, #328 et #174), chaque
   plan exportant son propre
   artefact, puis un job final fusionne les exports et téléverse le rapport
   consolidé en artefact.
@@ -203,7 +203,7 @@ redémarrage, les conteneurs sont réutilisés).
 bash certification/local/setup.sh
 
 # 2. rejouer un plan en une commande (même séquence stricte que la CI)
-bash certification/local/run-plan.sh fapi2   # basic | implicit | hybrid | formpost | dynamic | ciba | ciba-ping | fapi1 | fapi2 | fapi2-message-signing | ekyc | federation | oid4vci | oid4vci-mdoc | oid4vci-issuer-initiated | oid4vci-mdoc-issuer-initiated | oid4vp | ssf-transmitter
+bash certification/local/run-plan.sh fapi2   # basic | implicit | hybrid | formpost | dynamic | ciba | ciba-ping | fapi1 | fapi2 | fapi2-message-signing | ekyc | federation | oid4vci | oid4vci-mdoc | oid4vci-issuer-initiated | oid4vci-mdoc-issuer-initiated | oid4vp | ssf-transmitter | authzen
 
 # 3. arrêter / nettoyer
 bash certification/local/down.sh             # OP + op-mtls + conteneurs de la suite
@@ -267,7 +267,7 @@ le module `oidcc-server-rotate-keys` reproduit alors son écart attendu
 (l'auto-attestation OIDF reste alors possible).
 
 Ainsi, **aucune rotation permanente** n'est configurée sur l'instance de
-certification : les plans locaux (18) et hébergés (18) partagent le même
+certification : les plans locaux (19) et hébergés (19) partagent le même
 mécanisme, sans churn du JWKS sur les plans qui ne portent pas le module.
 
 ### Plan `ssf-transmitter` (Shared Signals / CAEP, issue #328)
@@ -311,6 +311,46 @@ Trois pièces spécifiques, toutes inertes pour les autres plans :
 Le smoke test `samples/ssf-transmitter-client/` prouve les mêmes événements
 en local, sans harnais de certification.
 
+### Plan `authzen` (Authorization API 1.0 - PDP, issue #174)
+
+Le plan `authzen` joue la suite `authzen-pdp-evaluation-test-plan` (hors
+programme officiel, spec Authorization API 1.0) contre le PDP de l'OP :
+métadonnées `/.well-known/authzen-configuration` (§9.1.1), évaluation
+`POST /access/v1/evaluation` (§5.5), variante `authzen_support=properties`
+(fixture de politique §4.4), décisions attendues et codes d'erreur
+(§10.1), écho `X-Request-ID` (§10.1.3).
+
+- **sélecteur** : `authzen-pdp-evaluation-test-plan[authzen_support=properties][pdp_auth_type=client_secret_basic][pdp_server_metadata=discovery]`
+  (`certification/selectors.sh`) - `pdp_auth_type` et `pdp_server_metadata`
+  n'ont pas de défaut et doivent être explicites ;
+- **plan** : `certification/plans/authzen.json` - `pdp.policy_decision_point`
+  doit être **identique** à la `policy_decision_point` publiée par l'OP
+  (substitution `{OPURL}`), et le `client` porte l'identité du PEP ;
+- **client seed `certification-authzen-pep`**
+  (`certification/config.render.toml`, `token_endpoint_auth_method =
+  client_secret_basic`) : seule identité acceptée sur l'endpoint (AuthZEN
+  §11.2). Son secret suit le même principe que ceux de `certification-admin`
+  et `certification-ssf-transmitter` (jamais committé) :
+
+  | Où | Variable | Valeur |
+  |---|---|---|
+  | Instance hébergée (tableau de bord Render) | `CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET` | secret de l'opérateur |
+  | Secret GitHub du dépôt | `CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET` | **la même** valeur |
+  | Harnais local / job CI local | `CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET` | valeur locale par défaut (`local-certification-authzen-pep-secret`) |
+
+  Si le secret GitHub manque, le job hébergé substitue une chaîne vide dans
+  le plan : le driver interrompt **tous** les modules dès le premier
+  (`'client_secret' field in the 'Client' section of the test
+  configuration is empty`).
+
+  La même valeur doit servir au seed de l'OP **et** à la substitution
+  `{AUTHZEN_PEP_CLIENT_SECRET}` du plan (`setup.sh` / `run-plan.sh` /
+  workflows) ;
+- **politique** : les 9 règles ordonnées de la fixture §4.4 sont déclarées en
+  fin de `certification/config.render.toml` (`[[settings.authzen_rules]]`),
+  refus par défaut ; aucune règle ne porte de `context`, la réponse reste le
+  seul `{"decision": bool}` que la suite compare strictement.
+
 ### Écarts de modules attendus (mode witness)
 
 `certification/expected-failures/<plan>.json` déclare, au format du driver
@@ -318,7 +358,7 @@ en local, sans harnais de certification.
 les conditions de modules connues et non résolues. Son pendant
 `certification/expected-failures/<plan>-skips.json` (`--expected-skips-file`,
 même format) déclare les modules que l'OP **saute** faute de capacité. Aucun
-`expected-failures` n'est actuellement déclaré : les dix-huit plans locaux sont
+`expected-failures` n'est actuellement déclaré : les dix-neuf plans locaux sont
 sans écart de condition (la rotation des clés de signature de l'OP est livrée —
 issue #189, le module `oidcc-server-rotate-keys` passe ; le chiffrement des
 request objects est livré — issue #204, le module
@@ -689,7 +729,7 @@ flag ON :
 
 1. Basculer le flag dans `certification/config.render.toml`
    (`openid20_migration_enabled = true`).
-2. Rejouer **les 18 plans en matrix** (workflow `Certification OIDC (Local)` sur
+2. Rejouer **les 19 plans en matrix** (workflow `Certification OIDC (Local)` sur
    une branche de test, `plan=all`, sortie stricte) — ou en séquentiel via
    `certification/local/run-plan.sh` — avec les captures REVIEW obligatoires.
 3. Comparer par plan les compteurs `PASSED`/`REVIEW` et vérifier **0 FAILED
@@ -719,8 +759,8 @@ stricts verts — 475 modules, 0 hors `PASSED`/`REVIEW`/`SKIPPED`.
 | `local/setup.sh` | bootstrap du harness **auto-hébergé** : alias réseau, clone + déploiement docker de la suite, cert auto-signé + nginx mTLS `op`, **secret partagé proxy ↔ OP** (généré dans `local/proxy-secret`, substitué `__PROXY_SECRET__` dans la copie du nginx montée en volume, exposé à l'OP via `PURIDENTITYSERVER_CLIENT_CERTIFICATE_PROXY_SECRET` — issue #320), config OP locale (issuer `https://op:9443`), OP uvicorn, attente de disponibilité |
 | `local/nginx-mtls.conf` | nginx de terminaison mTLS devant l'OP local : certificat client optionnel (`optional_no_ca`), extraction `$ssl_client_escaped_cert` → `X-SSL-Client-Cert` (pas de newline brute) + `X-Proxy-Secret` (placeholder `__PROXY_SECRET__` substitué par `setup.sh`, fail-closed issue #320), proxy vers l'OP uvicorn de l'hôte |
 | `local/ssf_event_trigger.py` | déclencheur d'événements CAEP (issue #328) : inventaire des streams (`ssf.read`), attente de leur création (relances), puis `POST /admin/ssf/events` `session-revoked` + `credential-change` (jeton `certification-admin`) — appelé par le hook du 7ᵉ patch pour le seul module `openid-ssf-transmitter-stream-caep-interop` ; ack `BASELINE_OK` sur stdout, trace sur stderr |
-| `../.github/workflows/certification.yml` | workflow hébergé à la demande (`workflow_dispatch` uniquement) : `prepare` (deploy + captures, une fois), `plan` (les 18 plans en **trois vagues** — `dynamic` seul puis `ssf-transmitter` seul (isolation des rotations de clés, vague 1 et 2) puis les 16 autres en parallèle, cf. le déroulé du workflow ci-dessous ; les 9 du programme officiel **plus** `ciba-ping`, `ekyc` (identité assurance), `federation` (OpenID Federation 1.1) et les plans `oid4vci` / `oid4vci-mdoc` (émetteur VCI, formats SD-JWT VC et mdoc, variante `wallet_initiated`), `oid4vci-issuer-initiated` / `oid4vci-mdoc-issuer-initiated` (variante `issuer_initiated`, issue #306), `oid4vp` (verifier OpenID4VP) et `ssf-transmitter` (transmitter SSF/CAEP, issue #328), hors programme officiel — un job matrix chacun, **mode strict** : tout module hors SUCCESS/REVIEW met le job en échec), `report` (fusion des exports en artefact - publication OIDC des résultats à venir) |
-| `../.github/workflows/certification-local.yml` | workflow **auto-hébergé strict** : déclenché à chaque merge sur `main`, sur les PR (`certification/**`) et à la demande ; 18 plans en matrix (les 18 de l'hébergé), code non nul du driver = job en échec, job `capture` **bloquant** (Playwright, artefact `certification-local-screenshots`, #158/#161 : captures REVIEW obligatoires), **publication GitHub Pages** (sauf sur les PR) |
+| `../.github/workflows/certification.yml` | workflow hébergé à la demande (`workflow_dispatch` uniquement) : `prepare` (deploy + captures, une fois), `plan` (les 19 plans en **trois vagues** - `dynamic` seul puis `ssf-transmitter` seul (isolation des rotations de clés, vague 1 et 2) puis les 17 autres en parallèle, cf. le déroulé du workflow ci-dessous ; les 9 du programme officiel **plus** `ciba-ping`, `ekyc` (identité assurance), `federation` (OpenID Federation 1.1) et les plans `oid4vci` / `oid4vci-mdoc` (émetteur VCI, formats SD-JWT VC et mdoc, variante `wallet_initiated`), `oid4vci-issuer-initiated` / `oid4vci-mdoc-issuer-initiated` (variante `issuer_initiated`, issue #306), `oid4vp` (verifier OpenID4VP), `ssf-transmitter` (transmitter SSF/CAEP, issue #328) et `authzen` (PDP Authorization API 1.0, issue #174), hors programme officiel — un job matrix chacun, **mode strict** : tout module hors SUCCESS/REVIEW met le job en échec), `report` (fusion des exports en artefact - publication OIDC des résultats à venir) |
+| `../.github/workflows/certification-local.yml` | workflow **auto-hébergé strict** : déclenché à chaque merge sur `main`, sur les PR (`certification/**`) et à la demande ; 18 plans en matrix (les 19 de l'hébergé), code non nul du driver = job en échec, job `capture` **bloquant** (Playwright, artefact `certification-local-screenshots`, #158/#161 : captures REVIEW obligatoires), **publication GitHub Pages** (sauf sur les PR) |
 
 ## Captures d'écran des modules de relecture (modes hébergé et local)
 

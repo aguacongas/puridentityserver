@@ -7,11 +7,11 @@
 
 # Les plans joues par defaut (filtre `all` des workflows) : les neuf plans du
 # programme officiel de certification, plus `ekyc` (identite assurance),
-# `federation` (OpenID Federation 1.1) et `ssf-transmitter` (Shared Signals
-# transmitter, profil CAEP Interop) - HORS programme officiel, mais joues
-# dans les deux workflows a la demande du maintainer (les plans sont publies
-# par la suite dans les deux cas).
-CERTIFICATION_PLANS=(basic implicit hybrid formpost dynamic ciba ciba-ping fapi1 fapi2 fapi2-message-signing ekyc federation oid4vci oid4vci-mdoc oid4vci-issuer-initiated oid4vci-mdoc-issuer-initiated oid4vp ssf-transmitter)
+# `federation` (OpenID Federation 1.1), `ssf-transmitter` (Shared Signals
+# transmitter, profil CAEP Interop) et `authzen` (Authorization API 1.0,
+# issue #174) - HORS programme officiel, mais joues dans les deux workflows a
+# la demande du maintainer (les plans sont publies par la suite dans les deux cas).
+CERTIFICATION_PLANS=(basic implicit hybrid formpost dynamic ciba ciba-ping fapi1 fapi2 fapi2-message-signing ekyc federation oid4vci oid4vci-mdoc oid4vci-issuer-initiated oid4vci-mdoc-issuer-initiated oid4vp ssf-transmitter authzen)
 
 # Retourne le selecteur de variante d'un plan sur stdout ; code retour 1 si le
 # plan est inconnu (appelant : message d'erreur + sortie securisee).
@@ -128,6 +128,17 @@ selector_for() {
     # SSF (dynamic_client leve UnsupportedOperationException, private_key_jwt
     # exigerait une cle privee a commiter).
     ssf-transmitter) echo 'openid-ssf-transmitter-caep-test-plan[server_metadata=discovery][ssf_server_metadata=discovery][ssf_auth_mode=dynamic][ssf_delivery_mode=poll][client_registration=static_client][client_auth_type=client_secret_basic]' ;;
+    # AuthZEN (issue #174) : plan "AuthZEN 1.0: PDP server test for
+    # evaluation" - HORS programme officiel (spec Authorization API 1.0),
+    # 42 modules dont les 4 modules de decisions a proprietes (variante
+    # `authzen_support=properties`, fixture s4.4). PDP = POST
+    # /access/v1/evaluation derriere la metadata discovery
+    # (/.well-known/authzen-configuration) ; PEP authentifie en
+    # `client_secret_basic` (variante pdp_auth_type, client seed
+    # `certification-authzen-pep`). Toutes les variantes sans defaut doivent
+    # etre explicites (lecon fapi2) : authzen_support a un defaut (core), pas
+    # pdp_auth_type ni pdp_server_metadata.
+    authzen) echo 'authzen-pdp-evaluation-test-plan[authzen_support=properties][pdp_auth_type=client_secret_basic][pdp_server_metadata=discovery]' ;;
     *) return 1 ;;
   esac
 }

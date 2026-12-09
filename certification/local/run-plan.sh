@@ -4,10 +4,10 @@
 # Reproduit la sequence stricte du workflow CI `certification-local.yml` :
 #   1. readiness du harness (suite + OP) ; bootstrap via setup.sh si absent ;
 #   2. application idempotente des patches du driver (prepare-suite.sh) ;
-#   3. substitution des URLs locales {OPURL}/{SUITEURL} et du secret client
-#      SSF {SSF_CLIENT_SECRET} dans une copie generee du clone
-#      (plans/<plan>.json, gitignore — le working tree git reste
-#      propre ; chemin relatif impose par la grammaire du driver) ;
+#   3. substitution des URLs locales {OPURL}/{SUITEURL} et des secrets clients
+#      {SSF_CLIENT_SECRET} / {AUTHZEN_PEP_CLIENT_SECRET} dans une copie
+#      generee du clone (plans/<plan>.json, gitignore - le working tree git
+#      reste propre ; chemin relatif impose par la grammaire du driver) ;
 #   4. lancement du driver officiel en sortie stricte (code retour non nul des
 #      qu'un module est FAILED/INTERRUPTED ou un warning inattendu survient) ;
 #      les ecarts connus declares dans certification/expected-failures/
@@ -20,7 +20,8 @@
 # Usage : bash certification/local/run-plan.sh <plan> [--export-dir <dir>]
 #   plans : basic | implicit | hybrid | formpost | dynamic | ciba | ciba-ping | fapi1 | fapi2 |
 #           fapi2-message-signing | ekyc | federation | oid4vci | oid4vci-mdoc |
-#           oid4vci-issuer-initiated | oid4vci-mdoc-issuer-initiated | oid4vp | ssf-transmitter
+#           oid4vci-issuer-initiated | oid4vci-mdoc-issuer-initiated | oid4vp | ssf-transmitter |
+#           authzen
 #
 # Variables d'environnement (defauts en accord avec setup.sh) :
 #   REPO_ROOT, SUITE_DIR, LOCAL_DIR  chemins racine du depot / clone suite /
@@ -28,6 +29,9 @@
 #   CERTIFICATION_SSF_CLIENT_SECRET  secret du client `certification-ssf-transmitter`
 #                                    (plan ssf-transmitter : substitution
 #                                    {SSF_CLIENT_SECRET} + declencheur CAEP).
+#   CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET  secret du client `certification-authzen-pep`
+#                                    (plan authzen : substitution
+#                                    {AUTHZEN_PEP_CLIENT_SECRET}).
 #
 # Windows : se lancer depuis git-bash (pas PowerShell).
 set -euo pipefail
@@ -54,7 +58,8 @@ usage() {
   echo "Usage : bash certification/local/run-plan.sh <plan> [--export-dir <dir>]"
   echo "  plans : basic | implicit | hybrid | formpost | dynamic | ciba | ciba-ping | fapi1 | fapi2 |"
   echo "          fapi2-message-signing | ekyc | federation | oid4vci | oid4vci-mdoc |"
-  echo "          oid4vci-issuer-initiated | oid4vci-mdoc-issuer-initiated | oid4vp | ssf-transmitter"
+  echo "          oid4vci-issuer-initiated | oid4vci-mdoc-issuer-initiated | oid4vp | ssf-transmitter |"
+  echo "          authzen"
 }
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then usage; exit 0; fi
@@ -111,6 +116,12 @@ export CERTIFICATION_ADMIN_CLIENT_SECRET="${CERTIFICATION_ADMIN_CLIENT_SECRET:-l
 # `ssf.read` par le declencheur d'evenements CAEP. Meme principe que le
 # secret d'administration ci-dessus (valeur locale par defaut, jamais commise).
 export CERTIFICATION_SSF_CLIENT_SECRET="${CERTIFICATION_SSF_CLIENT_SECRET:-local-certification-ssf-transmitter-secret}"
+# Secret du client PEP AuthZEN (issue #174) : seed
+# `certification-authzen-pep` de certification/config.render.toml. Il sert a la
+# substitution {AUTHZEN_PEP_CLIENT_SECRET} du plan authzen (la suite s'authentifie
+# en `Basic` sur /access/v1/evaluation). Meme principe que les secrets ci-dessus
+# (valeur locale par defaut, jamais commise).
+export CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET="${CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET:-local-certification-authzen-pep-secret}"
 admin_token="$(bash "$SCRIPT_DIR/admin-token.sh" "http://127.0.0.1:${OP_PORT:-8000}" \
   "$LOCAL_DIR/op-config.toml" || true)"
 if [ -n "$admin_token" ]; then
@@ -131,8 +142,10 @@ gen="$SUITE_DIR/plans/$plan.json"
 driver_cfg="plans/$plan.json"
 mkdir -p "$(dirname "$gen")"
 sed -e "s|{OPURL}|$OP_URL|g" -e "s|{SUITEURL}|$SUITE_URL|g" \
-    -e "s|{SSF_CLIENT_SECRET}|$CERTIFICATION_SSF_CLIENT_SECRET|g" "$src" > "$gen"
-if grep -qF -e '{OPURL}' -e '{SUITEURL}' -e '{SSF_CLIENT_SECRET}' "$gen"; then
+    -e "s|{SSF_CLIENT_SECRET}|$CERTIFICATION_SSF_CLIENT_SECRET|g" \
+    -e "s|{AUTHZEN_PEP_CLIENT_SECRET}|$CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET|g" "$src" > "$gen"
+if grep -qF -e '{OPURL}' -e '{SUITEURL}' -e '{SSF_CLIENT_SECRET}' \
+    -e '{AUTHZEN_PEP_CLIENT_SECRET}' "$gen"; then
   echo "[run-plan] substitution incomplete dans $gen" >&2
   exit 1
 fi

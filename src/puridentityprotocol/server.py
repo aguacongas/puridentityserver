@@ -26,6 +26,7 @@ from typing import cast
 from fastapi import FastAPI
 
 from puridentityserver.application.authorize import AuthorizeConfig, AuthorizeUseCase
+from puridentityserver.application.authorize_api import AuthorizeApiUseCase
 from puridentityserver.application.backchannel_authorize import (
     BackchannelAuthenticationConfig,
     BackchannelAuthenticationUseCase,
@@ -142,6 +143,7 @@ from puridentityserver.infrastructure.ssf_receiver import HttpSsfMetadataFetcher
 from puridentityserver.infrastructure.status_list import StatusListFetcher
 from puridentityserver.infrastructure.tokens import PyJWTTokenManager
 from puridentityserver.interfaces.api.authorize import _TrustChainRedirectResolver, authorize_router
+from puridentityserver.interfaces.api.authorize_api import authorize_api_router
 from puridentityserver.interfaces.api.backchannel_authorize import (
     backchannel_authorization_router,
     ciba_approval_router,
@@ -519,6 +521,29 @@ def _ssf_receiver_enabled(settings: Settings) -> bool:
     return any(client.sse_transmitter.is_configured for client in settings.seed_clients)
 
 
+def _authorize_api_usecase(settings: Settings, clients: ClientReader) -> AuthorizeApiUseCase | None:
+    """Construit le PDP AuthZEN si la feature est activée (issue #174).
+
+    Le seed des règles est validé ici : une configuration invalide refuse
+    le démarrage plutôt que de refuser silencieusement en production.
+    Retourne ``None`` sinon — les routes ne sont alors pas montées.
+    """
+    if not settings.authzen_enabled:
+        return None
+    return AuthorizeApiUseCase(
+        settings.authzen_rules,
+        clients,
+        base_url=settings.base_url or settings.issuer,
+    )
+
+
+def _mount_authorize_api(app: FastAPI, usecase: AuthorizeApiUseCase | None) -> None:
+    """Monte l'API AuthZEN et son well-known, seulement si le PDP est monté (issue #174)."""
+    if usecase is None:
+        return
+    app.include_router(authorize_api_router(usecase))
+
+
 class ProtocolDependencies:
     """Conteneur des dépendances du serveur protocole (repos, managers, usecases).
 
@@ -826,6 +851,9 @@ class ProtocolDependencies:
                 stores.revoked,
                 dpop=self.dpop_validator,
             )
+        # PDP AuthZEN 1.0 (issue #174) : monté seulement si `authzen_enabled`,
+        # le seed des règles étant validé à la construction.
+        self.authorize_api_usecase = _authorize_api_usecase(settings, self.readers.client)
         self.introspect_usecase = IntrospectUseCase(
             IntrospectConfig(issuer=settings.issuer),
             self.readers.client,
@@ -1126,6 +1154,10 @@ class ProtocolDependencies:
                     trust_proxy_headers=self.settings.trust_proxy_headers,
                 )
             )
+        # PDP AuthZEN 1.0 (issue #174) : POST /access/v1/evaluation +
+        # /.well-known/authzen-configuration, montés si et seulement si le
+        # usecase existe (feature désactivée = 404 sur les deux chemins).
+        _mount_authorize_api(app, self.authorize_api_usecase)
         app.include_router(introspect_router(self.introspect_usecase))
         app.include_router(revocation_router(self.revocation_usecase))
         self._mount_ssf(app)
