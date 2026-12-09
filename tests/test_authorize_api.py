@@ -14,6 +14,7 @@ import json
 from collections.abc import Awaitable
 from pathlib import Path
 from typing import TypeVar
+from urllib.parse import quote_plus
 
 import pytest
 from fastapi import FastAPI
@@ -355,6 +356,48 @@ def test_evaluation_rejects_invalid_credentials() -> None:
     # Un client public (méthode `none`) ne peut pas porter l'appel du PEP (§11.2).
     assert public_client.status_code == 401
     assert unknown_client.status_code == 401
+
+
+def test_evaluation_accepts_form_url_encoded_credentials() -> None:
+    """RFC 6749 §2.3.1 : le serveur décode l'url-encoding du Basic.
+
+    Le driver de certification encode ``client_id`` et ``client_secret`` en
+    ``application/x-www-form-urlencoded`` avant Base64 : un secret portant
+    ``+`` ou ``=`` (comme le secret de certification hébergée) doit donc
+    correspondre à son exemplaire stocké après décodage.
+    """
+    pep = {**_PEP_CLIENT, "client_id": "authzen-pep-b64", "client_secret": "pep+secret=part"}
+    encoded = quote_plus("authzen-pep-b64") + ":" + quote_plus("pep+secret=part")
+    headers = {
+        "Authorization": f"Basic {base64.b64encode(encoded.encode()).decode()}",
+        "Content-Type": "application/json",
+    }
+
+    with TestClient(_app(clients_seed=(pep, _PUBLIC_CLIENT))) as client:
+        response = client.post(_EVALUATION_PATH, json=_payload(), headers=headers)
+
+    assert response.status_code == 200
+    assert response.json() == {"decision": True}
+
+
+def test_evaluation_decodes_raw_plus_in_basic_as_space() -> None:
+    """Sémantique ``application/x-www-form-urlencoded`` : un ``+`` brut vaut espace.
+
+    Le client doit encoder ses identifiants (RFC 6749 §2.3.1) : envoyé brut,
+    un ``+`` est interprété comme un espace et le secret stocké ne correspond
+    plus — d'où le 401.
+    """
+    raw = "authzen-pep-b64:pep+secret=part"
+    headers = {
+        "Authorization": f"Basic {base64.b64encode(raw.encode()).decode()}",
+        "Content-Type": "application/json",
+    }
+    pep = {**_PEP_CLIENT, "client_id": "authzen-pep-b64", "client_secret": "pep+secret=part"}
+
+    with TestClient(_app(clients_seed=(pep, _PUBLIC_CLIENT))) as client:
+        response = client.post(_EVALUATION_PATH, json=_payload(), headers=headers)
+
+    assert response.status_code == 401
 
 
 def test_evaluation_returns_permit_for_fixture_rule() -> None:
