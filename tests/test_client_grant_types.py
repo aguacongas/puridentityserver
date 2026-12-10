@@ -276,7 +276,8 @@ def test_seed_grants_from_default_config_are_declared() -> None:
     # ``[[settings.clients_seed]]`` dans son texte (config.toml ligne 236).
     blocks = re.split(r"(?m)^\[\[settings\.clients_seed\]\]", content)[1:]
     seeds = re.findall(r'(?m)^client_id = "([^"]+)"', content)
-    assert blocks and seeds, "aucun seed client trouvé dans config.toml"
+    assert blocks, "aucun bloc [[settings.clients_seed]] trouvé dans config.toml"
+    assert seeds, "aucun seed client trouvé dans config.toml"
 
     assert len(blocks) == len(seeds)
     missing = [
