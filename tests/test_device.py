@@ -80,6 +80,7 @@ _CONFIDENTIAL_CLIENT = Client(
 _PUBLIC_CLIENT = Client(
     client_id=_CLIENT_ID,
     scopes=frozenset({Scope.OPENID, Scope.PROFILE}),
+    grant_types=frozenset({"urn:ietf:params:oauth:grant-type:device_code"}),
     client_type=ClientType.PUBLIC,
 )
 
@@ -134,6 +135,7 @@ def _app(**settings: object) -> FastAPI:
                 {
                     "client_id": _CLIENT_ID,
                     "scopes": "openid profile",
+                    "grant_types": ["urn:ietf:params:oauth:grant-type:device_code"],
                     "client_type": "public",
                 },
             ),

@@ -84,6 +84,11 @@ def _register(http: httpx.Client, token_endpoint: str) -> dict[str, object]:
             "redirect_uris": ["http://127.0.0.1:8114/callback"],
             "token_endpoint_auth_method": "client_secret_jwt",
             "scope": _SCOPE,
+            "grant_types": [
+                "authorization_code",
+                "client_credentials",
+                "urn:ietf:params:oauth:grant-type:jwt-bearer",
+            ],
         },
     )
     assert response.status_code == 201, response.text

@@ -20,6 +20,7 @@ _ADMIN_CLIENT = {
     "client_id": "admin-app",
     "client_secret": "admin-secret",
     "scopes": "openid",
+    "grant_types": ["client_credentials"],
     "client_type": "confidential",
 }
 
@@ -27,6 +28,7 @@ _OTHER_CLIENT = {
     "client_id": "other-app",
     "client_secret": "other-secret",
     "scopes": "openid",
+    "grant_types": ["client_credentials"],
     "client_type": "confidential",
 }
 

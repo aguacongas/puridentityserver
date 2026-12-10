@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, cast
 
 from puridentityserver.domain.authorization import (
+    SUPPORTED_GRANT_TYPES,
     Client,
     ClientType,
     Scope,
@@ -281,7 +282,9 @@ def derive_client(entity_identifier: str, resolved_metadata: Mapping[str, Any]) 
     distantes). Le client dérivé est confidentiel (il s'authentifie par
     assertion au token endpoint, donc il n'est pas « public » au sens
     OIDC — même règle que l'enregistrement dynamique), actif, limité au
-    scope ``openid`` et s'authentifie en ``private_key_jwt`` (spec §12.1.4).
+    scope ``openid`` et aux ``grant_types`` de ses metadata (défaut RFC
+    7591 ``authorization_code``, issue #344), et s'authentifie en
+    ``private_key_jwt`` (spec §12.1.4).
     Le client dérivé porte la marque ``federated`` : son request object est
     alors soumis aux exigences du profil fédéré (§12.1.1.1).
 
@@ -300,6 +303,7 @@ def derive_client(entity_identifier: str, resolved_metadata: Mapping[str, Any]) 
         client_id=entity_identifier,
         redirect_uris=frozenset(str(uri) for uri in redirect_uris),
         scopes=frozenset({Scope.OPENID}),
+        grant_types=_client_grant_types(metadata),
         client_type=ClientType.CONFIDENTIAL,
         token_endpoint_auth_method=TokenEndpointAuthMethod.PRIVATE_KEY_JWT,
         jwks=keys,
@@ -307,6 +311,19 @@ def derive_client(entity_identifier: str, resolved_metadata: Mapping[str, Any]) 
         is_active=True,
         federated=True,
     )
+
+
+def _client_grant_types(metadata: Mapping[str, Any]) -> frozenset[str]:
+    """Grant_types déclarés par le RP fédéré (défaut RFC 7591, issue #344).
+
+    Seuls les grants supportés par le token endpoint sont retenus ; une
+    metadata absente ou malformée vaut ``authorization_code`` seul — le
+    client dérivé n'obtient que les grants explicitement déclarés.
+    """
+    raw = metadata.get("grant_types")
+    if not isinstance(raw, list):
+        return frozenset({"authorization_code"})
+    return frozenset(str(value) for value in raw if str(value) in SUPPORTED_GRANT_TYPES)
 
 
 def _client_keys(metadata: Mapping[str, Any]) -> tuple[tuple[dict[str, Any], ...], str]:

@@ -18,6 +18,7 @@ from puridentityserver.application.token import (
     TokenUseCase,
 )
 from puridentityserver.domain.authorization import (
+    SUPPORTED_GRANT_TYPES,
     AuthorizationCode,
     Client,
     ClientType,
@@ -60,6 +61,7 @@ _CONFIDENTIAL_CLIENT = Client(
     client_id="web-app",
     redirect_uris=frozenset({"https://app.example/callback"}),
     scopes=frozenset({Scope.OPENID}),
+    grant_types=SUPPORTED_GRANT_TYPES,
     client_type=ClientType.CONFIDENTIAL,
     client_secret_hash=hashlib.sha256(_CLIENT_SECRET.encode("utf-8")).hexdigest(),
 )
@@ -68,6 +70,7 @@ _PUBLIC_CLIENT = Client(
     client_id="spa",
     redirect_uris=frozenset({"https://spa.example/cb"}),
     scopes=frozenset({Scope.OPENID}),
+    grant_types=SUPPORTED_GRANT_TYPES,
     client_type=ClientType.PUBLIC,
 )
 
@@ -813,6 +816,7 @@ class TestClientCredentialsGrant:
             client_id="machine",
             redirect_uris=frozenset(),
             scopes=frozenset({Scope.OPENID}),
+            grant_types=frozenset({"client_credentials"}),
             client_type=ClientType.CONFIDENTIAL,
             client_secret_hash=hashlib.sha256(_CLIENT_SECRET.encode("utf-8")).hexdigest(),
             access_token_lifetime_seconds=120,

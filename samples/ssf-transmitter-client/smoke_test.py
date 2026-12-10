@@ -65,6 +65,7 @@ _CLIENTS = (
         "client_type": "confidential",
         "client_secret": CLIENT_SECRET,
         "scopes": SCOPES,
+        "grant_types": ["client_credentials"],
     },
 )
 

@@ -594,6 +594,7 @@ client_id = "sample-pkce-client"
 redirect_uris = ["http://127.0.0.1:5173/callback"]
 post_logout_redirect_uris = ["http://127.0.0.1:5173/post-logout"]
 scopes = "openid profile email"
+grant_types = ["authorization_code"]
 client_type = "public"
 
 # clients des samples (démo / tests manuels) :
@@ -647,6 +648,7 @@ client_id = "sample-implicit-client"
 redirect_uris = ["http://127.0.0.1:5175/callback"]
 post_logout_redirect_uris = ["http://127.0.0.1:5175/post-logout"]
 scopes = "openid profile email"
+grant_types = ["implicit"]
 client_type = "public"
 
 [[settings.clients_seed]]
@@ -654,6 +656,7 @@ client_id = "sample-hybrid-client"
 redirect_uris = ["http://127.0.0.1:5176/callback"]
 post_logout_redirect_uris = ["http://127.0.0.1:5176/post-logout"]
 scopes = "openid profile email"
+grant_types = ["authorization_code", "implicit"]
 client_type = "public"
 
 [[settings.clients_seed]]
@@ -661,17 +664,20 @@ client_id = "sample-refresh-client"
 redirect_uris = ["http://127.0.0.1:5174/callback"]
 post_logout_redirect_uris = ["http://127.0.0.1:5174/post-logout"]
 scopes = "openid profile email offline_access"
+grant_types = ["authorization_code", "refresh_token"]
 client_type = "public"
 
 [[settings.clients_seed]]
 client_id = "sample-cc-client"
 scopes = "openid profile"
+grant_types = ["client_credentials"]
 client_type = "confidential"
 client_secret = "cc-demo-secret"
 
 [[settings.clients_seed]]
 client_id = "sample-api-client"
 scopes = "openid profile api.read api.write"
+grant_types = ["client_credentials"]
 client_type = "confidential"
 client_secret = "api-demo-secret"
 
@@ -680,6 +686,7 @@ client_secret = "api-demo-secret"
 [[settings.clients_seed]]
 client_id = "sample-admin-client"
 scopes = "openid admin"
+grant_types = ["client_credentials"]
 client_type = "confidential"
 client_secret = "admin-demo-secret"
 
@@ -690,6 +697,7 @@ client_secret = "admin-demo-secret"
 [[settings.clients_seed]]
 client_id = "sample-ssf-transmitter-client"
 scopes = "ssf.read ssf.manage admin"
+grant_types = ["client_credentials"]
 client_type = "confidential"
 client_secret = "sample-ssf-secret"
 
@@ -705,6 +713,7 @@ client_secret = "sample-ssf-secret"
 [[settings.clients_seed]]
 client_id = "sample-ssf-receiver-client"
 scopes = "openid profile"
+grant_types = ["authorization_code"]
 client_type = "confidential"
 client_secret = "sample-ssf-receiver-secret"
 redirect_uris = ["http://127.0.0.1:8000/callback"]
@@ -714,6 +723,7 @@ sse_transmitter = { issuer = "http://127.0.0.1:8011" }
 client_id = "sample-introspect-client"
 redirect_uris = ["http://127.0.0.1:8000/callback"]
 scopes = "openid profile"
+grant_types = ["authorization_code"]
 client_type = "confidential"
 client_secret = "introspect-demo-secret"
 
@@ -725,6 +735,7 @@ client_secret = "introspect-demo-secret"
 client_id = "sample-resource-client"
 redirect_uris = ["http://127.0.0.1:8000/callback"]
 scopes = "openid profile offline_access"
+grant_types = ["authorization_code", "refresh_token"]
 client_type = "confidential"
 client_secret = "resource-demo-secret"
 
@@ -736,6 +747,7 @@ client_secret = "resource-demo-secret"
 [[settings.clients_seed]]
 client_id = "sample-device-client"
 scopes = "openid profile"
+grant_types = ["urn:ietf:params:oauth:grant-type:device_code"]
 client_type = "public"
 
 # client du sample Pushed Authorization Request (RFC 9126) : flow back-channel
@@ -747,6 +759,7 @@ client_type = "public"
 client_id = "sample-par-client"
 redirect_uris = ["http://127.0.0.1:8105/callback"]
 scopes = "openid profile email"
+grant_types = ["authorization_code"]
 client_type = "public"
 par_required = true
 
@@ -765,6 +778,7 @@ web_origins = [
     "http://localhost:5177",
 ]
 scopes = "openid profile email offline_access api.read"
+grant_types = ["authorization_code", "refresh_token"]
 client_type = "public"
 require_consent = true
 
@@ -779,6 +793,7 @@ redirect_uris = [
     "http://localhost:8000/docs/oauth2-redirect",
 ]
 scopes = "openid admin"
+grant_types = ["authorization_code"]
 client_type = "public"
 
 # client public de démo pour l'extension DPoP (RFC 9449, proof-of-possession
@@ -790,6 +805,7 @@ client_type = "public"
 client_id = "sample-dpop-client"
 redirect_uris = ["http://127.0.0.1:8110/callback"]
 scopes = "openid profile email offline_access"
+grant_types = ["authorization_code", "refresh_token"]
 client_type = "public"
 require_dpop = true
 
@@ -805,6 +821,7 @@ require_dpop = true
 client_id = "sample-ciba-client"
 client_secret = "ciba-demo-secret"
 scopes = "openid profile email offline_access"
+grant_types = ["urn:openid:params:grant-type:ciba", "authorization_code"]
 client_type = "confidential"
 backchannel_token_delivery_mode = "poll"
 
@@ -812,6 +829,7 @@ backchannel_token_delivery_mode = "poll"
 client_id = "sample-ciba-ping-client"
 client_secret = "ciba-ping-demo-secret"
 scopes = "openid profile email"
+grant_types = ["urn:openid:params:grant-type:ciba", "authorization_code"]
 client_type = "confidential"
 backchannel_token_delivery_mode = "ping"
 backchannel_client_notification_endpoint = "http://127.0.0.1:8118/notify"
@@ -820,6 +838,7 @@ backchannel_client_notification_endpoint = "http://127.0.0.1:8118/notify"
 client_id = "sample-ciba-push-client"
 client_secret = "ciba-push-demo-secret"
 scopes = "openid profile email"
+grant_types = ["urn:openid:params:grant-type:ciba", "authorization_code"]
 client_type = "confidential"
 backchannel_token_delivery_mode = "push"
 backchannel_client_notification_endpoint = "http://127.0.0.1:8119/notify"
@@ -834,6 +853,7 @@ backchannel_client_notification_endpoint = "http://127.0.0.1:8119/notify"
 client_id = "sample-jarm-client"
 redirect_uris = ["http://127.0.0.1:8120/callback"]
 scopes = "openid profile email"
+grant_types = ["authorization_code"]
 client_type = "public"
 authorization_signed_response_alg = "PS256"
 
@@ -846,6 +866,7 @@ authorization_signed_response_alg = "PS256"
 client_id = "sample-form-post-client"
 redirect_uris = ["http://127.0.0.1:8122/callback"]
 scopes = "openid profile email"
+grant_types = ["authorization_code"]
 client_type = "public"
 
 # client du sample prompt=create (Initiating User Registration via OIDC 1.0
@@ -858,6 +879,7 @@ client_type = "public"
 client_id = "sample-prompt-create-client"
 redirect_uris = ["http://127.0.0.1:8124/callback"]
 scopes = "openid profile email"
+grant_types = ["authorization_code"]
 client_type = "public"
 password_policy = { min_length = 16 }
 
@@ -912,6 +934,7 @@ password_policy = { min_length = 16 }
 client_id = "sample-authzen-pep"
 client_secret = "authzen-pep-demo-secret"
 scopes = ""
+grant_types = ["client_credentials"]
 client_type = "confidential"
 token_endpoint_auth_method = "client_secret_basic"
 

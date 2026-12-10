@@ -51,6 +51,7 @@ _CLIENTS = (
         "client_id": CLIENT_ID,
         "client_secret": CLIENT_SECRET,
         "scopes": "",
+        "grant_types": ["client_credentials"],
         "client_type": "confidential",
         "token_endpoint_auth_method": "client_secret_basic",
     },

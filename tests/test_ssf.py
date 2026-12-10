@@ -87,6 +87,7 @@ _SSF_CLIENT = {
     "client_secret": "ssf-secret",
     "redirect_uris": ["https://app.example/callback"],
     "scopes": "openid admin ssf.read ssf.manage",
+    "grant_types": ["authorization_code", "client_credentials"],
     "client_type": "confidential",
 }
 

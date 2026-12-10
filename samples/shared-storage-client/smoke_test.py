@@ -66,12 +66,14 @@ _CLIENTS = (
         "client_id": ADMIN_CLIENT,
         "client_secret": ADMIN_SECRET,
         "scopes": "openid admin",
+        "grant_types": ["client_credentials"],
         "client_type": "confidential",
     },
     {
         "client_id": READER_CLIENT,
         "client_secret": READER_SECRET,
         "scopes": "openid billing.read",
+        "grant_types": ["client_credentials"],
         "client_type": "confidential",
     },
 )

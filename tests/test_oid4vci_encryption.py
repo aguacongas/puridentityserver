@@ -72,6 +72,7 @@ def _settings(*, encryption: bool = True) -> Settings:
             "client_id": "enc-client",
             "client_secret": "secret-enc",
             "scopes": "openid4vci",
+            "grant_types": ["client_credentials"],
             "client_type": "confidential",
         }
     ]

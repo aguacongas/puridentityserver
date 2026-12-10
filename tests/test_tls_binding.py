@@ -73,6 +73,7 @@ _TLS_CLIENT = {
     "client_id": "tls-app",
     "redirect_uris": [_REDIRECT_URI],
     "scopes": "openid",
+    "grant_types": ["client_credentials"],
     "client_type": "confidential",
     "token_endpoint_auth_method": "tls_client_auth",
     "tls_client_certificate_hash": _CERT_HASH,
@@ -84,6 +85,7 @@ _TLS_UNBOUND_CLIENT = {
     "client_id": "tls-nobind-app",
     "redirect_uris": [_REDIRECT_URI],
     "scopes": "openid",
+    "grant_types": ["client_credentials"],
     "client_type": "confidential",
     "token_endpoint_auth_method": "tls_client_auth",
     "tls_client_certificate_hash": _CERT_HASH,
@@ -92,6 +94,7 @@ _SECRET_CLIENT = {
     "client_id": "web-app",
     "redirect_uris": [_REDIRECT_URI],
     "scopes": "openid",
+    "grant_types": ["client_credentials"],
     "client_type": "confidential",
     "client_secret": _CLIENT_SECRET,
 }

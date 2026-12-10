@@ -210,6 +210,11 @@ def _run_scenario() -> None:
             "client_id": CLIENT_ID,
             "redirect_uris": [REDIRECT_URI],
             "scopes": SCOPE,
+            "grant_types": [
+                "authorization_code",
+                "refresh_token",
+                "client_credentials",
+            ],
             "client_type": "confidential",
             "token_endpoint_auth_method": "private_key_jwt",
             "jwks": jwks,

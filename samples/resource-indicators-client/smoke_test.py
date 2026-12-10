@@ -84,6 +84,7 @@ _CLIENTS = (
         "client_secret": CLIENT_SECRET,
         "redirect_uris": [REDIRECT_URI],
         "scopes": SCOPE,
+        "grant_types": ["authorization_code", "refresh_token"],
         "client_type": "confidential",
     },
 )

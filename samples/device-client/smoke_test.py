@@ -30,7 +30,14 @@ from smoke_common import run_server, watchdog  # ruff: ignore[module-import-not-
 
 SERVER_PORT = 8103
 _CLIENT_ID = "sample-device-client"
-_CLIENTS = ({"client_id": _CLIENT_ID, "scopes": "openid profile", "client_type": "public"},)
+_CLIENTS = (
+    {
+        "client_id": _CLIENT_ID,
+        "scopes": "openid profile",
+        "grant_types": ["urn:ietf:params:oauth:grant-type:device_code"],
+        "client_type": "public",
+    },
+)
 _USERS = {"alice": {"email": "alice@example.com", "password": "password"}}
 _DEADLINE = 60
 

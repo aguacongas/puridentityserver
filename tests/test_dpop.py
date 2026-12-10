@@ -399,6 +399,7 @@ class TestTokenUseCaseDPoP:
                     client_id=_CLIENT_ID,
                     redirect_uris=frozenset({_REDIRECT_URI}),
                     scopes=frozenset({Scope.OPENID, Scope.OFFLINE_ACCESS}),
+                    grant_types=frozenset({"authorization_code", "refresh_token"}),
                     client_type=ClientType.PUBLIC,
                     require_dpop=require_dpop,
                 )
@@ -737,6 +738,7 @@ class TestDpopHttpEndpoints:
         "client_secret": _CLIENT_SECRET,
         "redirect_uris": [_REDIRECT_URI],
         "scopes": "openid",
+        "grant_types": ["authorization_code", "refresh_token"],
         "client_type": "confidential",
         "require_dpop": True,
     }
@@ -886,6 +888,7 @@ class TestProtectedResourceDPoP:
         "client_secret": _CLIENT_SECRET,
         "redirect_uris": [_REDIRECT_URI],
         "scopes": "openid",
+        "grant_types": ["authorization_code", "refresh_token"],
         "client_type": "confidential",
         "require_dpop": True,
     }

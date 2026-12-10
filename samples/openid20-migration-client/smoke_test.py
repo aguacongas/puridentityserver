@@ -69,6 +69,7 @@ _CLIENT = {
     "client_id": CLIENT_ID,
     "redirect_uris": [REDIRECT_URI],
     "scopes": "openid openid2",
+    "grant_types": ["authorization_code"],
     "client_type": "public",
 }
 
@@ -76,6 +77,7 @@ _ADMIN_CLIENT = {
     "client_id": ADMIN_CLIENT_ID,
     "client_secret": ADMIN_CLIENT_SECRET,
     "scopes": "openid",
+    "grant_types": ["client_credentials"],
     "client_type": "confidential",
 }
 

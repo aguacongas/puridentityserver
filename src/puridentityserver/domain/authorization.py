@@ -288,6 +288,12 @@ class Client:
     post_logout_redirect_uris: frozenset[str] = frozenset()
     web_origins: frozenset[str] = frozenset()
     scopes: frozenset[Scope] = frozenset((Scope.OPENID,))
+    #: Grants enregistrés (RFC 6749 §3.1.2, RFC 7591 §2, issue #344) : le
+    #: token endpoint refuse tout ``grant_type`` absent de cette liste en
+    #: ``unauthorized_client``. Défaut RFC 7591 (``authorization_code``
+    #: seul) ; ``frozenset()`` interdit tout grant. Les seeds de
+    #: configuration déclarent leurs grants explicitement.
+    grant_types: frozenset[str] = frozenset({"authorization_code"})
     client_type: ClientType = ClientType.PUBLIC
     client_secret_hash: str = ""
     registration_access_token_hash: str = ""
@@ -605,6 +611,24 @@ class BackchannelAuthenticationStatus(str, Enum):
 #: Type de grant CIBA (OIDC CIBA 1.0 §4 — extension grant OAuth 2.0 §4.5).
 CIBA_GRANT_TYPE = "urn:openid:params:grant-type:ciba"
 PRE_AUTHORIZED_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:pre-authorized_code"
+
+#: Grants supportés par le token endpoint (issue #344) : liste canonique que
+#: les seeds de configuration peuvent déclarer en ``grant_types`` ; le token
+#: endpoint n'émet de jetons que pour un grant déclaré sur le client
+#: (RFC 6749 §3.1.2). ``implicit`` y figure pour la registration (RFC 7591)
+#: bien qu'il n'utilise jamais ``/token``.
+SUPPORTED_GRANT_TYPES = frozenset(
+    {
+        "authorization_code",
+        "refresh_token",
+        "implicit",
+        "client_credentials",
+        "urn:ietf:params:oauth:grant-type:device_code",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        CIBA_GRANT_TYPE,
+        PRE_AUTHORIZED_CODE_GRANT_TYPE,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)

@@ -101,6 +101,7 @@ _CAROL_CLIENT = {
     "client_id": "carol",
     "client_secret": _CAROL_SECRET,
     "scopes": "openid profile",
+    "grant_types": ["client_credentials"],
     "client_type": "confidential",
 }
 
@@ -108,6 +109,7 @@ _DAVE_CLIENT = {
     "client_id": "dave",
     "client_secret": _DAVE_SECRET,
     "scopes": "openid profile",
+    "grant_types": ["client_credentials"],
     "client_type": "confidential",
 }
 
@@ -795,6 +797,7 @@ def _settings(
                 "client_id": "receiver-app",
                 "client_secret": "receiver-secret",
                 "scopes": "openid",
+                "grant_types": ["client_credentials"],
                 "client_type": "confidential",
                 "sse_transmitter": {"issuer": tx_issuer},
             }

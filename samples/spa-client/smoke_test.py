@@ -53,6 +53,7 @@ _CLIENTS: tuple[dict[str, object], ...] = (
         "redirect_uris": ["http://127.0.0.1:5177/"],
         "web_origins": ["http://localhost:5177"],
         "scopes": "openid profile email offline_access",
+        "grant_types": ["authorization_code", "refresh_token"],
         "client_type": "public",
     },
 )
