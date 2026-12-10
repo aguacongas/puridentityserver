@@ -1287,7 +1287,13 @@ class TokenUseCase:
     async def _authenticate_client(
         self, client: Client, request: TokenRequest
     ) -> TokenError | None:
-        """Authentifie le client selon sa ``token_endpoint_auth_method`` (RFC 6749 §2.3).
+        """Authentifie le client puis vérifie le grant demandé (RFC 6749 §2.3, §3.1.2).
+
+        Une fois l'authentification réussie, le ``grant_type`` de la
+        requête doit figurer dans les ``grant_types`` enregistrés du
+        client (issue #344) : sinon ``unauthorized_client`` (RFC 6749
+        §5.2). L'ordre garantit qu'aucun code d'erreur d'authentification
+        existant n'est altéré et qu'aucun oracle d'existence n'est créé.
 
         L'``aud`` admise pour la ``client_assertion`` est l'issuer seul
         pour un client FAPI2 (FAPI2-SP-FINAL-5.3.2.1-8 : le plan Final
@@ -1322,6 +1328,15 @@ class TokenUseCase:
             attestation_pop=request.client_attestation_pop,
         )
         if detail is None:
+            # Contrôle unique des grant_types enregistrés (issue #344) :
+            # opposé après authentification réussie pour ne pas créer de
+            # oracle d'existence et ne jamais altérer les codes d'erreur
+            # d'authentification existants (RFC 6749 §5.2).
+            if request.grant_type not in client.grant_types:
+                return self._error(
+                    "unauthorized_client",
+                    f"Grant non enregistré pour ce client : {request.grant_type} (RFC 6749 §3.1.2)",
+                )
             return None
         return self._error("invalid_client", detail)
 

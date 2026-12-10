@@ -60,6 +60,7 @@ _CLIENT = {
     "client_id": CLIENT_ID,
     "redirect_uris": [REDIRECT_URI],
     "scopes": "openid profile",
+    "grant_types": ["authorization_code"],
     "client_type": "public",
 }
 
@@ -70,6 +71,7 @@ _ADMIN_CLIENT = {
     "client_id": "sample-key-rotation-admin",
     "client_secret": "sample-admin-secret",
     "scopes": "openid",
+    "grant_types": ["client_credentials"],
     "client_type": "confidential",
 }
 

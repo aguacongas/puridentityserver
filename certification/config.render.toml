@@ -288,6 +288,7 @@ redirect_uris = []
 # `openid4vci` (issue #306) : le meme jeton client sert a creer les offres de
 # credential (POST /credential-offer) via l'initiateur oid4vci_initiator.py.
 scopes = "openid openid4vci"
+grant_types = ["client_credentials"]
 client_type = "confidential"
 
 # Client de la suite pour le plan `ssf-transmitter` (issue #328) : la suite
@@ -303,6 +304,7 @@ client_id = "certification-ssf-transmitter"
 client_secret = "${CERTIFICATION_SSF_CLIENT_SECRET}"
 redirect_uris = []
 scopes = "ssf.read ssf.manage"
+grant_types = ["client_credentials"]
 client_type = "confidential"
 token_endpoint_auth_method = "client_secret_basic"
 
@@ -314,6 +316,7 @@ redirect_uris = [
     "https://www.certification.openid.net/test/a/puridentityserver-fapi1/callback?dummy1=lorem&dummy2=ipsum",
 ]
 scopes = "openid profile offline_access"
+grant_types = ["authorization_code", "refresh_token"]
 client_type = "confidential"
 token_endpoint_auth_method = "private_key_jwt"
 fapi_enabled = true
@@ -329,6 +332,7 @@ redirect_uris = [
     "https://www.certification.openid.net/test/a/puridentityserver-fapi1/callback?dummy1=lorem&dummy2=ipsum",
 ]
 scopes = "openid profile offline_access"
+grant_types = ["authorization_code", "refresh_token"]
 client_type = "confidential"
 token_endpoint_auth_method = "private_key_jwt"
 fapi_enabled = true
@@ -346,6 +350,7 @@ redirect_uris = [
     "https://www.certification.openid.net/test/a/puridentityserver-fapi2-message-signing/callback?dummy1=lorem&dummy2=ipsum",
 ]
 scopes = "openid profile offline_access"
+grant_types = ["authorization_code", "refresh_token"]
 client_type = "confidential"
 # mTLS (RFC 8705 s2, issue #318) : liaison au certificat client exact des
 # plans fapi2 (empreinte de certification/pki/fapi2-client.json, injecte
@@ -368,6 +373,7 @@ redirect_uris = [
     "https://www.certification.openid.net/test/a/puridentityserver-fapi2-message-signing/callback?dummy1=lorem&dummy2=ipsum",
 ]
 scopes = "openid profile offline_access"
+grant_types = ["authorization_code", "refresh_token"]
 client_type = "confidential"
 # mTLS (RFC 8705 s2, issue #318) : meme motif que le client principal,
 # empreinte du certificat de certification/pki/fapi2-client2.json
@@ -403,6 +409,13 @@ redirect_uris = [
     "https://www.certification.openid.net/test/a/puridentityserver-oid4vci-mdoc-issuer-initiated/callback?dummy1=lorem&dummy2=ipsum",
 ]
 scopes = "openid openid4vci offline_access"
+# wallet_initiated (authorization_code + refresh via offline_access) ET
+# issuer_initiated (exchange du pre-authorized code, issue #306).
+grant_types = [
+    "authorization_code",
+    "refresh_token",
+    "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+]
 client_type = "confidential"
 token_endpoint_auth_method = "attest_jwt_client_auth"
 fapi2_enabled = true
@@ -423,6 +436,12 @@ redirect_uris = [
     "https://www.certification.openid.net/test/a/puridentityserver-oid4vci-mdoc-issuer-initiated/callback?dummy1=lorem&dummy2=ipsum",
 ]
 scopes = "openid openid4vci offline_access"
+# meme mix de grants que le client principal (wallet + issuer initiated).
+grant_types = [
+    "authorization_code",
+    "refresh_token",
+    "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+]
 client_type = "confidential"
 token_endpoint_auth_method = "attest_jwt_client_auth"
 fapi2_enabled = true
@@ -441,6 +460,7 @@ jwks = [{ kty = "EC", crv = "P-256", x = "s_NWNTpQOVcZXjZcZhq7pvX65ELfUuThVzidyR
 client_id = "certification-authzen-pep"
 client_secret = "${CERTIFICATION_AUTHZEN_PEP_CLIENT_SECRET}"
 scopes = ""
+grant_types = ["client_credentials"]
 client_type = "confidential"
 token_endpoint_auth_method = "client_secret_basic"
 

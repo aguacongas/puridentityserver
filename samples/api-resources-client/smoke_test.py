@@ -87,6 +87,7 @@ _CLIENTS = (
     {
         "client_id": CLIENT_ID,
         "scopes": "openid profile api.read api.write api.admin",
+        "grant_types": ["client_credentials"],
         "client_type": "confidential",
         "client_secret": CLIENT_SECRET,
     },

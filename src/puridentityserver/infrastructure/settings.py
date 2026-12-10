@@ -19,6 +19,7 @@ from pydantic_settings import (
 
 from puridentityserver.domain.api_resource import ApiResource, is_resource_uri
 from puridentityserver.domain.authorization import (
+    SUPPORTED_GRANT_TYPES,
     Client,
     ClientType,
     Scope,
@@ -128,6 +129,7 @@ def _parse_client(raw: dict[str, object]) -> Client:
     else:
         web_origins = frozenset()
     scopes = frozenset(Scope(token) for token in str(raw.get("scopes", "openid")).split() if token)
+    grant_types = _parse_grant_types(raw)
     client_type = _parse_client_type(raw.get("client_type", "public"))
     subject_type = _parse_subject_type(raw.get("subject_type", "public"))
     sector_identifier_uri = str(raw.get("sector_identifier_uri", ""))
@@ -141,6 +143,7 @@ def _parse_client(raw: dict[str, object]) -> Client:
         post_logout_redirect_uris=post_logout_redirect_uris,
         web_origins=web_origins,
         scopes=scopes,
+        grant_types=grant_types,
         client_type=client_type,
         client_secret_hash=_hash_client_secret(secret),
         client_secret_ciphertext=str(raw.get("client_secret_encrypted", "")),
@@ -188,6 +191,25 @@ def _parse_client(raw: dict[str, object]) -> Client:
         subject_type=subject_type,
         sector_identifier_uri=sector_identifier_uri,
     )
+
+
+def _parse_grant_types(raw: dict[str, object]) -> frozenset[str]:
+    """Résout les ``grant_types`` déclarés d'un client seed (issue #344).
+
+    Clé absente → défaut RFC 7591 (``authorization_code`` seul) ; valeur
+    inconnue ou malformée → ``ValueError`` au démarrage (détection
+    précoce d'une faute de frappe). La liste vide est admise : elle
+    interdit tout grant au token endpoint.
+    """
+    value = raw.get("grant_types")
+    if value is None:
+        return frozenset({"authorization_code"})
+    if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
+        raise ValueError("grant_types doit être une liste de chaînes")
+    unknown = set(value) - SUPPORTED_GRANT_TYPES
+    if unknown:
+        raise ValueError(f"grant_types non supporté : {', '.join(sorted(unknown))}")
+    return frozenset(value)
 
 
 def _parse_auth_method(raw: dict[str, object]) -> TokenEndpointAuthMethod | None:

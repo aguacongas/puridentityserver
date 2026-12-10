@@ -68,6 +68,7 @@ _CLIENT = {
     "client_id": CLIENT_ID,
     "redirect_uris": [REDIRECT_URI],
     "scopes": "openid profile email offline_access",
+    "grant_types": ["authorization_code", "refresh_token"],
     "client_type": "public",
     "require_dpop": True,
 }

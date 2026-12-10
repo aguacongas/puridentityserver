@@ -52,6 +52,7 @@ from puridentityserver.application.token import (
 )
 from puridentityserver.domain.api_resource import ApiResource
 from puridentityserver.domain.authorization import (
+    CIBA_GRANT_TYPE,
     AuthorizationCode,
     BackchannelAuthenticationRequest,
     Client,
@@ -119,6 +120,7 @@ _CLIENT_SEED: tuple[dict[str, object], ...] = (
         "client_secret": _CLIENT_SECRET,
         "redirect_uris": [_REDIRECT_URI],
         "scopes": "openid profile",
+        "grant_types": ["authorization_code", "refresh_token", "client_credentials"],
         "client_type": "confidential",
     },
 )
@@ -132,6 +134,7 @@ _CONFIDENTIAL_CLIENT = Client(
     client_id="web-app",
     redirect_uris=frozenset({_REDIRECT_URI}),
     scopes=frozenset({Scope.OPENID, Scope.PROFILE, Scope.OFFLINE_ACCESS}),
+    grant_types=frozenset({"authorization_code", "refresh_token", "client_credentials"}),
     client_type=ClientType.CONFIDENTIAL,
     client_secret_hash=hashlib.sha256(_CLIENT_SECRET.encode("utf-8")).hexdigest(),
 )
@@ -139,6 +142,7 @@ _CONFIDENTIAL_CLIENT = Client(
 _CIBA_CLIENT = Client(
     client_id="ciba-app",
     scopes=frozenset({Scope.OPENID, Scope.PROFILE, Scope.OFFLINE_ACCESS}),
+    grant_types=frozenset({CIBA_GRANT_TYPE}),
     client_type=ClientType.CONFIDENTIAL,
     client_secret_hash=hashlib.sha256(_CLIENT_SECRET.encode("utf-8")).hexdigest(),
     backchannel_token_delivery_mode="poll",

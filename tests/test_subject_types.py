@@ -53,6 +53,7 @@ _PAIRWISE_A = {
     "client_secret": "secret-a",
     "redirect_uris": ["https://app-a.example/callback"],
     "scopes": "openid profile offline_access",
+    "grant_types": ["authorization_code", "refresh_token"],
     "client_type": "confidential",
     "subject_type": "pairwise",
 }
@@ -77,6 +78,7 @@ _PUBLIC = {
     "client_secret": "super-secret",
     "redirect_uris": ["https://app.example/callback"],
     "scopes": "openid profile",
+    "grant_types": ["authorization_code", "refresh_token"],
     "client_type": "confidential",
 }
 

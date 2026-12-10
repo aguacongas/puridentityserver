@@ -41,6 +41,15 @@ class ClientRow(PersistenceBase):
     )
     web_origins: Mapped[list[str]] = mapped_column(JSON, default=list, server_default=text("'[]'"))
     scopes: Mapped[list[str]] = mapped_column(JSON)
+    #: Grants enregistrés du client (issue #344) : JSON liste de chaînes.
+    #: Défaut serveur RFC 7591 — les lignes migrées par
+    #: ``migrate_add_missing_columns`` ne conservent que
+    #: ``authorization_code`` (les grants non déclarés ne pouvant plus
+    #: s'échanger, un client dynamique antérieur re-seme ses grants par
+    #: une registration RFC 7592).
+    grant_types: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default=text("""'["authorization_code"]'""")
+    )
     client_type: Mapped[str] = mapped_column(String(16))
     client_secret_hash: Mapped[str] = mapped_column(String(64), default="")
     client_secret_ciphertext: Mapped[str] = mapped_column(
@@ -190,6 +199,7 @@ def _to_row(client: Client) -> ClientRow:
         post_logout_redirect_uris=sorted(client.post_logout_redirect_uris),
         web_origins=sorted(client.web_origins),
         scopes=sorted(scope.value for scope in client.scopes),
+        grant_types=sorted(client.grant_types),
         client_type=client.client_type.value,
         client_secret_hash=client.client_secret_hash,
         client_secret_ciphertext=client.client_secret_ciphertext,
@@ -301,6 +311,7 @@ def _from_row(row: ClientRow) -> Client:
         post_logout_redirect_uris=frozenset(row.post_logout_redirect_uris or ()),
         web_origins=frozenset(row.web_origins or ()),
         scopes=frozenset(Scope(value) for value in row.scopes),
+        grant_types=frozenset(row.grant_types or ()),
         client_type=ClientType(row.client_type),
         client_secret_hash=row.client_secret_hash,
         client_secret_ciphertext=_text(row.client_secret_ciphertext),

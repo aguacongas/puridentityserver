@@ -320,6 +320,24 @@ def test_sql_client_row_preserves_aware_datetime() -> None:
     assert client.created_at.tzinfo == timezone.utc
 
 
+def test_sql_client_row_preserves_grant_types() -> None:
+    """Les ``grant_types`` persistés ressortent à l'identique (issue #344)."""
+    row = ClientRow(
+        client_id="web-app",
+        redirect_uris=["https://app.example/callback"],
+        scopes=["openid"],
+        grant_types=["authorization_code", "refresh_token"],
+        client_type="confidential",
+        client_secret_hash="a" * 64,
+        created_at=datetime.now(timezone.utc),
+        is_active=True,
+    )
+
+    client = _from_client_row(row)
+
+    assert client.grant_types == frozenset({"authorization_code", "refresh_token"})
+
+
 def test_sql_code_row_preserves_aware_datetime() -> None:
     aware = datetime.now(timezone.utc)
     row = AuthorizationCodeRow(

@@ -54,6 +54,8 @@ from urllib.parse import urlsplit
 from puridentityserver.application.claim_authorizer import BearerClaimAuthorizer
 from puridentityserver.application.scope_registry import ScopeRegistry
 from puridentityserver.domain.authorization import (
+    PRE_AUTHORIZED_CODE_GRANT_TYPE,
+    SUPPORTED_GRANT_TYPES,
     Client,
     ClientType,
     Scope,
@@ -85,22 +87,14 @@ from puridentityserver.interfaces.domain.registration import SectorIdentifierFet
 from puridentityserver.interfaces.domain.secrets import SecretCipher
 from puridentityserver.interfaces.repositories.client_repository import ClientRepository
 
-_ALLOWED_GRANT_TYPES = frozenset(
-    {
-        "authorization_code",
-        "refresh_token",
-        "implicit",
-        # Grants supplémentaires (issue #176) : autorisés seulement si
-        # ``dcr_allow_full_grants`` est actif et sous réserve d'une méthode
-        # d'authentification forte.
-        "client_credentials",
-        "urn:ietf:params:oauth:grant-type:device_code",
-        "urn:ietf:params:oauth:grant-type:jwt-bearer",
-        # CIBA (OIDC CIBA 1.0 §16.1.1) : le grant backchannel s'enregistre
-        # ici ; son usage sur /token reste conditionné au mode de livraison.
-        "urn:openid:params:grant-type:ciba",
-    }
-)
+# Grants acceptés à l'enregistrement (RFC 7591 §2) : la liste supportée
+# moins le grant pre-autorise (OID4VCI), jamais enregistrable en DCR — il
+# s'echange contre une offre emise par l'issuer, pas contre un
+# enregistrement client. `client_credentials` / `device_code` / `jwt-bearer`
+# restent de plus soumis a `dcr_allow_full_grants` + authentification forte
+# (issue #176) ; le grant CIBA (OIDC CIBA 1.0 §16.1.1) s'enregistre ici,
+# son usage sur /token restant conditionne au mode de livraison.
+_ALLOWED_GRANT_TYPES = SUPPORTED_GRANT_TYPES - {PRE_AUTHORIZED_CODE_GRANT_TYPE}
 # Modes de livraison CIBA admissibles (CIBA §16.1.1). ``push`` n'est pas
 # livré par le serveur : il est explicitement refusé à l'enregistrement.
 _CIBA_DELIVERY_MODES = frozenset({"poll", "ping", "push"})
@@ -389,6 +383,7 @@ class RegistrationUseCase:
             post_logout_redirect_uris=metadata.post_logout_redirect_uris,
             web_origins=metadata.web_origins,
             scopes=metadata.scopes,
+            grant_types=metadata.grant_types,
             client_type=metadata.client_type,
             client_secret_hash=secret_hash,
             client_secret_ciphertext=secret_ciphertext,
@@ -477,6 +472,7 @@ class RegistrationUseCase:
             post_logout_redirect_uris=metadata.post_logout_redirect_uris,
             web_origins=metadata.web_origins,
             scopes=metadata.scopes,
+            grant_types=metadata.grant_types,
             client_type=metadata.client_type,
             client_secret_hash=rotation.secret_hash,
             client_secret_ciphertext=rotation.secret_ciphertext,
@@ -970,6 +966,7 @@ class RegistrationUseCase:
             client_id_issued_at=int(client.created_at.timestamp()),
             client_type=client.client_type,
             token_endpoint_auth_method=auth_method,
+            grant_types=sorted(client.grant_types),
             scope=" ".join(sorted(scope.value for scope in client.scopes)),
             redirect_uris=sorted(client.redirect_uris),
             post_logout_redirect_uris=sorted(client.post_logout_redirect_uris),

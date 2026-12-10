@@ -42,6 +42,7 @@ _CLIENT_JSON = {
     "client_secret": _CLIENT_SECRET,
     "redirect_uris": [_REDIRECT_URI],
     "scopes": "openid profile",
+    "grant_types": ["authorization_code", "client_credentials"],
     "client_type": "confidential",
 }
 
@@ -72,6 +73,7 @@ _JWT_CLIENT_JSON = {
     "client_id": _JWT_CLIENT_ID,
     "redirect_uris": [_REDIRECT_URI],
     "scopes": "openid profile",
+    "grant_types": ["authorization_code", "client_credentials"],
     "client_type": "confidential",
     "token_endpoint_auth_method": "private_key_jwt",
     "jwks": list(_JWKS),

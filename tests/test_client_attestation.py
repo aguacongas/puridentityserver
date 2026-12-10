@@ -195,6 +195,7 @@ def _app(*, scopes: str = "openid", **settings: object) -> FastAPI:
                     "client_id": _CLIENT_ID,
                     "redirect_uris": [_REDIRECT_URI],
                     "scopes": scopes,
+                    "grant_types": ["authorization_code", "refresh_token"],
                     "client_type": "confidential",
                     "token_endpoint_auth_method": "attest_jwt_client_auth",
                 },

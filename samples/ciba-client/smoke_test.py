@@ -59,6 +59,7 @@ _CLIENTS = (
         "client_id": _CLIENT_ID,
         "client_secret": _CLIENT_SECRET,
         "scopes": "openid profile",
+        "grant_types": [_CIBA_GRANT, "authorization_code"],
         "client_type": "confidential",
         "backchannel_token_delivery_mode": "poll",
     },

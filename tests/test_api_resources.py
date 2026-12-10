@@ -73,6 +73,7 @@ _API_CLIENT = {
     "client_secret": "super-secret",
     "redirect_uris": ["https://app.example/callback"],
     "scopes": "openid profile api.read",
+    "grant_types": ["authorization_code", "client_credentials"],
     "client_type": "confidential",
 }
 
@@ -80,6 +81,7 @@ _REJECT_CLIENT = {
     "client_id": "loose-app",
     "client_secret": "super-secret",
     "scopes": "openid profile nope",
+    "grant_types": ["client_credentials"],
     "client_type": "confidential",
 }
 
@@ -672,6 +674,7 @@ class TestApiResourceScopeValidation:
             "client_id": "cc-app",
             "client_secret": "super-secret",
             "scopes": "openid profile api.read",
+            "grant_types": ["client_credentials"],
             "client_type": "confidential",
         }
         with TestClient(_app(_API_RESOURCE, clients_seed=(api_client,))) as client:

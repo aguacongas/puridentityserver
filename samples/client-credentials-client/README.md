@@ -21,7 +21,13 @@ Le scénario vérifie :
 4. scop non enregistré pour le client (`email`) → `400 invalid_scope` ;
 5. secret erroné → `400 invalid_client` ;
 6. secret absent → `400 invalid_client` ;
-7. client inconnu → `400 invalid_client`.
+7. client inconnu → `400 invalid_client` ;
+8. **DCR sans `grant_types`** (défaut RFC 7591 = `authorization_code`
+   seul) → `/token` en `client_credentials` refuse
+   `400 unauthorized_client` — le contrôle des `grant_types`
+   enregistrés (issue #344) ;
+9. **DCR avec `grant_types: ["client_credentials"]`** → `/token`
+   accepte : le grant déclaré à l'enregistrement fait foi.
 
 ## Lancement
 
@@ -33,13 +39,15 @@ Sortie attendue :
 
 ```text
 Démarrage du serveur puridentityserver (config générée par le test)...
-  [1/7] discovery OK ...
-  [2/7] client_credentials -> access_token seul (scope=openid profile, typ=at+jwt, expires_in=3600) OK
-  [3/7] scope restreint (openid) OK
-  [4/7] scope non enregistré -> 400 invalid_scope OK
-  [5/7] secret erroné -> 400 invalid_client OK
-  [6/7] secret absent -> 400 invalid_client OK
-  [7/7] client inconnu -> 400 invalid_client OK
+  [1/9] discovery OK ...
+  [2/9] client_credentials -> access_token seul (scope=openid profile, typ=at+jwt, expires_in=3600) OK
+  [3/9] scope restreint (openid) OK
+  [4/9] scope non enregistré -> 400 invalid_scope OK
+  [5/9] secret erroné -> 400 invalid_client OK
+  [6/9] secret absent -> 400 invalid_client OK
+  [7/9] client inconnu -> 400 invalid_client OK
+  [8/9] DCR sans grant_types -> défaut authorization_code : client_credentials refusé 400 unauthorized_client OK
+  [9/9] DCR avec grant_types [client_credentials] -> client_credentials accepté OK
 
 === SCÉNARIO OK en X.Xs ===
 ```
@@ -74,6 +82,7 @@ enregistré dans la configuration par défaut du serveur**
 | `client_secret` | `cc-demo-secret`                       |
 | `client_type` | `confidential` (obligatoire)             |
 | `scope`       | `openid profile`                         |
+| `grant_types` | `["client_credentials"]` (issue #344)    |
 
 `client.py` cible par défaut `http://127.0.0.1:8000` ; pour tester contre un
 autre serveur, surchargez `CC_ISSUER` (et `CC_CLIENT_ID`/

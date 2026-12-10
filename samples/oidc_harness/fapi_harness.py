@@ -217,6 +217,7 @@ def _seed_of(client: FapiClient) -> dict[str, object]:
         "client_id": client.client_id,
         "redirect_uris": [REDIRECT_URI, REDIRECT_URI_OTHER],
         "scopes": FAPI_SCOPE,
+        "grant_types": ["authorization_code", "refresh_token"],
         "client_type": "confidential",
         "token_endpoint_auth_method": "private_key_jwt",
         "fapi_enabled": True,

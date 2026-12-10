@@ -213,6 +213,7 @@ def test_deferred_and_notification_http() -> None:
             "client_id": "tcc2",
             "client_secret": "secret",
             "scopes": "openid4vci",
+            "grant_types": ["client_credentials"],
             "client_type": "confidential",
         }
     ]

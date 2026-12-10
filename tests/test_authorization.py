@@ -37,6 +37,7 @@ _CLIENT_JSON = {
     "client_secret": "super-secret",
     "redirect_uris": ["https://app.example/callback"],
     "scopes": "openid profile",
+    "grant_types": ["authorization_code", "client_credentials", "refresh_token"],
     "client_type": "confidential",
 }
 
