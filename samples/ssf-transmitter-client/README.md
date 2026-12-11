@@ -35,8 +35,13 @@ Le scénario vérifie :
    (fenêtre de 60 s) et le poll suivant livre le SET CAEP, dont le corps
    porte l'URI `credential-change` et une `sub_id` au format `iss_sub` ou
    `opaque` — jamais de `sub` ni `exp` en clair ;
-9. `DELETE /sse?stream_id=…` répond **204**, puis `GET`/`DELETE` du
-   stream supprimé répondent **404**.
+9. un **second client** (`sample-ssf-transmitter-other`, scopes
+   `ssf.read` / `ssf.manage`) est **cloisonné** du stream du premier
+   (issue #346) : sa liste est vide et lecture, statut, suppression,
+   vérification et poll du stream tier répondent tous **404** — sans
+   révéler son existence — tandis que le stream du premier reste intact ;
+10. `DELETE /sse?stream_id=…` répond **204**, puis `GET`/`DELETE` du
+    stream supprimé répondent **404**.
 
 ## Lancement
 
@@ -60,6 +65,9 @@ Démarrage du serveur puridentityserver (config générée par le test)...
   [ok] SET CAEP session-revoked (initiating_entity=admin, reason_admin)
   [ok] POST /admin/ssf/events -> rotation de clés exécutée
   [ok] SET CAEP credential-change (sub_id sans sub/exp en clair)
+  [ok] 2e client : GET /sse -> liste vide (cloisonné)
+  [ok] 2e client : lecture / statut / suppression / vérification / poll -> 404
+  [ok] le stream du 1er client est intact
   [ok] DELETE /sse?stream_id= -> 204, puis 404 après suppression
 smoke SSF transmitter OK
 ```
@@ -92,6 +100,11 @@ configuration par défaut du serveur** ([`config.toml`](../../config.toml)
 | `client_secret` | `sample-ssf-secret`                 |
 | `client_type`   | `confidential`                      |
 | `scope`         | `ssf.read ssf.manage admin`          |
+
+Le test de cloisonnement (issue #346) utilise en plus un second client
+généré par le test — `sample-ssf-transmitter-other`
+(`sample-ssf-other-secret`, scopes `ssf.read ssf.manage`) — qui ne voit
+ni ne touche les streams du premier.
 
 Pour tester manuellement sur le serveur par défaut (port `8000`) :
 

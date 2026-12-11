@@ -33,8 +33,12 @@ scénario :
    60 s) et le poll suivant livre le SET CAEP, dont le corps porte
    l'URI ``credential-change`` et l'identité opaque ``sub_id`` (aucune
    ``sub`` en clair, aucun ``exp``) ;
-9. ``DELETE /sse?stream_id=…`` répond 204, puis ``GET``/``DELETE`` du
-   stream supprimé répondent 404.
+9. un **second client** (scopes ``ssf.read`` / ``ssf.manage``) est
+   cloisonné du stream du premier (issue #346) : sa liste est vide et
+   lecture, statut, suppression, vérification et poll du stream tier
+   répondent tous 404 — sans révéler son existence ;
+10. ``DELETE /sse?stream_id=…`` répond 204, puis ``GET``/``DELETE`` du
+    stream supprimé répondent 404.
 
 Exécution (le serveur est lancé par le test lui-même)::
 
@@ -59,12 +63,23 @@ CLIENT_ID = "sample-ssf-transmitter-client"
 CLIENT_SECRET = "sample-ssf-secret"
 SCOPES = "ssf.read ssf.manage admin"
 
+#: Second client (issue #346) : scopes SSF mais aucun stream à lui.
+_OTHER_CLIENT_ID = "sample-ssf-transmitter-other"
+_OTHER_CLIENT_SECRET = "sample-ssf-other-secret"
+
 _CLIENTS = (
     {
         "client_id": CLIENT_ID,
         "client_type": "confidential",
         "client_secret": CLIENT_SECRET,
         "scopes": SCOPES,
+        "grant_types": ["client_credentials"],
+    },
+    {
+        "client_id": _OTHER_CLIENT_ID,
+        "client_type": "confidential",
+        "client_secret": _OTHER_CLIENT_SECRET,
+        "scopes": "ssf.read ssf.manage",
         "grant_types": ["client_credentials"],
     },
 )
@@ -316,6 +331,54 @@ def _check_delete(http: httpx.Client, token: str, stream_id: str) -> None:
     print("  [ok] DELETE /sse?stream_id= -> 204, puis 404 après suppression")
 
 
+def _check_isolation(http: httpx.Client, token_a: str, stream_id: str) -> None:
+    """Vérifie qu'un second client est cloisonné du stream du premier (issue #346)."""
+    response = http.post(
+        "/token",
+        data={
+            "grant_type": "client_credentials",
+            "client_id": _OTHER_CLIENT_ID,
+            "client_secret": _OTHER_CLIENT_SECRET,
+            "scope": "ssf.read ssf.manage",
+        },
+    )
+    if response.status_code != 200:
+        raise AssertionError(f"/token (2e client) HTTP {response.status_code} : {response.text}")
+    token_b = str(response.json()["access_token"])
+
+    listed = http.get("/sse", headers=_auth(token_b))
+    if listed.status_code != 200 or listed.json():
+        raise AssertionError(f"GET /sse (2e client) : liste non vide ({listed.text})")
+    print("  [ok] 2e client : GET /sse -> liste vide (cloisonné)")
+
+    checks = (
+        http.get("/sse", params={"stream_id": stream_id}, headers=_auth(token_b)),
+        http.get("/sse/status", params={"stream_id": stream_id}, headers=_auth(token_b)),
+        http.delete("/sse", params={"stream_id": stream_id}, headers=_auth(token_b)),
+        http.post(
+            "/sse/verification",
+            json={"stream_id": stream_id, "state": "s"},
+            headers=_auth(token_b),
+        ),
+        http.post(
+            f"/sse/{stream_id}/events",
+            json={"maxEvents": 1, "returnImmediately": True},
+            headers=_auth(token_b),
+        ),
+    )
+    for response in checks:
+        if response.status_code != 404:
+            raise AssertionError(
+                f"cloisonnement : HTTP {response.status_code} au lieu de 404 ({response.text})"
+            )
+    print("  [ok] 2e client : lecture / statut / suppression / vérification / poll -> 404")
+
+    intact = http.get("/sse", params={"stream_id": stream_id}, headers=_auth(token_a))
+    if intact.status_code != 200:
+        raise AssertionError(f"le stream du 1er client a été altéré : HTTP {intact.status_code}")
+    print("  [ok] le stream du 1er client est intact")
+
+
 def _scenario(http: httpx.Client) -> None:
     """Joue le scénario complet du transmitter SSF."""
     _check_metadata(http)
@@ -324,6 +387,7 @@ def _scenario(http: httpx.Client) -> None:
     _check_verification(http, token, stream_id)
     _check_session_revoked(http, token, stream_id)
     _check_credential_change(http, token, stream_id)
+    _check_isolation(http, token, stream_id)
     _check_delete(http, token, stream_id)
 
 

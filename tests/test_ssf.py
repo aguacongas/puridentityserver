@@ -91,6 +91,15 @@ _SSF_CLIENT = {
     "client_type": "confidential",
 }
 
+_SSF_CLIENT_B = {
+    "client_id": "ssf-app-b",
+    "client_secret": "ssf-secret-b",
+    "redirect_uris": ["https://app-b.example/callback"],
+    "scopes": "openid ssf.read ssf.manage",
+    "grant_types": ["client_credentials"],
+    "client_type": "confidential",
+}
+
 _ADMIN_API = {"name": "management", "scopes": ["admin"]}
 
 #: Magasin de clés partagé : une seule génération RSA 4096 pour les tests unitaires.
@@ -108,7 +117,7 @@ def _settings(**overrides: object) -> Settings:
         "issuer": _ISSUER,
         "base_url": _ISSUER,
         "jwks_algorithms": ("RS256",),
-        "clients_seed": (_SSF_CLIENT,),
+        "clients_seed": (_SSF_CLIENT, _SSF_CLIENT_B),
         "api_resources_seed": (_ADMIN_API,),
         "ssf_enabled": True,
     }
@@ -128,12 +137,22 @@ def _auth(token: str) -> dict[str, str]:
 
 def _token(client: TestClient, scope: str = "openid ssf.read ssf.manage") -> str:
     """Émet un access token ``client_credentials`` pour le client seedé."""
+    return _token_for(client, "ssf-app", "ssf-secret", scope)
+
+
+def _token_for(
+    client: TestClient,
+    client_id: str,
+    client_secret: str,
+    scope: str = "openid ssf.read ssf.manage",
+) -> str:
+    """Émet un access token ``client_credentials`` pour le client indiqué."""
     response = client.post(
         "/token",
         data={
             "grant_type": "client_credentials",
-            "client_id": "ssf-app",
-            "client_secret": "ssf-secret",
+            "client_id": client_id,
+            "client_secret": client_secret,
             "scope": scope,
         },
     )
@@ -735,29 +754,61 @@ class TestSsfStreamsUseCase:
         assert not isinstance(created, SsfError)
         stream_id = created["stream_id"]
 
-        read = run(usecase.read_stream(stream_id))
+        read = run(usecase.read_stream(stream_id, SsfPrincipal(subject="ssf-app")))
         assert not isinstance(read, SsfError)
         assert read["stream_id"] == stream_id
         assert read["events_delivered"] == [EVENT_SESSION_REVOKED]
         assert read["aud"] == "ssf-app"
 
-        assert [item["stream_id"] for item in run(usecase.list_streams())] == [stream_id]
-        status = run(usecase.stream_status(stream_id))
+        listing = run(usecase.list_streams(SsfPrincipal(subject="ssf-app")))
+        assert [item["stream_id"] for item in listing] == [stream_id]
+        status = run(usecase.stream_status(stream_id, SsfPrincipal(subject="ssf-app")))
         assert status == {"stream_id": stream_id, "status": "enabled"}
-        assert run(usecase.delete_stream(stream_id)) is None
-        assert run(usecase.delete_stream(stream_id)) is not None
+        owner = SsfPrincipal(subject="ssf-app")
+        assert run(usecase.delete_stream(stream_id, owner)) is None
+        assert run(usecase.delete_stream(stream_id, owner)) is not None
 
     def test_list_empty_without_stream(self) -> None:
         usecase, _, _ = _usecase()
 
-        assert run(usecase.list_streams()) == []
+        assert run(usecase.list_streams(SsfPrincipal(subject="ssf-app"))) == []
 
     def test_unknown_stream_returns_404(self) -> None:
         usecase, _, _ = _usecase()
+        principal = SsfPrincipal(subject="ssf-app")
 
-        assert run(usecase.read_stream("absent")).status_code == 404
-        assert run(usecase.stream_status("absent")).status_code == 404
-        assert run(usecase.delete_stream("absent")).status_code == 404
+        assert run(usecase.read_stream("absent", principal)).status_code == 404
+        assert run(usecase.stream_status("absent", principal)).status_code == 404
+        assert run(usecase.delete_stream("absent", principal)).status_code == 404
+
+    def test_foreign_stream_is_isolated_between_clients(self) -> None:
+        """Un stream n'est visible et manipulable que par son présentateur (issue #346)."""
+        usecase, streams, _ = _usecase()
+        owner = SsfPrincipal(subject="ssf-app")
+        intruder = SsfPrincipal(subject="ssf-app-b")
+        created = run(
+            usecase.create_stream(
+                SsfCreateStreamRequest(events_requested=(EVENT_VERIFICATION,)),
+                owner,
+            )
+        )
+        assert not isinstance(created, SsfError)
+        stream_id = created["stream_id"]
+
+        assert run(usecase.list_streams(intruder)) == []
+        assert run(usecase.read_stream(stream_id, intruder)).status_code == 404
+        assert run(usecase.stream_status(stream_id, intruder)).status_code == 404
+        assert run(usecase.delete_stream(stream_id, intruder)).status_code == 404
+        verify = run(usecase.verify(SsfVerificationRequest(stream_id=stream_id), intruder))
+        assert verify is not None and verify.status_code == 404
+        polled = run(usecase.poll(stream_id, SsfPollRequest(), intruder))
+        assert isinstance(polled, SsfError) and polled.status_code == 404
+
+        stored = run(streams.get(stream_id))
+        assert stored is not None
+        assert stored.status == "enabled"
+        owner_read = run(usecase.read_stream(stream_id, owner))
+        assert not isinstance(owner_read, SsfError)
 
     def test_verify_enqueues_verification_set(self) -> None:
         usecase, streams, _ = _usecase()
@@ -770,7 +821,12 @@ class TestSsfStreamsUseCase:
         assert not isinstance(created, SsfError)
         stream_id = created["stream_id"]
 
-        error = run(usecase.verify(SsfVerificationRequest(stream_id=stream_id, state="abc")))
+        error = run(
+            usecase.verify(
+                SsfVerificationRequest(stream_id=stream_id, state="abc"),
+                SsfPrincipal(subject="ssf-app"),
+            )
+        )
 
         assert error is None
         stored = run(streams.get(stream_id))
@@ -780,7 +836,12 @@ class TestSsfStreamsUseCase:
     def test_verify_unknown_stream_returns_404(self) -> None:
         usecase, _, _ = _usecase()
 
-        error = run(usecase.verify(SsfVerificationRequest(stream_id="absent")))
+        error = run(
+            usecase.verify(
+                SsfVerificationRequest(stream_id="absent"),
+                SsfPrincipal(subject="ssf-app"),
+            )
+        )
 
         assert error is not None
         assert error.status_code == 404
@@ -791,17 +852,19 @@ class TestSsfPoll:
 
     def _stream_with_sets(self, usecase: SsfTransmitterUseCase, count: int) -> str:
         """Crée un stream de vérification et y empile ``count`` SET."""
+        principal = SsfPrincipal(subject="ssf-app")
         created = run(
             usecase.create_stream(
                 SsfCreateStreamRequest(events_requested=(EVENT_VERIFICATION,)),
-                SsfPrincipal(subject="ssf-app"),
+                principal,
             )
         )
         assert not isinstance(created, SsfError)
         for index in range(count):
             run(
                 usecase.verify(
-                    SsfVerificationRequest(stream_id=created["stream_id"], state=f"state-{index}")
+                    SsfVerificationRequest(stream_id=created["stream_id"], state=f"state-{index}"),
+                    principal,
                 )
             )
         return str(created["stream_id"])
@@ -809,15 +872,16 @@ class TestSsfPoll:
     def test_drain_reports_more_available(self) -> None:
         usecase, _, _ = _usecase()
         stream_id = self._stream_with_sets(usecase, 2)
+        principal = SsfPrincipal(subject="ssf-app")
 
-        first = run(usecase.poll(stream_id, SsfPollRequest(max_events=1)))
+        first = run(usecase.poll(stream_id, SsfPollRequest(max_events=1), principal))
 
         assert len(first["sets"]) == 1
         assert first["moreAvailable"] is True
-        second = run(usecase.poll(stream_id, SsfPollRequest(max_events=10)))
+        second = run(usecase.poll(stream_id, SsfPollRequest(max_events=10), principal))
         assert len(second["sets"]) == 1
         assert second["moreAvailable"] is False
-        third = run(usecase.poll(stream_id, SsfPollRequest()))
+        third = run(usecase.poll(stream_id, SsfPollRequest(), principal))
         assert third == {"sets": {}, "moreAvailable": False}
 
     def test_ack_discards_acknowledged_set(self) -> None:
@@ -827,7 +891,13 @@ class TestSsfPoll:
         assert stored is not None
         jtis = [item.jti for item in stored.pending_sets]
 
-        result = run(usecase.poll(stream_id, SsfPollRequest(ack=(jtis[0],))))
+        result = run(
+            usecase.poll(
+                stream_id,
+                SsfPollRequest(ack=(jtis[0],)),
+                SsfPrincipal(subject="ssf-app"),
+            )
+        )
 
         assert list(result["sets"]) == [jtis[1]]
 
@@ -835,14 +905,26 @@ class TestSsfPoll:
         usecase, _, _ = _usecase()
         stream_id = self._stream_with_sets(usecase, 1)
 
-        result = run(usecase.poll(stream_id, SsfPollRequest(max_events=0)))
+        result = run(
+            usecase.poll(
+                stream_id,
+                SsfPollRequest(max_events=0),
+                SsfPrincipal(subject="ssf-app"),
+            )
+        )
 
         assert result == {"sets": {}, "moreAvailable": True}
 
     def test_unknown_stream_returns_404(self) -> None:
         usecase, _, _ = _usecase()
 
-        result = run(usecase.poll("absent", SsfPollRequest()))
+        result = run(
+            usecase.poll(
+                "absent",
+                SsfPollRequest(),
+                SsfPrincipal(subject="ssf-app"),
+            )
+        )
 
         assert isinstance(result, SsfError)
         assert result.status_code == 404
@@ -863,6 +945,7 @@ class TestSsfPoll:
             usecase.poll(
                 str(created["stream_id"]),
                 SsfPollRequest(return_immediately=False),
+                SsfPrincipal(subject="ssf-app"),
             )
         )
 
@@ -932,7 +1015,12 @@ class TestSsfEmission:
         assert not isinstance(created, SsfError)
         stream_id = str(created["stream_id"])
 
-        run(usecase.verify(SsfVerificationRequest(stream_id=stream_id, state="s")))
+        run(
+            usecase.verify(
+                SsfVerificationRequest(stream_id=stream_id, state="s"),
+                SsfPrincipal(subject="ssf-app"),
+            )
+        )
 
         assert len(run(streams.get(stream_id)).pending_sets) == 1
         assert len(push.calls) == 1
@@ -955,7 +1043,12 @@ class TestSsfEmission:
         assert not isinstance(created, SsfError)
         stream_id = str(created["stream_id"])
 
-        run(usecase.verify(SsfVerificationRequest(stream_id=stream_id, state="s")))
+        run(
+            usecase.verify(
+                SsfVerificationRequest(stream_id=stream_id, state="s"),
+                SsfPrincipal(subject="ssf-app"),
+            )
+        )
 
         assert run(streams.get(stream_id)).pending_sets == []
         assert push.calls[0][0] == "https://receiver.example/set"
@@ -1216,6 +1309,35 @@ class TestSsfRoutes:
 
         assert unknown.status_code == 404
         assert broken.status_code == 400
+
+    def test_foreign_client_cannot_see_or_touch_another_stream(self) -> None:
+        """Cloisonnement des streams entre clients sur les routes (issue #346)."""
+        with _app() as client:
+            token_a = _token(client)
+            created = _create_stream(client, token_a, (EVENT_VERIFICATION,))
+            stream_id = created["stream_id"]
+            token_b = _token_for(client, "ssf-app-b", "ssf-secret-b")
+
+            listing = client.get("/sse", headers=_auth(token_b))
+            assert listing.status_code == 200
+            assert listing.json() == []
+
+            read = client.get("/sse", params={"stream_id": stream_id}, headers=_auth(token_b))
+            status = client.get(
+                "/sse/status", params={"stream_id": stream_id}, headers=_auth(token_b)
+            )
+            deleted = client.delete("/sse", params={"stream_id": stream_id}, headers=_auth(token_b))
+            verified = client.post(
+                "/sse/verification",
+                json={"stream_id": stream_id, "state": "s"},
+                headers=_auth(token_b),
+            )
+            polled = client.post(f"/sse/{stream_id}/events", json={}, headers=_auth(token_b))
+            for response in (read, status, deleted, verified, polled):
+                assert response.status_code == 404, response.text
+
+            stored = client.get("/sse", params={"stream_id": stream_id}, headers=_auth(token_a))
+            assert stored.status_code == 200
 
     def test_push_delivery_reaches_receiver(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _prepare_capture(monkeypatch)

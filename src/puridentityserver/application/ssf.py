@@ -12,6 +12,14 @@ L'accès à l'API se fait par access token portant les scopes
 ``WWW-Authenticate`` reprennent la matrice RFC 6750 §3 (401 sans
 ``error=`` quand aucune credential n'est présentée, ``invalid_token``
 pour un jeton refusé, ``insufficient_scope`` en 403).
+
+Les streams sont **cloisonnés par présentateur** (issue #346) : leur
+``audience`` est le ``sub`` du jeton qui les a créés et lecture, liste,
+statut, suppression, vérification et poll n'agissent que sur les streams
+dont l'audience est ce présentateur — un stream d'un autre client répond
+``404`` comme un stream inconnu, sans révéler son existence. Le
+déclencheur d'administration (``admin_required_claim``) reste exempt du
+cloisonnement.
 """
 
 from __future__ import annotations
@@ -169,6 +177,18 @@ def stream_not_found(stream_id: str) -> SsfError:
     )
 
 
+def _owned_stream(stream: SsfStream | None, principal: SsfPrincipal) -> SsfStream | None:
+    """Le stream n'est accessible que si son audience est le présentateur (issue #346).
+
+    ``None`` pour un stream absent **ou** appartenant à un autre client :
+    les deux cas rendent le même ``404``, qui ne révèle jamais
+    l'existence d'un stream tiers.
+    """
+    if stream is None or stream.audience != principal.subject:
+        return None
+    return stream
+
+
 class SsfTransmitterUseCase:
     """Expose le transmitter SSF : metadata, streams, vérification, livraison."""
 
@@ -277,41 +297,53 @@ class SsfTransmitterUseCase:
         await self._streams.save(stream)
         return stream_document(stream)
 
-    async def read_stream(self, stream_id: str) -> dict[str, object] | SsfError:
-        """Lit la configuration d'un stream (200) ou 404 s'il est inconnu."""
-        stream = await self._streams.get(stream_id)
+    async def read_stream(
+        self, stream_id: str, principal: SsfPrincipal
+    ) -> dict[str, object] | SsfError:
+        """Lit la configuration d'un stream (200) ou 404 (inconnu ou d'un autre client)."""
+        stream = _owned_stream(await self._streams.get(stream_id), principal)
         if stream is None:
             return stream_not_found(stream_id)
         return stream_document(stream)
 
-    async def list_streams(self) -> list[dict[str, object]]:
-        """Liste toutes les configurations de streams (200, ``[]`` si vide)."""
-        return [stream_document(stream) for stream in await self._streams.list_all()]
+    async def list_streams(self, principal: SsfPrincipal) -> list[dict[str, object]]:
+        """Liste les streams du présentateur (200, ``[]`` si aucun ; issue #346)."""
+        return [
+            stream_document(stream)
+            for stream in await self._streams.list_all()
+            if stream.audience == principal.subject
+        ]
 
-    async def delete_stream(self, stream_id: str) -> SsfError | None:
-        """Supprime un stream (204) ou 404 s'il est inconnu."""
-        if await self._streams.delete(stream_id):
-            return None
-        return stream_not_found(stream_id)
+    async def delete_stream(self, stream_id: str, principal: SsfPrincipal) -> SsfError | None:
+        """Supprime un stream du présentateur (204) ou 404 (inconnu ou d'un autre client)."""
+        if _owned_stream(await self._streams.get(stream_id), principal) is None:
+            return stream_not_found(stream_id)
+        await self._streams.delete(stream_id)
+        return None
 
-    async def stream_status(self, stream_id: str) -> dict[str, object] | SsfError:
-        """Rend le statut d'un stream (200, shape OIDSSF-8.1.2.1)."""
-        stream = await self._streams.get(stream_id)
+    async def stream_status(
+        self, stream_id: str, principal: SsfPrincipal
+    ) -> dict[str, object] | SsfError:
+        """Rend le statut d'un stream (200, shape OIDSSF-8.1.2.1) ou 404 hors périmètre."""
+        stream = _owned_stream(await self._streams.get(stream_id), principal)
         if stream is None:
             return stream_not_found(stream_id)
         return {"stream_id": stream.stream_id, "status": stream.status}
 
     # -- Vérification -----------------------------------------------------
 
-    async def verify(self, request: SsfVerificationRequest) -> SsfError | None:
+    async def verify(
+        self, request: SsfVerificationRequest, principal: SsfPrincipal
+    ) -> SsfError | None:
         """Déclenche un événement de vérification puis répond 204 (§8.1.4.2).
 
         L'événement porte ``sub_id`` ``opaque`` égal au ``stream_id`` et
         écho du ``state`` reçu — absent pour une vérification non
         sollicitée. Le SET est immédiatement mis en file (et poussé si le
-        stream est en push) avant la réponse.
+        stream est en push) avant la réponse. Un stream d'un autre
+        présentateur répond 404 (issue #346).
         """
-        stream = await self._streams.get(request.stream_id)
+        stream = _owned_stream(await self._streams.get(request.stream_id), principal)
         if stream is None:
             return stream_not_found(request.stream_id)
         event = SsfEvent(
@@ -324,14 +356,18 @@ class SsfTransmitterUseCase:
 
     # -- Poll -------------------------------------------------------------
 
-    async def poll(self, stream_id: str, request: SsfPollRequest) -> dict[str, object] | SsfError:
-        """Récupère les SET en attente (RFC 8936 §2.3) ou 404 si stream inconnu.
+    async def poll(
+        self, stream_id: str, request: SsfPollRequest, principal: SsfPrincipal
+    ) -> dict[str, object] | SsfError:
+        """Récupère les SET en attente (RFC 8936 §2.3) ou 404 si hors périmètre.
 
         Les SET rendus sont retirés de la file ; ``ack`` retire les
         ``jti`` acquittés. En ``returnImmediately=false``, la requête est
         retenue jusqu'à l'arrivée d'un SET ou l'expiration du délai (§2.5).
+        Un stream inconnu ou appartenant à un autre présentateur répond
+        404 (issue #346).
         """
-        stream = await self._streams.get(stream_id)
+        stream = _owned_stream(await self._streams.get(stream_id), principal)
         if stream is None:
             return stream_not_found(stream_id)
         if request.ack:
