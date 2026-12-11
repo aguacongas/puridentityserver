@@ -5,7 +5,11 @@ des streams sous ``/sse``, l'endpoint de vérification, le endpoint de
 poll unique par stream et l'endpoint d'administration de déclenchement.
 Les erreurs de corps rendent 400 avant toute lecture de ``Authorization``
 (OIDSSF-8.1.1.1) ; les réponses protégées portent le défi
-``WWW-Authenticate`` exigé par RFC 6750 §3.
+``WWW-Authenticate`` exigé par RFC 6750 §3. Chaque opération sur un
+stream exige que son ``audience`` soit le présentateur du jeton (issue
+#346) : un stream d'un autre client répond 404, sans révéler son
+existence ; la route d'administration, protégée par le claim
+d'administration, reste exempt.
 """
 
 from __future__ import annotations
@@ -77,7 +81,7 @@ def _register_stream_create(router: APIRouter, usecase: SsfTransmitterUseCase) -
 
 
 def _register_streams_read(router: APIRouter, usecase: SsfTransmitterUseCase) -> None:
-    """Lecture d'une configuration (``?stream_id=``) ou liste complète (§8.1.1.2)."""
+    """Lecture d'une configuration (``?stream_id=``) ou liste du présentateur (§8.1.1.2)."""
 
     @router.get("/sse", summary="Lecture d'une configuration de stream (§8.1.1.2)")
     async def read_or_list_streams(
@@ -87,8 +91,8 @@ def _register_streams_read(router: APIRouter, usecase: SsfTransmitterUseCase) ->
         if isinstance(principal, SsfError):
             return _error(principal)
         if stream_id is None:
-            return _json(await usecase.list_streams())
-        result = await usecase.read_stream(stream_id)
+            return _json(await usecase.list_streams(principal))
+        result = await usecase.read_stream(stream_id, principal)
         if isinstance(result, SsfError):
             return _error(result)
         return _json(result)
@@ -102,7 +106,7 @@ def _register_stream_status(router: APIRouter, usecase: SsfTransmitterUseCase) -
         principal = await _authenticate(request, usecase, SCOPE_SSF_READ)
         if isinstance(principal, SsfError):
             return _error(principal)
-        result = await usecase.stream_status(stream_id)
+        result = await usecase.stream_status(stream_id, principal)
         if isinstance(result, SsfError):
             return _error(result)
         return _json(result)
@@ -116,7 +120,7 @@ def _register_stream_delete(router: APIRouter, usecase: SsfTransmitterUseCase) -
         principal = await _authenticate(request, usecase, SCOPE_SSF_MANAGE)
         if isinstance(principal, SsfError):
             return _error(principal)
-        error = await usecase.delete_stream(stream_id)
+        error = await usecase.delete_stream(stream_id, principal)
         if error is not None:
             return _error(error)
         return Response(status_code=204)
@@ -133,7 +137,7 @@ def _register_verification(router: APIRouter, usecase: SsfTransmitterUseCase) ->
         principal = await _authenticate(request, usecase, SCOPE_SSF_MANAGE)
         if isinstance(principal, SsfError):
             return _error(principal)
-        error = await usecase.verify(_verification_request(body))
+        error = await usecase.verify(_verification_request(body), principal)
         if error is not None:
             return _error(error)
         return Response(status_code=204)
@@ -150,7 +154,7 @@ def _register_poll(router: APIRouter, usecase: SsfTransmitterUseCase) -> None:
         principal = await _authenticate(request, usecase, SCOPE_SSF_READ)
         if isinstance(principal, SsfError):
             return _error(principal)
-        result = await usecase.poll(stream_id, _poll_request(body))
+        result = await usecase.poll(stream_id, _poll_request(body), principal)
         if isinstance(result, SsfError):
             return _error(result)
         return _json(result)

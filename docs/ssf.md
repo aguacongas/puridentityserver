@@ -34,8 +34,8 @@ export PURIDENTITYSERVER_SSF_ENABLED=true
 | --- | --- | --- |
 | `/.well-known/ssf-configuration` | GET | Metadata transmitter publiée (issuer, `jwks_uri`, `configuration_endpoint`, `status_endpoint`, `verification_endpoint`, `delivery_methods_supported`, `events_supported`) |
 | `/sse` | POST | Création de stream → **201** + `stream_id` opaque (défaut : poll RFC 8936) |
-| `/sse` | GET | `?stream_id=` : lecture d'une configuration (**404** si absent) ; sans paramètre : liste JSON de toutes les configurations |
-| `/sse` | DELETE | `?stream_id=` : suppression → **204** (**404** si absent) |
+| `/sse` | GET | `?stream_id=` : lecture d'une configuration (**404** si absente ou hors présentateur) ; sans paramètre : liste JSON des configurations **du présentateur** |
+| `/sse` | DELETE | `?stream_id=` : suppression → **204** (**404** si absent ou hors présentateur) |
 | `/sse/status` | GET | `?stream_id=` : document de statut du stream |
 | `/sse/verification` | POST | Rejeu du SET de vérification (SSF §8.1.4.2) → **204** |
 | `/sse/{stream_id}/events` | POST | Poll des SET en attente (RFC 8936 §2.2) — URL unique par stream |
@@ -47,6 +47,18 @@ valide portant les scopes `ssf.read` (lecture/poll/vérification) ou
 `ssf.manage` (création/suppression). Le corps de `POST /sse` est validé
 **avant** l'authentification (RFC 8935 §2.1 : un corps malformé renvoie
 `400` **sans** en-tête `WWW-Authenticate`).
+
+### Cloisonnement des streams (issue #346)
+
+Chaque stream porte une `audience` égale au `sub` du jeton qui l'a créé.
+La lecture, le statut, la suppression, la vérification et le poll
+**n'agissent que sur les streams dont l'audience est le présentateur du
+jeton présenté** : un stream d'un autre client répond **404**, identique
+à celui d'un stream inconnu — l'existence d'un stream tiers n'est jamais
+révélée — et `GET /sse` (liste) ne retourne que les streams du
+présentateur. L'endpoint d'administration `/admin/ssf/events` (claim
+`admin`) est exempt : il déclenche des événements sans opération de
+gestion sur les streams.
 
 ### Création d'un stream
 
