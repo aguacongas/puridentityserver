@@ -19,12 +19,11 @@ pas le credential qui le référence).
 
 from __future__ import annotations
 
-import ipaddress
-import socket
 import urllib.request
 from email.message import Message
 from typing import IO
-from urllib.parse import urlsplit, urlunsplit
+
+from puridentityserver.infrastructure.url_guard import validated_url
 
 #: Media type exigé du Status List Token (draft-ietf-oauth-status-list §5.1).
 CONTENT_TYPE = "application/statuslist+jwt"
@@ -34,8 +33,6 @@ _TIMEOUT_SECONDS = 10
 
 #: Taille maximale du corps lu (bitstring compressé : 64 Ko largement suffisant).
 _MAX_TOKEN_BYTES = 65536
-
-_ALLOWED_SCHEMES = frozenset({"https", "http"})
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -68,44 +65,13 @@ class StatusListFetcher:
 
     def fetch(self, url: str) -> str | None:
         """Retourne le corps du token ; ``None`` si refus de destination ou échec."""
-        target = _validated_url(url, self._allow_local_targets)
+        target = validated_url(url, allow_local_targets=self._allow_local_targets)
         if target is None:
             return None
         try:
             return _read_token(target)
         except (OSError, ValueError):
             return None
-
-
-def _validated_url(url: str, allow_local_targets: bool) -> str | None:
-    """Retourne l'URL à appeler ou ``None`` si schéma, identifiants ou hôte refusés."""
-    parts = urlsplit(url)
-    if parts.scheme not in _ALLOWED_SCHEMES or not parts.hostname:
-        return None
-    if parts.username is not None or parts.password is not None:
-        return None
-    if not allow_local_targets and not _public_host(parts.hostname):
-        return None
-    # La status list n'a pas de fragment document : rien à retirer, mais on
-    # repart d'une URL canonique pour ne jamais la modifier autrement.
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
-
-
-def _public_host(hostname: str) -> bool:
-    """True si toutes les adresses résolues de ``hostname`` sont publiques."""
-    try:
-        addresses = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
-    except OSError:
-        return False
-    return all(_is_public(str(address[4][0])) for address in addresses)
-
-
-def _is_public(address: str) -> bool:
-    """True si l'adresse n'appartient à aucune plage réservée (loopback, privée…)."""
-    try:
-        return ipaddress.ip_address(address).is_global
-    except ValueError:
-        return False
 
 
 def _read_token(url: str) -> str:

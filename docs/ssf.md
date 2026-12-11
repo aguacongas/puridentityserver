@@ -125,7 +125,7 @@ n'émet aucune requête. Seules les instances qui écoutent elles-mêmes
 en loopback (dev, tests) ou qui posent
 `ssf_push_allow_local_targets = true` acceptent une destination
 locale — mécanique commune aux fetchers `request_uri`, status list et
-fédération.
+fédération, désormais centralisée dans `infrastructure/url_guard.py`.
 
 ## Événements supportés
 

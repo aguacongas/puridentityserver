@@ -19,15 +19,14 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-import socket
 import urllib.request
 from email.message import Message
 from typing import IO
-from urllib.parse import urlsplit, urlunsplit
+
+from puridentityserver.infrastructure.url_guard import validated_url
 
 _MAX_DOCUMENT_BYTES = 64 * 1024
 _REQUEST_TIMEOUT_SECONDS = 10
-_ALLOWED_SCHEMES = frozenset(("http", "https"))
 _CONTENT_TYPE = "application/jwt"
 
 
@@ -79,44 +78,15 @@ class HTTPRequestObjectFetcher:
 
     async def fetch(self, url: str) -> str | None:
         """Lit ``url`` et en retourne le corps ; ``None`` si refus ou échec."""
-        target = _validated_url(url, self._allow_local_targets)
+        # Le fragment (empreinte du document, RFC 9101 §5.2) n'appartient pas
+        # à la ressource : `validated_url` le retire de l'URL appelée.
+        target = validated_url(url, allow_local_targets=self._allow_local_targets)
         if target is None:
             return None
         try:
             return await asyncio.to_thread(_read_document, target, self._content_type)
         except (OSError, ValueError):
             return None
-
-
-def _validated_url(url: str, allow_local_targets: bool) -> str | None:
-    """Retourne l'URL à appeler (fragment retiré) ou ``None`` si refusée."""
-    parts = urlsplit(url)
-    if parts.scheme not in _ALLOWED_SCHEMES or not parts.hostname:
-        return None
-    if parts.username is not None or parts.password is not None:
-        return None
-    if not allow_local_targets and not _public_host(parts.hostname):
-        return None
-    # Le fragment (empreinte du document, RFC 9101 §5.2) n'appartient pas à la
-    # ressource : il ne doit pas partir dans la requête.
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
-
-
-def _public_host(hostname: str) -> bool:
-    """True si toutes les adresses résolues de ``hostname`` sont publiques."""
-    try:
-        addresses = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
-    except OSError:
-        return False
-    return all(_is_public(str(address[4][0])) for address in addresses)
-
-
-def _is_public(address: str) -> bool:
-    """True si l'adresse n'appartient à aucune plage réservée (loopback, privée…)."""
-    try:
-        return ipaddress.ip_address(address).is_global
-    except ValueError:
-        return False
 
 
 def _read_document(url: str, content_type: str = _CONTENT_TYPE) -> str:
