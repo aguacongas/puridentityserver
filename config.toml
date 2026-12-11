@@ -211,6 +211,10 @@ ciba_interval_seconds = 5
 #   révoque localement les sujets des SET reçus (issue #327).
 #   Désactivé par défaut en production (404 sinon) ; actif ici pour
 #   la démonstration et les samples.
+#   Livraison push : `endpoint_url` limitée aux destinations publiques
+#   (anti-SSRF, issue #347) ; l'OP écoutant en loopback ici, les
+#   receivers locaux restent acceptés — `ssf_push_allow_local_targets`
+#   ouvrirait explicitement les destinations privées ailleurs.
 # Surchargeable via `PURIDENTITYSERVER_SSF_ENABLED`.
 ssf_enabled = true
 

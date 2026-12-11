@@ -483,6 +483,14 @@ class Settings(BaseSettings):
     # endpoint admin `/admin/ssf/events` (issue #173, sous-issue #326).
     # Desactive par defaut : sans lui, aucune route SSF n'est montee.
     ssf_enabled: bool = False
+    # `ssf_push_allow_local_targets` ouvre explicitement les destinations
+    # loopback/privées de la livraison push SSF (issue #347, anti-SSRF) :
+    # sans lui, tout `endpoint_url` résolvant vers une adresse non
+    # publique est refusé à la création du stream, sauf si l'OP écoute
+    # lui-même en loopback (dev et tests, cf. `loopback_bind`) —
+    # mécanique commune aux fetchers `request_uri`, status list et
+    # fédération.
+    ssf_push_allow_local_targets: bool = False
     # `mdoc_pki_path` : fichier JSON persistant de l'IACA mdoc (issue #304,
     # plans oid4vci-mdoc de la certification) ; vide = IACA ephemere
     # regeneree a chaque demarrage, l'ancre injectee dans le plan de la

@@ -379,6 +379,33 @@ def _check_isolation(http: httpx.Client, token_a: str, stream_id: str) -> None:
     print("  [ok] le stream du 1er client est intact")
 
 
+def _check_ssrf(http: httpx.Client, token: str, stream_id: str) -> None:
+    """Refuse les destinations push dangereuses à la création (issue #347).
+
+    Le contrôle d'adresse (loopback, RFC 1918, link-local) n'est pas
+    démontré ici : l'OP local écoute en loopback, ce qui ouvre les
+    destinations locales (même mécanique que les autres garde du
+    dépôt). Les deux contrôles ci-dessous, eux, s'appliquent partout.
+    """
+    for endpoint in ("file:///etc/passwd", "http://user:pass@127.0.0.1:1/set"):
+        response = http.post(
+            "/sse",
+            json={
+                "events_requested": [_SESSION_REVOKED],
+                "delivery": {"method": "urn:ietf:rfc:8935", "endpoint_url": endpoint},
+            },
+            headers=_auth(token),
+        )
+        if response.status_code != 400:
+            raise AssertionError(
+                f"push vers {endpoint} : HTTP {response.status_code} au lieu de 400"
+            )
+    intact = http.get("/sse", params={"stream_id": stream_id}, headers=_auth(token))
+    if intact.status_code != 200:
+        raise AssertionError(f"le stream existant a été altéré : HTTP {intact.status_code}")
+    print("  [ok] POST /sse push (file://, identifiants) -> 400, stream intact")
+
+
 def _scenario(http: httpx.Client) -> None:
     """Joue le scénario complet du transmitter SSF."""
     _check_metadata(http)
@@ -388,6 +415,7 @@ def _scenario(http: httpx.Client) -> None:
     _check_session_revoked(http, token, stream_id)
     _check_credential_change(http, token, stream_id)
     _check_isolation(http, token, stream_id)
+    _check_ssrf(http, token, stream_id)
     _check_delete(http, token, stream_id)
 
 
