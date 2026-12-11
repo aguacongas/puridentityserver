@@ -80,6 +80,8 @@ curl -s -X POST http://127.0.0.1:8000/sse \
 - `delivery.method` : `urn:ietf:rfc:8936` (poll, défaut) ou
   `urn:ietf:rfc:8935` (push). En push, `endpoint_url` est **requis** et
   `authorization_header` transporte le secret d'appel du receiver.
+  L'URL est validée à la création (400 sinon) : schéma `http`/`https`
+  sans identifiants et hôte **public** uniquement — voir « Push ».
 - `events_requested` : seuls les événements listés dans
   `events_supported` sont acceptés ; la livraison n'a lieu que pour le
   croisement `events_delivered` du stream (contrat CAEPIOP-3).
@@ -111,6 +113,19 @@ Pour un stream créé avec `delivery.method = urn:ietf:rfc:8935`, chaque
 SET est POSTé en `application/secevent+jwt` vers `endpoint_url` (10 s de
 délai, sans redirection). Un échec de livraison **conserve** le SET dans
 la file (le poll reste possible en secours).
+
+**Destination (anti-SSRF, issue #347)** : `endpoint_url` doit être en
+`http`/`https` sans identifiants, dont **toutes** les adresses résolues
+sont publiques — loopback, réseaux privés (RFC 1918), link-local
+(métadonnées cloud `169.254.169.254`) et leurs équivalents IPv6
+(`::1`, `fe80::/10`, ULA) sont refusés. Le contrôle s'applique à la
+création du stream (**400** sans stream créé) **et à chaque envoi**
+(l'adresse résolue peut changer entre-temps) : une destination refusée
+n'émet aucune requête. Seules les instances qui écoutent elles-mêmes
+en loopback (dev, tests) ou qui posent
+`ssf_push_allow_local_targets = true` acceptent une destination
+locale — mécanique commune aux fetchers `request_uri`, status list et
+fédération, désormais centralisée dans `infrastructure/url_guard.py`.
 
 ## Événements supportés
 

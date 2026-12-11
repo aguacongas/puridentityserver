@@ -9,11 +9,9 @@ reste du dépôt).
 from __future__ import annotations
 
 import asyncio
-import socket
 import urllib.request
 from collections.abc import Mapping
 from typing import Any, cast
-from urllib.parse import urlsplit, urlunsplit
 
 import jwt as pyjwt
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
@@ -26,6 +24,7 @@ from puridentityserver.domain.federation import (
     ENTITY_STATEMENT_TYP,
 )
 from puridentityserver.domain.jwks import JWTAlgorithm, KeyPair
+from puridentityserver.infrastructure.url_guard import validated_url
 from puridentityserver.interfaces.domain.jwks import KeyManager
 from puridentityserver.interfaces.repositories.readers import ClientReader
 from puridentityserver.interfaces.schemas.jwks import JWKKeyResponse
@@ -191,7 +190,12 @@ class HTTPFederationEntityFetcher:
 
     async def fetch_entity_statement(self, url: str) -> str | None:
         """Lit l'entity statement publié à ``url`` ; ``None`` si inaccessible."""
-        target = _validated_url(url, self._allow_local_targets)
+        target = validated_url(
+            url,
+            allow_local_targets=self._allow_local_targets,
+            allowed_schemes=_ALLOWED_SCHEMES,
+            is_public_address=_is_public_ip,
+        )
         if target is None:
             return None
         try:
@@ -222,31 +226,6 @@ def _read_statement(url: str) -> str:
     request = urllib.request.Request(url, headers={"Accept": ENTITY_STATEMENT_MEDIA_TYPE})  # ruff: ignore[suspicious-url-open-usage] - https validé en amont
     with urllib.request.urlopen(request, timeout=10) as response:  # ruff: ignore[suspicious-url-open-usage] - https validé en amont
         return cast(str, response.read().decode("utf-8"))
-
-
-def _validated_url(url: str, allow_local_targets: bool) -> str | None:
-    """Retourne l'URL à appeler (fragment retiré) ou ``None`` si refusée."""
-    parts = urlsplit(url)
-    if parts.scheme not in _ALLOWED_SCHEMES or not parts.hostname:
-        return None
-    if parts.username is not None or parts.password is not None:
-        return None
-    if not allow_local_targets and not _public_host(parts.hostname):
-        return None
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
-
-
-def _public_host(hostname: str) -> bool:
-    """True si toutes les adresses résolues de ``hostname`` sont publiques."""
-    try:
-        addresses = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
-    except OSError:
-        return False
-    for address in addresses:
-        ip = str(address[4][0])
-        if not _is_public_ip(ip):
-            return False
-    return bool(addresses)
 
 
 def _is_public_ip(ip: str) -> bool:

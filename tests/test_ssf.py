@@ -251,9 +251,14 @@ def _mint(tm: PyJWTTokenManager, scopes: frozenset[Scope], *, subject: str = "al
 class _CapturePush:
     """Notifier push factice : enregistre les appels, répond selon ``ok``."""
 
-    def __init__(self, ok: bool = True) -> None:
+    def __init__(self, ok: bool = True, accepts: bool = True) -> None:
         self.ok = ok
+        self.accepts = accepts
         self.calls: list[tuple[str, str, str]] = []
+
+    def accepts_url(self, url: str) -> bool:
+        """Filtre de destination configuré (issue #347 ; défaut : tout accepté)."""
+        return self.accepts
 
     async def push(self, *, url: str, set_token: str, authorization_header: str) -> bool:
         """Capture l'appel puis retourne le résultat configuré."""
@@ -485,7 +490,7 @@ class TestSetPushNotifier:
         try:
             port = server.server_address[1]
             ok = run(
-                HTTPSetPushNotifier().push(
+                HTTPSetPushNotifier(allow_local_targets=True).push(
                     url=f"http://127.0.0.1:{port}/receiver",
                     set_token="set.jwt.token",
                     authorization_header="Bearer push_token_1",
@@ -508,7 +513,7 @@ class TestSetPushNotifier:
         try:
             port = server.server_address[1]
             ok = run(
-                HTTPSetPushNotifier().push(
+                HTTPSetPushNotifier(allow_local_targets=True).push(
                     url=f"http://127.0.0.1:{port}/receiver",
                     set_token="set.jwt.token",
                     authorization_header="",
@@ -526,7 +531,7 @@ class TestSetPushNotifier:
         try:
             port = server.server_address[1]
             ok = run(
-                HTTPSetPushNotifier().push(
+                HTTPSetPushNotifier(allow_local_targets=True).push(
                     url=f"http://127.0.0.1:{port}/receiver",
                     set_token="set.jwt.token",
                     authorization_header="",
@@ -543,7 +548,7 @@ class TestSetPushNotifier:
         try:
             port = server.server_address[1]
             ok = run(
-                HTTPSetPushNotifier().push(
+                HTTPSetPushNotifier(allow_local_targets=True).push(
                     url=f"http://127.0.0.1:{port}/receiver",
                     set_token="set.jwt.token",
                     authorization_header="",
@@ -562,7 +567,7 @@ class TestSetPushNotifier:
         server.shutdown()
 
         ok = run(
-            HTTPSetPushNotifier().push(
+            HTTPSetPushNotifier(allow_local_targets=True).push(
                 url=f"http://127.0.0.1:{port}/receiver",
                 set_token="set.jwt.token",
                 authorization_header="",
@@ -570,6 +575,49 @@ class TestSetPushNotifier:
         )
 
         assert ok is False
+
+    def test_refuses_local_destination_without_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Aucune requête n'est émise vers une destination loopback sans opt-in (issue #347)."""
+        _prepare_capture(monkeypatch)
+        server, _ = _serve()
+        try:
+            port = server.server_address[1]
+            ok = run(
+                HTTPSetPushNotifier().push(
+                    url=f"http://127.0.0.1:{port}/receiver",
+                    set_token="set.jwt.token",
+                    authorization_header="",
+                )
+            )
+        finally:
+            server.shutdown()
+
+        assert ok is False
+        assert _SetCaptureHandler.received == []
+
+    @pytest.mark.parametrize(
+        "endpoint",
+        [
+            "http://127.0.0.1:8000/set",
+            "http://10.0.0.1/set",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[::1]:8000/set",
+            "http://[fe80::1]/set",
+            "file:///etc/passwd",
+            "ftp://receiver.example/set",
+            "http://user:pass@receiver.example/set",
+        ],
+    )
+    def test_accepts_url_refuses_reserved_destinations(self, endpoint: str) -> None:
+        """Schéma http(s) sans identifiants et adresse publique exigés (issue #347)."""
+        assert HTTPSetPushNotifier().accepts_url(endpoint) is False
+
+    def test_accepts_url_opens_local_targets_with_flag(self) -> None:
+        """L'opt-in n'ouvre que les destinations locales, jamais les schémas interdits."""
+        notifier = HTTPSetPushNotifier(allow_local_targets=True)
+
+        assert notifier.accepts_url("http://127.0.0.1:8000/set") is True
+        assert notifier.accepts_url("file:///etc/passwd") is False
 
 
 # ---------------------------------------------------------------------------
@@ -708,6 +756,24 @@ class TestSsfStreamsUseCase:
 
         assert isinstance(result, SsfError)
         assert result.status_code == 400
+
+    def test_create_push_refuses_destination_rejected_by_notifier(self) -> None:
+        """La destination refusée par le notifier vaut 400 à la création (issue #347)."""
+        usecase, streams, _ = _usecase(_CapturePush(accepts=False))
+
+        result = run(
+            usecase.create_stream(
+                SsfCreateStreamRequest(
+                    delivery_method=DELIVERY_PUSH,
+                    delivery_endpoint_url="http://127.0.0.1:8000/set",
+                ),
+                SsfPrincipal(subject="ssf-app"),
+            )
+        )
+
+        assert isinstance(result, SsfError)
+        assert result.status_code == 400
+        assert run(streams.list_all()) == []
 
     def test_create_rejects_unknown_delivery_method(self) -> None:
         usecase, _, _ = _usecase()
@@ -1341,6 +1407,32 @@ class TestSsfRoutes:
             stored = client.get("/sse", params={"stream_id": stream_id}, headers=_auth(token_a))
             assert stored.status_code == 200
 
+    @pytest.mark.parametrize(
+        "endpoint",
+        [
+            "http://127.0.0.1:8000/set",
+            "http://[::1]:8000/set",
+            "http://169.254.169.254/latest/meta-data",
+            "file:///etc/passwd",
+        ],
+    )
+    def test_create_push_refuses_unsafe_endpoint(self, endpoint: str) -> None:
+        """Refus 400 d'une destination non publique ou non http(s) (issue #347)."""
+        with _app(host="0.0.0.0") as client:
+            token = _token(client)
+            response = client.post(
+                "/sse",
+                json={
+                    "events_requested": [EVENT_VERIFICATION],
+                    "delivery": {"method": DELIVERY_PUSH, "endpoint_url": endpoint},
+                },
+                headers=_auth(token),
+            )
+            listing = client.get("/sse", headers=_auth(token))
+
+        assert response.status_code == 400, response.text
+        assert listing.json() == []
+
     def test_push_delivery_reaches_receiver(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _prepare_capture(monkeypatch)
         server, _ = _serve()
@@ -1597,3 +1689,11 @@ class TestSsfEmissionHooks:
         assert body["initiating_entity"] == "admin"
         assert payload["sub_id"]["format"] == "iss_sub"
         assert payload["sub_id"]["sub"]
+
+
+def test_ssf_push_allow_local_targets_env_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`PURIDENTITYSERVER_SSF_PUSH_ALLOW_LOCAL_TARGETS` ouvre les cibles locales."""
+    assert Settings(_env_file=None).ssf_push_allow_local_targets is False
+
+    monkeypatch.setenv("PURIDENTITYSERVER_SSF_PUSH_ALLOW_LOCAL_TARGETS", "true")
+    assert Settings(_env_file=None).ssf_push_allow_local_targets is True

@@ -81,6 +81,10 @@ _AUTHORIZATION_SPEC_URN = "urn:ietf:rfc:6749"
 class SetPushNotifier(Protocol):
     """Transport push d'un SET vers un receiver (RFC 8935)."""
 
+    def accepts_url(self, url: str) -> bool:
+        """True si ``url`` est une destination push autorisée (anti-SSRF)."""
+        ...
+
     async def push(self, *, url: str, set_token: str, authorization_header: str) -> bool:
         """Pousse le SET ; ``True`` si le receiver a répondu 2xx."""
         ...
@@ -276,13 +280,24 @@ class SsfTransmitterUseCase:
         """Crée un stream et renvoie sa configuration (201, SSF 1.0 §8.1.1).
 
         Une méthode de livraison absente vaut poll (OIDSSF-8.1.1.1) ;
-        une méthode inconnue ou un push sans ``endpoint_url`` vaut 400.
+        une méthode inconnue, un push sans ``endpoint_url`` ou une
+        destination refusée (schéma ou adresse privée, issue #347) vaut
+        400.
         """
         method = request.delivery_method or DELIVERY_POLL
         if method not in DELIVERY_METHODS:
             return _bad_request(f"Méthode de livraison non supportée : {method}")
         if method == DELIVERY_PUSH and not request.delivery_endpoint_url:
             return _bad_request("delivery.endpoint_url est requis en livraison push")
+        if (
+            method == DELIVERY_PUSH
+            and self._push_notifier is not None
+            and not self._push_notifier.accepts_url(request.delivery_endpoint_url)
+        ):
+            return _bad_request(
+                "delivery.endpoint_url refusée : schéma http(s) sans identifiants "
+                "et destination publique attendus"
+            )
         stream_id = new_stream_id()
         delivered = events_delivered(request.events_requested)
         stream = SsfStream(

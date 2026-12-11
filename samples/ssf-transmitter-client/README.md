@@ -40,7 +40,13 @@ Le scénario vérifie :
    (issue #346) : sa liste est vide et lecture, statut, suppression,
    vérification et poll du stream tier répondent tous **404** — sans
    révéler son existence — tandis que le stream du premier reste intact ;
-10. `DELETE /sse?stream_id=…` répond **204**, puis `GET`/`DELETE` du
+10. une création de stream **push** vers une destination dangereuse
+    (`file:///etc/passwd`, URL avec identifiants) répond **400** sans
+    stream créé (anti-SSRF, issue #347) — le contrôle d'adresse
+    (loopback/privé/link-local) n'est pas démontré ici puisque l'OP
+    local écoute en loopback, ce qui ouvre les destinations locales ;
+    il est couvert par les tests sur une instance en `0.0.0.0` ;
+11. `DELETE /sse?stream_id=…` répond **204**, puis `GET`/`DELETE` du
     stream supprimé répondent **404**.
 
 ## Lancement
@@ -68,6 +74,7 @@ Démarrage du serveur puridentityserver (config générée par le test)...
   [ok] 2e client : GET /sse -> liste vide (cloisonné)
   [ok] 2e client : lecture / statut / suppression / vérification / poll -> 404
   [ok] le stream du 1er client est intact
+  [ok] POST /sse push (file://, identifiants) -> 400, stream intact
   [ok] DELETE /sse?stream_id= -> 204, puis 404 après suppression
 smoke SSF transmitter OK
 ```

@@ -491,7 +491,10 @@ def _ssf_transmitter(
         token_manager,
         stores.revoked,
         key_manager,
-        push_notifier=HTTPSetPushNotifier(),
+        push_notifier=HTTPSetPushNotifier(
+            allow_local_targets=loopback_bind(settings.host)
+            or settings.ssf_push_allow_local_targets
+        ),
         rotate_signing_keys=rotate_signing_keys,
     )
     authorizer = (

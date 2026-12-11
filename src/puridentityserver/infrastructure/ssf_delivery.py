@@ -1,11 +1,22 @@
 """Client HTTP de livraison push des SET (RFC 8935).
 
-POST ``application/secevent+jwt`` vers l'endpoint de réception du
+POST ``application/secevent+jwt`` vers le endpoint de réception du
 receiver, avec l'``Accept: application/json`` et la valeur exacte
 d'``Authorization`` fournies à la création du stream (OIDSSF-6.1.1).
 Implémentation sur la bibliothèque standard hors de la boucle
 d'événements, sans dépendance réseau runtime : un échec (réseau, HTTP
 non 2xx) est signalé à l'appelant qui conserve alors le SET en file.
+
+Destination anti-SSRF (issue #347, RFC 8935 §2.2) : ``endpoint_url``
+n'est appelée que si son schéma est ``http``/``https``, sans
+identifiants, et si **toutes** les adresses résolues de l'hôte sont
+publiques — loopback, RFC 1918, link-local (dont les métadonnées
+``169.254.169.254``) et leurs équivalents IPv6 sont refusés (garde
+commune : ``infrastructure.url_guard``). Le contrôle court à la
+création du stream (400, via ``accepts_url``) et **à chaque envoi** :
+l'adresse peut changer entre-temps (TOCTOU DNS). Seules les instances
+qui écoutent elles-mêmes en loopback (tests, dev) ou qui posent
+``ssf_push_allow_local_targets`` acceptent une destination locale.
 """
 
 from __future__ import annotations
@@ -15,6 +26,7 @@ import urllib.request
 from email.message import Message
 
 from puridentityserver.domain.ssf import SET_CONTENT_TYPE
+from puridentityserver.infrastructure.url_guard import validated_url
 
 _REQUEST_TIMEOUT_SECONDS = 10
 
@@ -38,13 +50,25 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 class HTTPSetPushNotifier:
     """Pousse un SET vers le endpoint du receiver (meilleur effort)."""
 
+    def __init__(self, *, allow_local_targets: bool = False) -> None:
+        """``allow_local_targets`` ouvre les destinations locales (tests, harness)."""
+        self._allow_local_targets = allow_local_targets
+
+    def accepts_url(self, url: str) -> bool:
+        """True si ``url`` est une destination push autorisée (issue #347)."""
+        return validated_url(url, allow_local_targets=self._allow_local_targets) is not None
+
     async def push(self, *, url: str, set_token: str, authorization_header: str) -> bool:
         """Envoie le SET ; ``True`` si le receiver a répondu 2xx.
 
         ``authorization_header`` porte la valeur complète à présenter
         (ex. ``Bearer push_token_<uuid>``) ; sans elle, aucune en-tête
-        d'autorisation n'est émise (module push sans auth).
+        d'autorisation n'est émise (module push sans auth). Une
+        destination refusée n'émet aucune requête et vaut échec.
         """
+        target = validated_url(url, allow_local_targets=self._allow_local_targets)
+        if target is None:
+            return False
 
         def _post() -> None:
             headers = {
@@ -54,7 +78,7 @@ class HTTPSetPushNotifier:
             if authorization_header:
                 headers["Authorization"] = authorization_header
             request = urllib.request.Request(  # NOSONAR(S310)
-                url,
+                target,
                 data=set_token.encode("ascii"),
                 method="POST",
                 headers=headers,
