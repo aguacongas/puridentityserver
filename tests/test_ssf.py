@@ -800,9 +800,11 @@ class TestSsfStreamsUseCase:
         assert run(usecase.stream_status(stream_id, intruder)).status_code == 404
         assert run(usecase.delete_stream(stream_id, intruder)).status_code == 404
         verify = run(usecase.verify(SsfVerificationRequest(stream_id=stream_id), intruder))
-        assert verify is not None and verify.status_code == 404
+        assert verify is not None
+        assert verify.status_code == 404
         polled = run(usecase.poll(stream_id, SsfPollRequest(), intruder))
-        assert isinstance(polled, SsfError) and polled.status_code == 404
+        assert isinstance(polled, SsfError)
+        assert polled.status_code == 404
 
         stored = run(streams.get(stream_id))
         assert stored is not None
