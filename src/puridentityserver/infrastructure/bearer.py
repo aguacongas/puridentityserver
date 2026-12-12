@@ -47,6 +47,11 @@ class LocalBearerVerifier:
     ``POST /revoke`` ou appartenant à un sujet révoqué est refusé
     (``verify`` renvoie ``None`` → 401), au même titre que sur
     ``/userinfo``, ``/introspect`` et ``/protected-resource``.
+
+    ``audience`` (vide = non contrôlée) : quand présent, le claim ``aud``
+    du jeton doit contenir cette valeur — miroir de la vérification
+    distante (``JwksBearerVerifier``), que ``management_jwt_audience``
+    cible (RFC 9068 §4, issue #342).
     """
 
     def __init__(
@@ -54,22 +59,28 @@ class LocalBearerVerifier:
         token_manager: TokenManager,
         issuer: str,
         revoked_tokens: RevokedTokenRepository,
+        audience: str = "",
     ) -> None:
-        """Injection du gestionnaire de jetons, de l'issuer attendu et du denylist."""
+        """Injection du gestionnaire de jetons, de l'issuer, du denylist et de l'audience."""
         self._token_manager = token_manager
         self._issuer = issuer
         self._revoked_tokens = revoked_tokens
+        self._audience = audience
 
     async def verify(self, token: str) -> dict[str, object] | None:
         """Valide le jeton puis le refuse s'il est révoqué (jeton ou sujet).
 
-        L'ordre est ``exp`` → denylist du jeton → denylist du sujet,
-        comme sur ``/userinfo`` : un jeton déjà expiré n'atteint jamais
-        le denylist, et une entrée purgée (postérieure à son ``exp``) ne
-        peut libérer un jeton encore valide.
+        L'ordre est ``exp`` → audience → denylist du jeton → denylist du
+        sujet, comme sur ``/userinfo`` : un jeton déjà expiré n'atteint
+        jamais le denylist, et une entrée purgée (postérieure à son
+        ``exp``) ne peut libérer un jeton encore valide. Quand
+        ``audience`` est configurée, le claim ``aud`` doit en contenir la
+        valeur (RFC 9068 §4) — sinon le jeton est refusé.
         """
         claims = await self._token_manager.validate_access_token(token=token, issuer=self._issuer)
         if claims is None:
+            return None
+        if self._audience and not _contains_audience(claims.get("aud"), self._audience):
             return None
         if await self._revoked_tokens.is_revoked(token_hash(token)):
             return None
@@ -81,6 +92,15 @@ class LocalBearerVerifier:
         ):
             return None
         return claims
+
+
+def _contains_audience(aud: object, audience: str) -> bool:
+    """Vrai si le claim ``aud`` contient la valeur attendue (chaîne ou liste)."""
+    if isinstance(aud, str):
+        return aud == audience
+    if isinstance(aud, (list, tuple)):
+        return any(str(item) == audience for item in aud)
+    return False
 
 
 class JwksBearerVerifier:
@@ -144,7 +164,9 @@ def build_bearer_verifier(
 
     ``revoked_tokens`` (denylist, issue #348) n'est utilisé que par la
     vérification locale : le mode JWKS distant ne concerne que des jetons
-    d'un issuer tiers, non révocables depuis ce déploiement.
+    d'un issuer tiers, non révocables depuis ce déploiement. L'audience
+    ``management_jwt_audience`` (RFC 9068 §4, issue #342) s'applique aux
+    deux chemins.
     """
     issuer = settings.management_issuer
     if settings.management_jwt_jwks_url or issuer != settings.issuer:
@@ -153,4 +175,9 @@ def build_bearer_verifier(
             jwks_url=settings.management_jwt_jwks_url,
             audience=settings.management_jwt_audience,
         )
-    return LocalBearerVerifier(token_manager, issuer, revoked_tokens)
+    return LocalBearerVerifier(
+        token_manager,
+        issuer,
+        revoked_tokens,
+        audience=settings.management_jwt_audience,
+    )

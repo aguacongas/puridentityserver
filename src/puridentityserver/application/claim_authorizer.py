@@ -1,10 +1,12 @@
 """Autorisation d'un jeton Bearer par claim configurable et rôle utilisateur.
 
 ``BearerClaimAuthorizer`` valide d'abord le JWT (port
-``BearerTokenVerifier`` : signature, ``iss``, ``exp``) puis exige qu'un
-claim configurable porte une valeur autorisée. Le claim ``scope`` (chaîne
-séparée par des espaces) est interprété comme une appartenance ; les autres
-claims sont comparés par égalité (valeur unique ou liste).
+``BearerTokenVerifier`` : signature, ``iss``, ``exp``, ``typ`` et — quand
+``management_jwt_audience`` est configurée — l'audience du jeton, RFC
+9068 §4) puis exige qu'un claim configurable porte une valeur autorisée.
+Le claim ``scope`` (chaîne séparée par des espaces) est interprété comme
+une appartenance ; les autres claims sont comparés par égalité (valeur
+unique ou liste).
 
 Avec un ``AdminRoleAuthorizer`` injecté (issue #345), un jeton émis à un
 **utilisateur** doit en plus porter le rôle ``admin`` du profil de cet

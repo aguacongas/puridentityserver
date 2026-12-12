@@ -365,7 +365,8 @@ class TestUserInfoResourceDriven:
             async def validate_access_token(
                 self, *, token: str, issuer: str
             ) -> dict[str, object] | None:
-                return {"sub": "alice", "scope": "openid custom"}
+                # ``aud`` = issuer : audience attendue par défaut (RFC 9068 §4).
+                return {"sub": "alice", "scope": "openid custom", "aud": _ISSUER}
 
         repository = InMemoryIdentityResourceRepository()
         run(
@@ -396,7 +397,8 @@ class TestUserInfoResourceDriven:
             async def validate_access_token(
                 self, *, token: str, issuer: str
             ) -> dict[str, object] | None:
-                return {"sub": "alice", "scope": "openid"}
+                # ``aud`` = issuer : audience attendue par défaut (RFC 9068 §4).
+                return {"sub": "alice", "scope": "openid", "aud": _ISSUER}
 
         repository = InMemoryIdentityResourceRepository()
         run(repository.save(_profile()))

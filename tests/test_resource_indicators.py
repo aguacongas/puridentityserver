@@ -946,6 +946,7 @@ class TestProtectedResourceEndpoint:
                 expires_at=int((now + timedelta(minutes=5)).timestamp()),
                 issued_at=int(now.timestamp()),
                 scopes=frozenset({Scope.OPENID}),
+                additional_claims={"client_id": "web-app"},
             )
         )
 
@@ -1054,3 +1055,156 @@ class TestResourceIndicatorPersistence:
 
         assert found is not None
         assert found.indicator == _RESOURCE_A
+
+
+def _raw_token(
+    token_manager: PyJWTTokenManager,
+    *,
+    audience: str = "web-app",
+    client_id: str = "web-app",
+) -> str:
+    """Émet un access token nu (parité production : claim privé ``client_id``)."""
+    return run(
+        token_manager.create_access_token(
+            algorithm=JWTAlgorithm.RS256,
+            issuer=_ISSUER,
+            subject="alice",
+            audience=audience,
+            expires_at=9999999999,
+            issued_at=1000000000,
+            scopes=frozenset({Scope.OPENID}),
+            additional_claims={"client_id": client_id} if client_id else None,
+        )
+    )
+
+
+class _StubApiResourceReader:
+    """Lecteur d'ApiResources factice pour les tests de validation d'audience."""
+
+    def __init__(self, resources: list[ApiResource]) -> None:
+        self._resources = resources
+
+    async def find_by_name(self, name: str) -> ApiResource | None:
+        """Retourne la resource portant ``name``, ou ``None``."""
+        for resource in self._resources:
+            if resource.name == name:
+                return resource
+        return None
+
+    async def find_all(self) -> list[ApiResource]:
+        """Retourne toutes les resources enregistrées."""
+        return list(self._resources)
+
+
+class TestProtectedResourceAudience:
+    """Couvre la validation de l'audience (RFC 9068 §4) de ``GET /protected-resource``."""
+
+    def _usecase(
+        self,
+        tm: PyJWTTokenManager,
+        *,
+        expected_audiences: tuple[str, ...] = (),
+        api_resources: _StubApiResourceReader | None = None,
+    ) -> ProtectedResourceUseCase:
+        return ProtectedResourceUseCase(
+            ProtectedResourceConfig(
+                issuer=_ISSUER,
+                expected_audiences=expected_audiences,
+                api_resources=api_resources,
+            ),
+            tm,
+            InMemoryRevokedTokenRepository(),
+        )
+
+    def _result(
+        self, usecase: ProtectedResourceUseCase, token: str
+    ) -> "ProtectedResourceResponse | ProtectedResourceError":
+        return run(usecase.execute(ProtectedResourceRequest(access_token=token)))
+
+    def test_client_id_audience_is_accepted(self) -> None:
+        tm = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
+        token = _raw_token(tm)
+
+        result = self._result(self._usecase(tm), token)
+
+        assert isinstance(result, ProtectedResourceResponse)
+        assert result.subject == "alice"
+
+    def test_issuer_audience_is_accepted(self) -> None:
+        tm = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
+        token = _raw_token(tm, audience=_ISSUER)
+
+        result = self._result(self._usecase(tm), token)
+
+        assert isinstance(result, ProtectedResourceResponse)
+
+    def test_foreign_audience_is_refused(self) -> None:
+        tm = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
+        token = _raw_token(tm, audience="other-app")
+
+        result = self._result(self._usecase(tm), token)
+
+        assert isinstance(result, ProtectedResourceError)
+        assert result.error == "invalid_token"
+
+    def test_token_without_client_id_claim_is_refused(self) -> None:
+        tm = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
+        token = _raw_token(tm, client_id="")
+
+        result = self._result(self._usecase(tm), token)
+
+        assert isinstance(result, ProtectedResourceError)
+        assert result.error == "invalid_token"
+
+    def test_api_resource_audience_is_accepted(self) -> None:
+        tm = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
+        token = _raw_token(tm, audience="sample-api")
+        usecase = self._usecase(
+            tm, api_resources=_StubApiResourceReader([ApiResource(name="sample-api")])
+        )
+
+        result = self._result(usecase, token)
+
+        assert isinstance(result, ProtectedResourceResponse)
+
+    def test_api_resource_indicator_audience_is_accepted(self) -> None:
+        tm = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
+        token = _raw_token(tm, audience="https://api.example/protected")
+        usecase = self._usecase(
+            tm,
+            api_resources=_StubApiResourceReader(
+                [ApiResource(name="sample-api", indicator="https://api.example/protected")]
+            ),
+        )
+
+        result = self._result(usecase, token)
+
+        assert isinstance(result, ProtectedResourceResponse)
+
+    def test_api_resource_without_reader_is_refused(self) -> None:
+        tm = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
+        token = _raw_token(tm, audience="sample-api")
+
+        result = self._result(self._usecase(tm), token)
+
+        assert isinstance(result, ProtectedResourceError)
+        assert result.error == "invalid_token"
+
+    def test_explicit_expected_audiences_override_default(self) -> None:
+        tm = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
+        token = _raw_token(tm, audience="explicit-app")
+        usecase = self._usecase(tm, expected_audiences=("explicit-app",))
+
+        result = self._result(usecase, token)
+
+        assert isinstance(result, ProtectedResourceResponse)
+
+    def test_explicit_list_refuses_client_id_audience(self) -> None:
+        tm = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
+        token = _raw_token(tm)
+        usecase = self._usecase(tm, expected_audiences=("explicit-app",))
+
+        result = self._result(usecase, token)
+
+        assert isinstance(result, ProtectedResourceError)
+        assert result.error == "invalid_token"
