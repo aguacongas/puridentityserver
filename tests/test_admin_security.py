@@ -13,6 +13,7 @@ import base64
 import hashlib
 import json
 from collections.abc import Awaitable
+from datetime import datetime, timedelta, timezone
 from typing import TypeVar
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -30,6 +31,7 @@ from puridentityserver.application.claim_authorizer import (
     BearerClaimAuthorizer,
     ClaimRule,
 )
+from puridentityserver.domain.revocation import RevokedSubject, RevokedToken, token_hash
 from puridentityserver.domain.userinfo import UserClaims
 from puridentityserver.infrastructure import bearer as bearer_module
 from puridentityserver.infrastructure.bearer import (
@@ -39,6 +41,9 @@ from puridentityserver.infrastructure.bearer import (
 )
 from puridentityserver.infrastructure.jwks import DefaultKeyManager
 from puridentityserver.infrastructure.persistence.memory.keys import InMemoryKeyPairRepository
+from puridentityserver.infrastructure.persistence.memory.revoked_tokens import (
+    InMemoryRevokedTokenRepository,
+)
 from puridentityserver.infrastructure.settings import Settings
 from puridentityserver.infrastructure.tokens import PyJWTTokenManager
 from puridentityserver.server import create_app
@@ -327,17 +332,26 @@ class TestBearerVerifierSelection:
     def test_local_when_issuer_matches(self) -> None:
         settings = Settings(issuer=_ISSUER)
 
-        assert isinstance(build_bearer_verifier(settings, self._manager()), LocalBearerVerifier)
+        assert isinstance(
+            build_bearer_verifier(settings, self._manager(), InMemoryRevokedTokenRepository()),
+            LocalBearerVerifier,
+        )
 
     def test_remote_when_issuer_differs(self) -> None:
         settings = Settings(issuer=_ISSUER, management_jwt_issuer="https://admin.example")
 
-        assert isinstance(build_bearer_verifier(settings, self._manager()), JwksBearerVerifier)
+        assert isinstance(
+            build_bearer_verifier(settings, self._manager(), InMemoryRevokedTokenRepository()),
+            JwksBearerVerifier,
+        )
 
     def test_remote_when_jwks_url_configured(self) -> None:
         settings = Settings(issuer=_ISSUER, management_jwt_jwks_url="https://admin.example/jwks")
 
-        assert isinstance(build_bearer_verifier(settings, self._manager()), JwksBearerVerifier)
+        assert isinstance(
+            build_bearer_verifier(settings, self._manager(), InMemoryRevokedTokenRepository()),
+            JwksBearerVerifier,
+        )
 
 
 class TestJwksBearerVerifier:
@@ -699,3 +713,130 @@ class TestUserRoleOnAdminRoutes:
         # Le claim `admin` est présent (le 403 prouve le contrôle de rôle, pas un 401).
         assert response.status_code == 403
         assert response.headers["www-authenticate"] == 'Bearer error="insufficient_scope"'
+
+
+def _in_five_minutes() -> datetime:
+    """Échéance courante + 5 minutes (fenêtre d'expiration des entrées denylist)."""
+    return datetime.now(timezone.utc) + timedelta(minutes=5)
+
+
+class _StubTokenManager:
+    """Validateur de jetons qui renvoie des claims fixes (sans couche crypto)."""
+
+    def __init__(self, claims: dict[str, object] | None) -> None:
+        """Mémorise les claims à restituer (``None`` simule un jeton invalide)."""
+        self._claims = claims
+
+    async def validate_access_token(self, *, token: str, issuer: str) -> dict[str, object] | None:
+        """Restitue les claims prédéfinis (paramètres ignorés)."""
+        return self._claims
+
+
+class TestLocalBearerVerifierRevocation:
+    """Couvre l'opposition du denylist dans le vérificateur local (issue #348)."""
+
+    def _verifier(
+        self, claims: dict[str, object] | None, repository: InMemoryRevokedTokenRepository
+    ) -> LocalBearerVerifier:
+        """Construit le vérificateur local avec les claims et le denylist donnés."""
+        return LocalBearerVerifier(_StubTokenManager(claims), _ISSUER, repository)
+
+    def test_accepts_valid_token(self) -> None:
+        """Un jeton valide et non révoqué reste accepté (non-régression)."""
+        repository = InMemoryRevokedTokenRepository()
+        claims = {"sub": "alice", "scope": "admin"}
+
+        result = asyncio.run(self._verifier(claims, repository).verify("jwt-valide"))
+
+        assert result == claims
+
+    def test_refuses_revoked_token(self) -> None:
+        """L'empreinte d'un jeton révoqué (RFC 7009) est refusée."""
+        repository = InMemoryRevokedTokenRepository()
+        asyncio.run(
+            repository.save(
+                RevokedToken(token_hash=token_hash("jwt-revoque"), expires_at=_in_five_minutes())
+            )
+        )
+
+        result = asyncio.run(self._verifier({"sub": "alice"}, repository).verify("jwt-revoque"))
+
+        assert result is None
+
+    def test_refuses_subject_revoked(self) -> None:
+        """Un sujet révoqué (receiver SSF) est refusé même avec un jeton intègre."""
+        repository = InMemoryRevokedTokenRepository()
+        asyncio.run(
+            repository.save_subject(RevokedSubject(subject="alice", expires_at=_in_five_minutes()))
+        )
+
+        result = asyncio.run(self._verifier({"sub": "alice"}, repository).verify("jwt"))
+
+        assert result is None
+
+    def test_invalid_token_short_circuits(self) -> None:
+        """Un jeton invalide est rejeté avant toute consultation du denylist."""
+        repository = InMemoryRevokedTokenRepository()
+
+        result = asyncio.run(self._verifier(None, repository).verify("jwt"))
+
+        assert result is None
+
+    def test_other_subject_still_accepted(self) -> None:
+        """La révocation d'un sujet n'affecte pas un autre sujet."""
+        repository = InMemoryRevokedTokenRepository()
+        asyncio.run(
+            repository.save_subject(RevokedSubject(subject="bob", expires_at=_in_five_minutes()))
+        )
+
+        result = asyncio.run(self._verifier({"sub": "alice"}, repository).verify("jwt"))
+
+        assert result is not None
+
+
+class TestRevocationOnAdminRoutes:
+    """La révocation RFC 7009 neutralise l'accès aux CRUD admin (issue #348)."""
+
+    def test_revoked_user_token_loses_admin_access(self) -> None:
+        """AT utilisateur admin révoqué → 401 sur les CRUD (200 avant révocation)."""
+        with TestClient(_full_app()) as client:
+            token = _user_access_token(client, "alice@example.com")
+            headers = {"authorization": f"Bearer {token}"}
+            before = client.get("/api-resources", headers=headers)
+            assert before.status_code == 200
+
+            revoked = client.post(
+                "/revoke",
+                data={
+                    "token": token,
+                    "client_id": "swagger-app",
+                    "client_secret": "swagger-secret",
+                },
+            )
+            assert revoked.status_code == 200, revoked.text
+            after = client.get("/api-resources", headers=headers)
+
+        assert after.status_code == 401
+        assert after.headers["www-authenticate"] == "Bearer"
+
+    def test_revoked_machine_token_loses_admin_access(self) -> None:
+        """AT ``client_credentials`` révoqué → 401 (le M2M n'échappe pas à la denylist)."""
+        with TestClient(_full_app()) as client:
+            token = _access_token(client)
+            headers = {"authorization": f"Bearer {token}"}
+            before = client.get("/api-resources", headers=headers)
+            assert before.status_code == 200
+
+            revoked = client.post(
+                "/revoke",
+                data={
+                    "token": token,
+                    "client_id": "admin-app",
+                    "client_secret": "admin-secret",
+                },
+            )
+            assert revoked.status_code == 200, revoked.text
+            after = client.get("/api-resources", headers=headers)
+
+        assert after.status_code == 401
+        assert after.headers["www-authenticate"] == "Bearer"

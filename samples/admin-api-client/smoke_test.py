@@ -20,7 +20,10 @@ Scénario :
 7. ``GET /api-resources`` sur B sans jeton -> ``401`` ;
 8. ``GET /api-resources`` sur B avec le jeton émis par A -> ``200``
    (signature validée via le JWKS distant) ;
-9. ``GET /api-resources`` sur B avec un jeton non admin -> ``401``.
+9. ``GET /api-resources`` sur B avec un jeton non admin -> ``401`` ;
+10. ``POST /revoke`` (RFC 7009) du jeton admin sur A -> ``200`` ;
+11. ``GET /api-resources`` sur A avec ce jeton révoqué -> ``401``
+    (denylist opposée par le vérificateur local, issue #348).
 
 Usage (depuis n'importe où dans le dépôt) :
 
@@ -108,22 +111,22 @@ def _run_scenario() -> None:
     with httpx.Client(timeout=_HTTP_TIMEOUT) as http:
         assert http.get(f"{PROTOCOL_URL}/.well-known/openid-configuration").status_code == 200
         assert http.get(f"{PROTOCOL_URL}/.well-known/jwks.json").status_code == 200
-        print(f"  [1/9] serveur A (role=full) : discovery + JWKS publiés sur {PROTOCOL_URL}")
+        print(f"  [1/11] serveur A (role=full) : discovery + JWKS publiés sur {PROTOCOL_URL}")
 
         response = http.get(f"{PROTOCOL_URL}/api-resources")
         assert response.status_code == 401, response.text
         assert response.headers["www-authenticate"] == "Bearer"
-        print("  [2/9] A : GET /api-resources sans jeton -> 401 (WWW-Authenticate: Bearer)")
+        print("  [2/11] A : GET /api-resources sans jeton -> 401 (WWW-Authenticate: Bearer)")
 
         response = http.get(f"{PROTOCOL_URL}/api-resources", headers=_bearer(plain_token))
         assert response.status_code == 401, response.text
-        print("  [3/9] A : jeton sans claim admin -> 401")
+        print("  [3/11] A : jeton sans claim admin -> 401")
 
         response = http.get(f"{PROTOCOL_URL}/api-resources", headers=_bearer(admin_token))
         assert response.status_code == 200, response.text
         names = [resource["name"] for resource in response.json()]
         assert names == ["management", "sample-api"], names
-        print(f"  [4/9] A : jeton scope=admin -> 200 (resources {names})")
+        print(f"  [4/11] A : jeton scope=admin -> 200 (resources {names})")
 
         created = http.post(
             f"{PROTOCOL_URL}/identity-resources",
@@ -135,7 +138,7 @@ def _run_scenario() -> None:
             f"{PROTOCOL_URL}/identity-resources/admin-demo", headers=_bearer(admin_token)
         )
         assert deleted.status_code == 204, deleted.text
-        print("  [5/9] A : CRUD /identity-resources avec le jeton admin -> 201 puis 204")
+        print("  [5/11] A : CRUD /identity-resources avec le jeton admin -> 201 puis 204")
 
         assert http.get(f"{ADMIN_URL}/.well-known/openid-configuration").status_code == 404
         assert (
@@ -145,19 +148,35 @@ def _run_scenario() -> None:
             ).status_code
             == 404
         )
-        print(f"  [6/9] serveur B (role=admin) : ni discovery ni /token sur {ADMIN_URL}")
+        print(f"  [6/11] serveur B (role=admin) : ni discovery ni /token sur {ADMIN_URL}")
 
         response = http.get(f"{ADMIN_URL}/api-resources")
         assert response.status_code == 401, response.text
-        print("  [7/9] B : GET /api-resources sans jeton -> 401")
+        print("  [7/11] B : GET /api-resources sans jeton -> 401")
 
         response = http.get(f"{ADMIN_URL}/api-resources", headers=_bearer(admin_token))
         assert response.status_code == 200, response.text
-        print("  [8/9] B : jeton émis par A accepté (signature validée via JWKS distant)")
+        print("  [8/11] B : jeton émis par A accepté (signature validée via JWKS distant)")
 
         response = http.get(f"{ADMIN_URL}/api-resources", headers=_bearer(plain_token))
         assert response.status_code == 401, response.text
-        print("  [9/9] B : jeton non admin -> 401")
+        print("  [9/11] B : jeton non admin -> 401")
+
+        revoked = http.post(
+            f"{PROTOCOL_URL}/revoke",
+            data={
+                "token": admin_token,
+                "client_id": ADMIN_CLIENT,
+                "client_secret": ADMIN_SECRET,
+            },
+        )
+        assert revoked.status_code == 200, revoked.text
+        print("  [10/11] A : POST /revoke du jeton admin (RFC 7009) -> 200")
+
+        response = http.get(f"{PROTOCOL_URL}/api-resources", headers=_bearer(admin_token))
+        assert response.status_code == 401, response.text
+        assert response.headers["www-authenticate"] == "Bearer"
+        print("  [11/11] A : jeton révoqué refusé sur les CRUD -> 401 (denylist, issue #348)")
     print()
 
 

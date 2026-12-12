@@ -61,7 +61,7 @@ class AdminDependencies:
         self.settings = settings
         self.stores = stores
         self.token_manager = PyJWTTokenManager(DefaultKeyManager(stores.key_pair))
-        self.bearer_verifier = build_bearer_verifier(settings, self.token_manager)
+        self.bearer_verifier = build_bearer_verifier(settings, self.token_manager, stores.revoked)
         self.admin_authorizer = (
             BearerClaimAuthorizer(
                 self.bearer_verifier,

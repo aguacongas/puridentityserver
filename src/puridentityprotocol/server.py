@@ -617,7 +617,7 @@ class ProtocolDependencies:
             subject_dn=settings.client_certificate_dn_header,
             proxy_secret=settings.client_certificate_proxy_secret,
         )
-        self.bearer_verifier = build_bearer_verifier(settings, self.token_manager)
+        self.bearer_verifier = build_bearer_verifier(settings, self.token_manager, stores.revoked)
         self.dpop_validator = PyJWTDpopProofValidator(stores.dpop_replay)
         self.signed_request_objects = PyJWTSignedRequestObjectVerifier(stores.dpop_replay)
         self.registration_authorizer = BearerClaimAuthorizer(
