@@ -65,6 +65,14 @@ Le serveur par défaut (`config.toml`) déclare :
 - `admin_required_claim = "scope"` et `admin_required_claim_values = ["admin"]` :
   les CRUD exigent un jeton dont le scope contient `admin`.
 
+Ces règles jugent le **jeton** ; un jeton émis à un **utilisateur** (flow
+utilisateur, ex. le bouton Authorize de `/docs`) doit en plus porter le rôle
+`admin` de son profil (`users_seed`) : un compte `member` reçoit `403`
+(`error=insufficient_scope`, issue #345 — démonstration dans
+[swagger-docs-client](../swagger-docs-client/README.md)). Le jeton
+`client_credentials` de ce sample n'a pas de rôle : il n'est jugé que sur le
+claim, le M2M reste donc inchangé.
+
 Essayez sans le scope admin pour observer le refus :
 
 ```sh

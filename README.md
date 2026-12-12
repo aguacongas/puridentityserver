@@ -220,7 +220,13 @@ tests/             pytest unit + intégration (TestClient httpx)
     gestion (`management_jwt_issuer` : local si vide, distant via
     `management_jwt_jwks_url` sinon) et portant un claim configurable
     (`admin_required_claim` / `admin_required_claim_values` : `scope` en
-    appartenance, sinon égalité). `POST /register` gagne un mode
+    appartenance, sinon égalité). Quand le jeton est émis à un
+    **utilisateur** (authorization code, `prompt=create`, Swagger UI), le
+    rôle `admin` de son profil (`users_seed`) est exigé **en plus** du
+    claim : sans lui les CRUD répondent `403` (`error=insufficient_scope`) —
+    le scope du client ne suffit plus (issue #345). Un jeton machine
+    (`client_credentials`, `sub` = `client_id`) reste jugé sur le seul
+    claim, le M2M étant inchangé. `POST /register` gagne un mode
     `registration_initial_access_token_mode` : `static` (défaut, initial access
     tokens hachés), `jwt` (Bearer JWT + claim configurable) ou `disabled`.
     Les deux serveurs sont des **packages indépendants** guidés par `role`,
@@ -260,7 +266,10 @@ tests/             pytest unit + intégration (TestClient httpx)
     `swagger_ui_oauth2_redirect_url`, `swagger_ui_init_oauth`) : le schéma
     OAuth2 `oidc` est déclaré sur les CRUD d'administration
     (`components.securitySchemes` + `security`, rôles `admin` et `full`) et le
-    jeton obtenu porte le claim `scope=admin` exigé par les CRUD. La
+    jeton obtenu porte le claim `scope=admin` exigé par les CRUD. Le flow
+    suppose une session ouverte sur un compte **rôle `admin`**
+    (`alice@example.com` dans la démo) : un jeton émis à un compte sans ce
+    rôle reçoit un `403` des CRUD (issue #345). La
     configuration de démonstration déclare le client public
     `sample-swagger-client` (PKCE, aucun secret, redirect `/docs/oauth2-redirect`)
     et active la fonctionnalité — `PURIDENTITYSERVER_SWAGGER_UI_OAUTH2_ENABLED=false`

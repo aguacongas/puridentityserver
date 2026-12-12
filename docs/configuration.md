@@ -226,6 +226,11 @@ Le fichier contient actuellement :
   `management_jwt_audience`, `admin_required_claim`,
   `admin_required_claim_values`) — les CRUD sont protégés par défaut ; le client
   de démo `sample-admin-client` (scope `admin`) permet d'obtenir un jeton.
+  Un jeton émis à un **utilisateur** exige en plus le rôle `admin` de son
+  profil (`users_seed`) : sans lui les CRUD répondent `403`
+  (`error=insufficient_scope`), le scope du client ne suffisant plus
+  (issue #345) ; un jeton `client_credentials` (machine) n'est jugé que sur
+  le claim.
   `role` sélectionne le serveur monté : `protocol` →
   `puridentityprotocol.server:app` (OIDC/OAuth, lecture seule des resources),
   `admin` → `puridentityadmin.server:app` (CRUD seuls), `full` →
@@ -239,7 +244,9 @@ Le fichier contient actuellement :
   `swagger_ui_oauth2_redirect_url`, `swagger_ui_init_oauth`) : le bouton
   **Authorize** de `/docs` déclenche un flow authorization code + PKCE contre
   ce serveur, puis les CRUD s'appellent avec le jeton obtenu (claim
-  `admin_required_claim`) — activé ici avec le client public de démo
+  `admin_required_claim` **et** rôle `admin` du compte connecté — un compte
+  sans ce rôle reçoit un `403`, issue #345) — activé ici avec le client
+  public de démo
   `sample-swagger-client` (voir `PURIDENTITYSERVER_SWAGGER_UI_*` et
   `samples/swagger-docs-client/`) ;
 - la **Pushed Authorization Request** (`par_enabled`, `par_ttl_seconds`,

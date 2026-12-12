@@ -32,7 +32,11 @@ from puridentityserver.application.backchannel_authorize import (
     BackchannelAuthenticationUseCase,
     CibaApprovalUseCase,
 )
-from puridentityserver.application.claim_authorizer import BearerClaimAuthorizer, ClaimRule
+from puridentityserver.application.claim_authorizer import (
+    AdminRoleAuthorizer,
+    BearerClaimAuthorizer,
+    ClaimRule,
+)
 from puridentityserver.application.consent import ConsentUseCase
 from puridentityserver.application.device_authorize import (
     DeviceAuthorizationUseCase,
@@ -504,6 +508,9 @@ def _ssf_transmitter(
                 settings.admin_required_claim,
                 frozenset(settings.admin_required_claim_values),
             ),
+            # Rôle utilisateur exigé en plus du claim pour un jeton émis à un
+            # compte (issue #345) ; le jeton machine reste sur le claim.
+            role_authorizer=AdminRoleAuthorizer(stores.user),
         )
         if settings.admin_protected
         else None

@@ -3,7 +3,8 @@
 Ce sample montre l'**authentification OIDC de Swagger UI** : le bouton
 **Authorize** de `/docs` déclenche un vrai flow *authorization code + PKCE*
 contre PurIdentityServer, puis les CRUD d'administration s'appellent avec le
-jeton obtenu (claim `scope=admin` exigé par les CRUD).
+jeton obtenu (claim `scope=admin` exigé par les CRUD **et** rôle `admin` du
+compte connecté — un compte sans ce rôle reçoit un `403`, issue #345).
 
 Aucune connaissance préalable du projet n'est nécessaire : suivez les étapes.
 
@@ -14,7 +15,8 @@ Aucune connaissance préalable du projet n'est nécessaire : suivez les étapes.
   voir `config.toml`).
 - `smoke_test.py` : scénario automatique qui rejoue à la main le flow du
   bouton : schéma dans `openapi.json` → page `/docs` → page de retour OAuth2 →
-  `/authorize` (PKCE S256) → `/token` → CRUD 401 puis 200.
+  `POST /login` → `/authorize` (PKCE S256) → `/token` → CRUD 401 puis 200
+  pour `alice` (rôle `admin`), **403** pour `bob` (rôle `member`).
 
 ## Prérequis
 
@@ -29,17 +31,18 @@ Depuis la **racine du dépôt**, lancez le serveur par défaut (port 8000) :
 uv run python -m puridentityserver
 ```
 
-Ouvrez <http://127.0.0.1:8000/docs> puis :
-
-1. le bouton **Authorize** apparaît en haut à droite : les CRUD portent le
-   schéma OAuth2 `oidc` (vérifiable dans `GET /openapi.json` →
-   `components.securitySchemes.oidc`) ;
-2. cliquez **Authorize** : la fenêtre pré-remplit
+1. connectez-vous d'abord à <http://127.0.0.1:8000/login> avec
+   `alice@example.com` / `password` (comptes de démo de `config.toml`,
+   `alice` porte le rôle `admin`) ;
+2. ouvrez <http://127.0.0.1:8000/docs> : le bouton **Authorize** apparaît en
+   haut à droite — les CRUD portent le schéma OAuth2 `oidc` (vérifiable dans
+   `GET /openapi.json` → `components.securitySchemes.oidc`) ;
+3. cliquez **Authorize** : la fenêtre pré-remplit
    `Client ID = sample-swagger-client` avec les scopes `openid` et `admin` —
    validez (**Authorize**) ;
-3. le navigateur passe par `/docs/oauth2-redirect` puis revient sur `/docs` :
+4. le navigateur passe par `/docs/oauth2-redirect` puis revient sur `/docs` :
    le jeton est mémorisé (séries de points en haut de la fenêtre) ;
-4. dépliez `GET /identity-resources` → **Try it out** → **Execute** :
+5. dépliez `GET /identity-resources` → **Try it out** → **Execute** :
 
 ```text
 GET /identity-resources sans jeton -> HTTP 401
@@ -48,17 +51,34 @@ GET /identity-resources avec le jeton OIDC -> HTTP 200
 
 (« Logout » en haut de `/docs` efface le jeton mémorisé pour revoir le 401.)
 
-### Variante avec page de login
+### Variante `bob` : le scope ne suffit pas (issue #345)
 
-Par défaut `require_login = false` : le flow est auto-approuvé (subject vide).
-Pour un **vrai** login OIDC :
+Dans une fenêtre de navigation **privée**, connectez-vous à `/login` avec
+`bob@example.com` / `password` (rôle `member`), puis refaites le flow
+**Authorize** → **Execute** :
+
+```text
+GET /identity-resources avec le jeton OIDC -> HTTP 403 (error=insufficient_scope)
+```
+
+Le client porte bien le scope `admin`, mais le jeton est émis à un compte
+sans le rôle `admin` : les CRUD refusent. Un jeton machine
+(`client_credentials`, ex. [admin-api-client](../admin-api-client/README.md))
+n'a pas de rôle et reste admis sur le seul claim.
+
+### Sans exigence de session
+
+Par défaut `require_login = false` : `/authorize` ne redirige pas vers
+`/login` et le flow émet un jeton **sans sujet** — les CRUD répondent donc
+`403` (aucun profil à comparer). Pour forcer la page de connexion au sein du
+flow :
 
 ```sh
 PURIDENTITYSERVER_REQUIRE_LOGIN=true uv run python -m puridentityserver
 ```
 
-Lors du flow, la page `/login` s'affiche : connectez-vous avec
-`alice@example.com` / `password` (comptes de démo de `config.toml`).
+La page `/login` s'affiche alors pendant le flow : connectez-vous avec
+`alice@example.com` / `password`.
 
 ### Désactiver la fonctionnalité
 
@@ -78,12 +98,14 @@ Le test démarre un serveur dédié (port 8109, configuration générée) et
 vérifie :
 
 ```text
-  [1/6] /openapi.json : schéma oauth2 « oidc » déclaré sur les CRUD
-  [2/6] /docs : initOAuth(clientId=sample-swagger-client) + oauth2RedirectUrl
-  [3/6] /docs/oauth2-redirect : page de retour OAuth2 servie (200)
-  [4/6] /authorize : 302 vers /docs/oauth2-redirect avec code + state
-  [5/6] /token : authorization_code + PKCE échangé contre l'access token
-  [6/6] /api-resources : 401 sans jeton puis 200 avec le jeton (['management'])
+  [1/8] /openapi.json : schéma oauth2 « oidc » déclaré sur les CRUD
+  [2/8] /docs : initOAuth(clientId=sample-swagger-client) + oauth2RedirectUrl
+  [3/8] /docs/oauth2-redirect : page de retour OAuth2 servie (200)
+  [4/8] /login : session ouverte pour alice (rôle admin)
+  [5/8] /authorize : 302 vers /docs/oauth2-redirect avec code + state
+  [6/8] /token : authorization_code + PKCE échangé contre l'access token
+  [7/8] /api-resources : 401 sans jeton puis 200 avec alice (['management'])
+  [8/8] /api-resources : 403 pour bob (rôle member) malgré scope=admin
 === SCÉNARIO OK en ...s ===
 ```
 
@@ -96,15 +118,22 @@ Extrait de la configuration de démonstration (`config.toml`) :
 swagger_ui_oauth2_enabled = true
 swagger_ui_oauth2_redirect_url = "/docs/oauth2-redirect"
 swagger_ui_init_oauth = { clientId = "sample-swagger-client", scopes = ["openid", "admin"], usePkceWithAuthorizationCodeGrant = true }
+require_login = true            # le flow exige une session (jeton à un sujet)
 
 [[settings.clients_seed]]
 client_id = "sample-swagger-client"
 redirect_uris = ["http://127.0.0.1:8000/docs/oauth2-redirect"]
 scopes = "openid admin"
 client_type = "public"
+
+[settings.users_seed.alice]
+roles = ["admin", "member"]
+
+[settings.users_seed.bob]
+roles = ["member"]
 ```
 
-Trois points importants :
+Quatre points importants :
 
 - l'**ApiResource `management`** (scope `admin`) doit être déclarée : c'est
   elle qui rend le scope `admin` émissible, donc présent dans le claim
@@ -112,7 +141,10 @@ Trois points importants :
 - le client est **public** : le PKCE est obligatoire côté serveur, d'où
   `usePkceWithAuthorizationCodeGrant = true` côté Swagger ;
 - `swagger_ui_oauth2_redirect_url` doit figurer dans les `redirect_uris` du
-  client (le navigateur l'utilise comme `window.location.origin` + chemin).
+  client (le navigateur l'utilise comme `window.location.origin` + chemin) ;
+- le **rôle `admin` du compte** (`users_seed`) est exigé en plus du claim
+  pour un jeton émis à un utilisateur (issue #345) : `alice` passe, `bob` et
+  un sujet sans profil reçoivent `403`.
 
 ## Références
 
@@ -120,4 +152,5 @@ Trois points importants :
   `swagger_ui_init_oauth`, `docs_enabled` :
   [docs/configuration.md](../../docs/configuration.md).
 - Protection des CRUD : `admin_required_claim` / `admin_required_claim_values`
-  et échantillon [admin-api-client](../admin-api-client/README.md).
+  et rôle utilisateur `admin` (issue #345), échantillon
+  [admin-api-client](../admin-api-client/README.md).
