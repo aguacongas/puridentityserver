@@ -154,7 +154,11 @@ curl -s -X POST http://127.0.0.1:8000/admin/ssf/events \
 
 - Protégé par le claim d'administration configuré
   (`admin_required_claim`, défaut : `scope` contenant `admin`) — le
-  route n'est **monté que** si l'auteur est fourni, sinon `404`.
+  route n'est **monté que** si l'auteur est fourni, sinon `404`. Un jeton
+  émis à un **utilisateur** doit en plus porter le rôle `admin` de son
+  profil (issue #345) : sans lui la route répond `403`
+  (`error=insufficient_scope`) ; un jeton machine (`client_credentials`)
+  n'est jugé que sur le claim.
 - `credential-change` exécute une **vraie rotation des clés de
   signature** (OIDC Core 1.0 §10.1) puis émet l'événement : le signal
   décrit un changement survenu, pas une notification vide.

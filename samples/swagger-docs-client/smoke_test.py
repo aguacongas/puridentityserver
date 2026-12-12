@@ -8,11 +8,14 @@ que le bouton **Authorize** déclenche dans le navigateur :
    + PKCE) et le référence sur les CRUD ;
 2. ``GET /docs`` rend Swagger UI configuré (``initOAuth`` + redirect) ;
 3. ``GET /docs/oauth2-redirect`` sert la page de retour OAuth2 de Swagger ;
-4. ``GET /authorize`` (PKCE S256, ``scope=openid admin``) redirige vers cette
-   page avec un ``code`` ;
-5. ``POST /token`` échange le code contre l'access token ;
-6. ``GET /api-resources`` refuse le appel sans jeton (401) puis l'accepte avec
-   ce jeton portant le claim ``scope=admin`` (200).
+4. ``POST /login`` ouvre la session d'``alice`` (rôle ``admin``) ;
+5. ``GET /authorize`` (PKCE S256, ``scope=openid admin``) redirige vers la
+   page de retour avec un ``code`` ;
+6. ``POST /token`` échange le code contre l'access token ;
+7. ``GET /api-resources`` refuse l'appel sans jeton (401) puis l'accepte avec
+   ce jeton portant le claim ``scope=admin`` (200) ;
+8. même flow avec ``bob`` (rôle ``member``) : le jeton est valide mais les
+   CRUD répondent **403** — le scope du client ne suffit plus (issue #345).
 
 Usage (depuis n'importe où dans le dépôt) :
 
@@ -55,6 +58,14 @@ _CLIENTS = (
 
 _API_RESOURCES = ({"name": "management", "display_name": "API de gestion", "scopes": ["admin"]},)
 
+#: Comptes de démonstration : ``alice`` admin, ``bob`` member (issue #345).
+_USERS = {
+    "alice": {"email": "alice@example.com", "password": "password"},
+    "bob": {"email": "bob@example.com", "password": "password"},
+}
+
+_USERS_SEED = {"alice": {"roles": ["admin"]}, "bob": {"roles": ["member"]}}
+
 _EXTRA_SETTINGS = {
     "swagger_ui_oauth2_enabled": True,
     "swagger_ui_init_oauth": {
@@ -62,6 +73,9 @@ _EXTRA_SETTINGS = {
         "scopes": ["openid", "admin"],
         "usePkceWithAuthorizationCodeGrant": True,
     },
+    # Le flow exige une session : un jeton émis à un compte sans rôle `admin`
+    # est refusé par les CRUD (403, issue #345).
+    "require_login": True,
 }
 
 _HTTP_TIMEOUT = 10
@@ -74,10 +88,63 @@ def _code_challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
+def _login(http: httpx.Client, email: str) -> None:
+    """Ouvre la session de navigateur pour ``email`` (cookie posé)."""
+    response = http.post(
+        f"{SERVER_URL}/login",
+        data={"username": email, "password": "password", "next": "/"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 302, response.text
+
+
+def _authorize(http: httpx.Client) -> str:
+    """Déclenche le flow authorization code + PKCE et retourne le ``code``."""
+    authorize = http.get(
+        f"{SERVER_URL}/authorize",
+        params={
+            "response_type": "code",
+            "client_id": CLIENT_ID,
+            "redirect_uri": REDIRECT_URI,
+            "scope": SCOPE,
+            "state": _STATE,
+            "code_challenge": _code_challenge(_CODE_VERIFIER),
+            "code_challenge_method": "S256",
+        },
+        follow_redirects=False,
+    )
+    assert authorize.status_code == 302, authorize.text
+    location = authorize.headers["location"]
+    query = parse_qs(urlparse(location).query)
+    code = query.get("code", [""])[0]
+    assert location.startswith(REDIRECT_URI), location
+    assert code and query["state"] == [_STATE], query
+    return code
+
+
+def _exchange(http: httpx.Client, code: str) -> str:
+    """Échange le ``code`` contre l'access token du flow."""
+    token = http.post(
+        f"{SERVER_URL}/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": CLIENT_ID,
+            "code": code,
+            "redirect_uri": REDIRECT_URI,
+            "code_verifier": _CODE_VERIFIER,
+        },
+    )
+    assert token.status_code == 200, token.text
+    return str(token.json()["access_token"])
+
+
 def _run_scenario() -> None:
-    """Joue le flow OIDC de Swagger UI de bout en bout."""
-    with httpx.Client(timeout=_HTTP_TIMEOUT) as http:
-        schema = http.get(f"{SERVER_URL}/openapi.json").json()
+    """Joue le flow OIDC de Swagger UI de bout en bout (alice admin, bob member)."""
+    with (
+        httpx.Client(timeout=_HTTP_TIMEOUT) as alice,
+        httpx.Client(timeout=_HTTP_TIMEOUT) as member,
+    ):
+        schema = alice.get(f"{SERVER_URL}/openapi.json").json()
         scheme = schema["components"]["securitySchemes"]["oidc"]
         assert scheme["type"] == "oauth2", scheme
         flow = scheme["flows"]["authorizationCode"]
@@ -86,62 +153,46 @@ def _run_scenario() -> None:
         assert schema["paths"]["/api-resources"]["get"]["security"] == [
             {"oidc": ["openid", "admin"]}
         ]
-        print("  [1/6] /openapi.json : schéma oauth2 « oidc » déclaré sur les CRUD")
+        print("  [1/8] /openapi.json : schéma oauth2 « oidc » déclaré sur les CRUD")
 
-        html = http.get(f"{SERVER_URL}/docs").text
+        html = alice.get(f"{SERVER_URL}/docs").text
         assert "ui.initOAuth(" in html, "initOAuth absent de /docs"
         assert f'"clientId": "{CLIENT_ID}"' in html, "clientId absent de /docs"
         assert "oauth2RedirectUrl: window.location.origin" in html
-        print(f"  [2/6] /docs : initOAuth(clientId={CLIENT_ID}) + oauth2RedirectUrl")
+        print(f"  [2/8] /docs : initOAuth(clientId={CLIENT_ID}) + oauth2RedirectUrl")
 
-        page = http.get(REDIRECT_URI)
+        page = alice.get(REDIRECT_URI)
         assert page.status_code == 200, page.text
-        print("  [3/6] /docs/oauth2-redirect : page de retour OAuth2 servie (200)")
+        print("  [3/8] /docs/oauth2-redirect : page de retour OAuth2 servie (200)")
 
-        authorize = http.get(
-            f"{SERVER_URL}/authorize",
-            params={
-                "response_type": "code",
-                "client_id": CLIENT_ID,
-                "redirect_uri": REDIRECT_URI,
-                "scope": SCOPE,
-                "state": _STATE,
-                "code_challenge": _code_challenge(_CODE_VERIFIER),
-                "code_challenge_method": "S256",
-            },
-            follow_redirects=False,
-        )
-        assert authorize.status_code == 302, authorize.text
-        location = authorize.headers["location"]
-        query = parse_qs(urlparse(location).query)
-        code = query.get("code", [""])[0]
-        assert location.startswith(REDIRECT_URI), location
-        assert code and query["state"] == [_STATE], query
-        print("  [4/6] /authorize : 302 vers /docs/oauth2-redirect avec code + state")
+        _login(alice, "alice@example.com")
+        print("  [4/8] /login : session ouverte pour alice (rôle admin)")
 
-        token = http.post(
-            f"{SERVER_URL}/token",
-            data={
-                "grant_type": "authorization_code",
-                "client_id": CLIENT_ID,
-                "code": code,
-                "redirect_uri": REDIRECT_URI,
-                "code_verifier": _CODE_VERIFIER,
-            },
-        )
-        assert token.status_code == 200, token.text
-        access_token = token.json()["access_token"]
-        print("  [5/6] /token : authorization_code + PKCE échangé contre l'access token")
+        code = _authorize(alice)
+        print("  [5/8] /authorize : 302 vers /docs/oauth2-redirect avec code + state")
 
-        response = http.get(f"{SERVER_URL}/api-resources")
-        assert response.status_code == 401, response.text
-        granted = http.get(
+        access_token = _exchange(alice, code)
+        print("  [6/8] /token : authorization_code + PKCE échangé contre l'access token")
+
+        without_token = alice.get(f"{SERVER_URL}/api-resources")
+        assert without_token.status_code == 401, without_token.text
+        granted = alice.get(
             f"{SERVER_URL}/api-resources",
             headers={"Authorization": f"Bearer {access_token}"},
         )
         assert granted.status_code == 200, granted.text
         names = [resource["name"] for resource in granted.json()]
-        print(f"  [6/6] /api-resources : 401 sans jeton puis 200 avec le jeton ({names})")
+        print(f"  [7/8] /api-resources : 401 sans jeton puis 200 avec alice ({names})")
+
+        _login(member, "bob@example.com")
+        member_token = _exchange(member, _authorize(member))
+        denied = member.get(
+            f"{SERVER_URL}/api-resources",
+            headers={"Authorization": f"Bearer {member_token}"},
+        )
+        assert denied.status_code == 403, denied.text
+        assert denied.headers["www-authenticate"] == 'Bearer error="insufficient_scope"'
+        print("  [8/8] /api-resources : 403 pour bob (rôle member) malgré scope=admin")
     print()
 
 
@@ -153,6 +204,8 @@ def main() -> None:
         run_server(
             port=SERVER_PORT,
             clients=_CLIENTS,
+            users=_USERS,
+            users_seed=_USERS_SEED,
             api_resources=_API_RESOURCES,
             extra_settings=_EXTRA_SETTINGS,
         ) as _url,

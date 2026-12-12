@@ -2,18 +2,22 @@
 
 Fournit l'extraction du jeton ``Authorization: Bearer`` et une fabrique de
 dépendance FastAPI qui exige un jeton valide portant le claim configuré
-(401 avec ``WWW-Authenticate: Bearer`` sinon), plus la dépendance qui déclare
-le schéma OAuth2 de Swagger UI (bouton « Authorize » de ``/docs``).
+(401 avec ``WWW-Authenticate: Bearer`` sinon), plus le refus **403**
+(``error="insufficient_scope"``) quand le jeton est conforme mais émis à
+un utilisateur sans le rôle d'administration (issue #345). Fournit aussi
+la dépendance qui déclare le schéma OAuth2 de Swagger UI (bouton
+« Authorize » de ``/docs``).
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from typing import NoReturn
 
 from fastapi import Depends, HTTPException, Request, Security, params, status
 from fastapi.security import OAuth2AuthorizationCodeBearer
 
-from puridentityserver.application.claim_authorizer import BearerClaimAuthorizer
+from puridentityserver.application.claim_authorizer import AccessDecision, BearerClaimAuthorizer
 from puridentityserver.infrastructure.settings import Settings
 
 # Nom du schéma OAuth2 publié dans `components.securitySchemes` du document OpenAPI.
@@ -25,6 +29,24 @@ def bearer_token(request: Request) -> str:
     authorization = request.headers.get("authorization", "")
     scheme, _, token = authorization.partition(" ")
     return token.strip() if scheme.lower() == "bearer" else ""
+
+
+def _raise_unauthorised() -> NoReturn:
+    """Lève le refus 401 (jeton absent ou non conforme à la règle de claim)."""
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        headers={"WWW-Authenticate": "Bearer"},
+        detail="invalid_token",
+    )
+
+
+def _raise_forbidden() -> NoReturn:
+    """Lève le refus 403 (jeton valide mais rôle d'administration absent, RFC 6750 §3.1)."""
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        headers={"WWW-Authenticate": 'Bearer error="insufficient_scope"'},
+        detail="insufficient_scope",
+    )
 
 
 def split_authorization(authorization: str | None) -> tuple[str, str | None]:
@@ -48,17 +70,24 @@ def split_authorization(authorization: str | None) -> tuple[str, str | None]:
 def bearer_authorization_dependency(
     authorizer: BearerClaimAuthorizer,
 ) -> Callable[[Request], Awaitable[None]]:
-    """Construit une dépendance FastAPI exigeant un JWT au claim attendu."""
+    """Construit une dépendance FastAPI exigeant un JWT au claim attendu.
+
+    Un jeton invalide ou sans le claim attendu vaut 401 ; un jeton
+    conforme mais émis à un utilisateur sans le rôle d'administration
+    vaut 403 (issue #345).
+    """
 
     async def dependency(request: Request) -> None:
-        """Rejette la requête (401) si le jeton est absent ou non autorisé."""
+        """Rejette la requête (401/403) si le jeton est absent ou non autorisé."""
         token = bearer_token(request)
-        if not token or not await authorizer.authorise(token):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                headers={"WWW-Authenticate": "Bearer"},
-                detail="invalid_token",
-            )
+        if not token:
+            _raise_unauthorised()
+        decision = await authorizer.check(token)
+        if decision is AccessDecision.FORBIDDEN:
+            _raise_forbidden()
+        # Repli fail-closed : toute décision inconnue vaut 401.
+        if decision is not AccessDecision.AUTHORISED:
+            _raise_unauthorised()
 
     return dependency
 

@@ -300,6 +300,10 @@ subject_pairwise_seed = "change-me-subject-seed-dev-only"
 #   CRUD. `scope` est interprété comme une appartenance (chaîne espacée) ; les
 #   autres claims par égalité. Une liste vide DÉSACTIVE la protection (dérogation
 #   à réserver aux tests / usages mono-utilisateur).
+#   Un jeton émis à un **utilisateur** doit en plus porter le rôle `admin` de
+#   son profil (`users_seed`) : le scope du client ne suffit plus, les CRUD
+#   répondent 403 (`error=insufficient_scope`) sinon. Un jeton machine
+#   (`client_credentials`, `sub` = `client_id`) n'est jugé que sur le claim.
 # Surchargeables via `PURIDENTITYSERVER_ROLE`, `PURIDENTITYSERVER_MANAGEMENT_JWT_ISSUER`,
 # `PURIDENTITYSERVER_MANAGEMENT_JWT_JWKS_URL`, `PURIDENTITYSERVER_MANAGEMENT_JWT_AUDIENCE`,
 # `PURIDENTITYSERVER_ADMIN_REQUIRED_CLAIM`, `PURIDENTITYSERVER_ADMIN_REQUIRED_CLAIM_VALUES`

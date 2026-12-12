@@ -20,7 +20,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from puridentityserver.application.api_resource import ApiResourceUseCase
-from puridentityserver.application.claim_authorizer import BearerClaimAuthorizer, ClaimRule
+from puridentityserver.application.claim_authorizer import (
+    AdminRoleAuthorizer,
+    BearerClaimAuthorizer,
+    ClaimRule,
+)
 from puridentityserver.application.identity_resource import IdentityResourceUseCase
 from puridentityserver.application.jwks import JWKSetConfig, JWKSetUseCase
 from puridentityserver.application.openid20_migration import OpenID20MigrationUseCase
@@ -65,6 +69,9 @@ class AdminDependencies:
                     settings.admin_required_claim,
                     frozenset(settings.admin_required_claim_values),
                 ),
+                # Rôle utilisateur exigé en plus du claim pour un jeton émis à
+                # un compte (issue #345) ; le jeton machine reste sur le claim.
+                role_authorizer=AdminRoleAuthorizer(stores.user),
             )
             if settings.admin_protected
             else None

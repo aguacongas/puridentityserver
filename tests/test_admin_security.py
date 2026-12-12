@@ -9,9 +9,12 @@
 """
 
 import asyncio
+import base64
+import hashlib
 import json
 from collections.abc import Awaitable
 from typing import TypeVar
+from urllib.parse import parse_qs, unquote, urlparse
 
 import jwt as pyjwt
 import pytest
@@ -21,7 +24,13 @@ from fastapi.testclient import TestClient
 from jwt import PyJWK
 from jwt.algorithms import RSAAlgorithm
 
-from puridentityserver.application.claim_authorizer import BearerClaimAuthorizer, ClaimRule
+from puridentityserver.application.claim_authorizer import (
+    AccessDecision,
+    AdminRoleAuthorizer,
+    BearerClaimAuthorizer,
+    ClaimRule,
+)
+from puridentityserver.domain.userinfo import UserClaims
 from puridentityserver.infrastructure import bearer as bearer_module
 from puridentityserver.infrastructure.bearer import (
     JwksBearerVerifier,
@@ -61,6 +70,27 @@ _REGISTRATION = {
     "redirect_uris": ["https://app.example/callback"],
     "scope": "openid profile email",
 }
+
+# Client de flow utilisateur porteur du scope `admin` (scénario de l'audit #345).
+_USER_CLIENT = {
+    "client_id": "swagger-app",
+    "client_secret": "swagger-secret",
+    "redirect_uris": ["https://app.example/callback"],
+    "scopes": "openid admin",
+    "grant_types": ["authorization_code"],
+    "client_type": "confidential",
+}
+
+# Comptes de connexion du flow utilisateur (alice = rôle admin, bob = member).
+_IDENTITY_SEED = {
+    "alice": {"email": "alice@example.com", "password": "password"},
+    "bob": {"email": "bob@example.com", "password": "password"},
+}
+
+_PROFILES = {"alice": {"roles": ["admin"]}, "bob": {"roles": ["member"]}}
+
+# Conforme à la politique de mots de passe par défaut (12+ caractères, classes).
+_STRONG_PASSWORD = "Motdepasse123!"
 
 
 def run(awaitable: Awaitable[_T]) -> _T:
@@ -106,6 +136,70 @@ def _access_token(
     )
     assert response.status_code == 200, response.text
     return response.json()["access_token"]
+
+
+def _code_challenge(verifier: str) -> str:
+    """Calcule le ``code_challenge`` S256 (RFC 7636 §4.2) du ``verifier``."""
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def _full_app() -> FastAPI:
+    """Application complète (protocole + administration) du flow utilisateur.
+
+    Les comptes ``alice``/``bob`` sont seedés avec leurs profils de rôles et
+    le client ``swagger-app`` porte le scope ``admin`` en authorization code.
+    """
+    return _app(
+        clients_seed=(_ADMIN_CLIENT, _PLAIN_CLIENT, _USER_CLIENT),
+        identity_seed_users=_IDENTITY_SEED,
+        users_seed=_PROFILES,
+        require_login=True,
+    )
+
+
+def _login(client: TestClient, email: str) -> None:
+    """Ouvre une session de navigateur pour ``email`` (cookie de session posé)."""
+    response = client.post(
+        "/login",
+        data={"username": email, "password": "password", "next": "/"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 302, response.text
+
+
+def _user_access_token(client: TestClient, email: str) -> str:
+    """Émet un access token ``authorization_code`` (PKCE) pour le compte ``email``."""
+    _login(client, email)
+    verifier = "puridentity-code-verifier-0123456789abcdefghijklmnopqrstuv"
+    authorize = client.get(
+        "/authorize",
+        params={
+            "response_type": "code",
+            "client_id": "swagger-app",
+            "redirect_uri": "https://app.example/callback",
+            "scope": "openid admin",
+            "state": "state-admin",
+            "code_challenge": _code_challenge(verifier),
+            "code_challenge_method": "S256",
+        },
+        follow_redirects=False,
+    )
+    assert authorize.status_code == 302, authorize.text
+    code = parse_qs(urlparse(authorize.headers["location"]).query)["code"][0]
+    exchange = client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": "swagger-app",
+            "client_secret": "swagger-secret",
+            "code": code,
+            "redirect_uri": "https://app.example/callback",
+            "code_verifier": verifier,
+        },
+    )
+    assert exchange.status_code == 200, exchange.text
+    return str(exchange.json()["access_token"])
 
 
 class _FakeVerifier:
@@ -417,3 +511,191 @@ class TestRegistrationAuthorizationModes:
             response = client.post("/register", json=_REGISTRATION)
 
         assert response.status_code == 201
+
+
+class _FakeUsers:
+    """Lecteur de profils factice (port ``UserReader``)."""
+
+    def __init__(self, profiles: dict[str, UserClaims]) -> None:
+        self._profiles = profiles
+
+    async def find_by_subject(self, subject: str) -> UserClaims | None:
+        """Retourne le profil seedé pour ``subject``, ou ``None``."""
+        return self._profiles.get(subject)
+
+
+class TestAdminRoleAuthorizer:
+    """Couvre le contrôle de rôle utilisateur des routes d'administration (issue #345)."""
+
+    def test_machine_token_is_admitted_on_claim_only(self) -> None:
+        """Un jeton ``client_credentials`` (``sub`` = ``client_id``) n'a pas de rôle."""
+        authorizer = AdminRoleAuthorizer(_FakeUsers({}))
+
+        assert run(authorizer.allows({"sub": "admin-app", "client_id": "admin-app"})) is True
+
+    def test_user_token_with_admin_role_is_admitted(self) -> None:
+        users = _FakeUsers(
+            {"uuid-alice": UserClaims(subject="uuid-alice", claims={"roles": ["admin"]})}
+        )
+        authorizer = AdminRoleAuthorizer(users)
+
+        assert run(authorizer.allows({"sub": "uuid-alice", "client_id": "swagger-app"})) is True
+
+    def test_user_token_with_member_role_is_refused(self) -> None:
+        users = _FakeUsers(
+            {"uuid-bob": UserClaims(subject="uuid-bob", claims={"roles": ["member"]})}
+        )
+        authorizer = AdminRoleAuthorizer(users)
+
+        assert run(authorizer.allows({"sub": "uuid-bob", "client_id": "swagger-app"})) is False
+
+    def test_user_token_without_local_profile_is_refused(self) -> None:
+        """Un sujet sans profil local (compte fraîchement créé) est refusé."""
+        authorizer = AdminRoleAuthorizer(_FakeUsers({}))
+
+        assert run(authorizer.allows({"sub": "uuid-ghost", "client_id": "swagger-app"})) is False
+
+    def test_token_without_subject_is_refused(self) -> None:
+        authorizer = AdminRoleAuthorizer(_FakeUsers({}))
+
+        assert run(authorizer.allows({"client_id": "swagger-app"})) is False
+
+    def test_roles_as_plain_string_are_refused(self) -> None:
+        """Le rôle doit être une liste de valeurs : une chaîne brute est refusée."""
+        users = _FakeUsers({"u": UserClaims(subject="u", claims={"roles": "admin"})})
+        authorizer = AdminRoleAuthorizer(users)
+
+        assert run(authorizer.allows({"sub": "u", "client_id": "app"})) is False
+
+    def test_check_reports_forbidden_for_member(self) -> None:
+        users = _FakeUsers({"u": UserClaims(subject="u", claims={"roles": ["member"]})})
+        authorizer = BearerClaimAuthorizer(
+            _FakeVerifier({"sub": "u", "client_id": "app", "scope": "admin"}),
+            ClaimRule("scope", frozenset({"admin"})),
+            role_authorizer=AdminRoleAuthorizer(users),
+        )
+
+        assert run(authorizer.check("jeton")) is AccessDecision.FORBIDDEN
+
+    def test_check_reports_authorised_for_machine_token(self) -> None:
+        authorizer = BearerClaimAuthorizer(
+            _FakeVerifier({"sub": "app", "client_id": "app", "scope": "admin"}),
+            ClaimRule("scope", frozenset({"admin"})),
+            role_authorizer=AdminRoleAuthorizer(_FakeUsers({})),
+        )
+
+        assert run(authorizer.check("jeton")) is AccessDecision.AUTHORISED
+
+    def test_check_keeps_unauthorised_without_claim(self) -> None:
+        """Le claim reste la première porte : sans lui, pas de 403 mais un 401."""
+        authorizer = BearerClaimAuthorizer(
+            _FakeVerifier({"sub": "u", "client_id": "app"}),
+            ClaimRule("scope", frozenset({"admin"})),
+            role_authorizer=AdminRoleAuthorizer(_FakeUsers({})),
+        )
+
+        assert run(authorizer.check("jeton")) is AccessDecision.UNAUTHORISED
+
+    def test_check_without_role_authorizer_stays_claim_only(self) -> None:
+        """L'autorisation de registration (mode ``jwt``) ignore les rôles."""
+        authorizer = BearerClaimAuthorizer(
+            _FakeVerifier({"sub": "u", "scope": "admin"}),
+            ClaimRule("scope", frozenset({"admin"})),
+        )
+
+        assert run(authorizer.check("jeton")) is AccessDecision.AUTHORISED
+
+
+class TestUserRoleOnAdminRoutes:
+    """Couvre les CRUD admin face à un jeton émis à un utilisateur (issue #345)."""
+
+    def test_member_user_is_forbidden(self) -> None:
+        """Le scope ``admin`` du client ne suffit plus : bob (member) reçoit un 403."""
+        with TestClient(_full_app()) as client:
+            token = _user_access_token(client, "bob@example.com")
+            listed = client.get("/api-resources", headers={"authorization": f"Bearer {token}"})
+            created = client.post(
+                "/api-resources",
+                json={"name": "by-bob", "scopes": ["api.read"]},
+                headers={"authorization": f"Bearer {token}"},
+            )
+
+        assert listed.status_code == 403
+        assert listed.headers["www-authenticate"] == 'Bearer error="insufficient_scope"'
+        assert created.status_code == 403
+
+    def test_admin_user_is_authorised(self) -> None:
+        """Alice (rôle ``admin``) conserve l'accès complet aux CRUD."""
+        with TestClient(_full_app()) as client:
+            token = _user_access_token(client, "alice@example.com")
+            listed = client.get("/api-resources", headers={"authorization": f"Bearer {token}"})
+            created = client.post(
+                "/api-resources",
+                json={"name": "by-alice", "scopes": ["api.read"]},
+                headers={"authorization": f"Bearer {token}"},
+            )
+
+        assert listed.status_code == 200
+        assert created.status_code == 201
+
+    def test_machine_token_is_unaffected(self) -> None:
+        """Le jeton ``client_credentials`` (M2M) ne subit pas le contrôle de rôle."""
+        with TestClient(_full_app()) as client:
+            token = _access_token(client)
+            listed = client.get("/api-resources", headers={"authorization": f"Bearer {token}"})
+
+        assert listed.status_code == 200
+
+    def test_fresh_signup_is_forbidden(self) -> None:
+        """Un compte créé par ``prompt=create`` n'a aucun rôle : 403 (issue #345)."""
+        verifier = "puridentity-code-verifier-0123456789abcdefghijklmnopqrstuv"
+        with TestClient(_full_app()) as client:
+            start = client.get(
+                "/authorize",
+                params={
+                    "response_type": "code",
+                    "client_id": "swagger-app",
+                    "redirect_uri": "https://app.example/callback",
+                    "scope": "openid admin",
+                    "state": "state-create",
+                    "prompt": "create",
+                    "code_challenge": _code_challenge(verifier),
+                    "code_challenge_method": "S256",
+                },
+                follow_redirects=False,
+            )
+            assert start.status_code == 302, start.text
+            next_target = unquote(parse_qs(urlparse(start.headers["location"]).query)["next"][0])
+            signup = client.post(
+                "/signup",
+                data={
+                    "email": "inscrit-345@example.com",
+                    "password": _STRONG_PASSWORD,
+                    "next": next_target,
+                },
+                follow_redirects=False,
+            )
+            assert signup.status_code == 302, signup.text
+            parsed = urlparse(next_target)
+            replayed = client.get(f"{parsed.path}?{parsed.query}", follow_redirects=False)
+            assert replayed.status_code == 302, replayed.text
+            code = parse_qs(urlparse(replayed.headers["location"]).query)["code"][0]
+            exchange = client.post(
+                "/token",
+                data={
+                    "grant_type": "authorization_code",
+                    "client_id": "swagger-app",
+                    "client_secret": "swagger-secret",
+                    "code": code,
+                    "redirect_uri": "https://app.example/callback",
+                    "code_verifier": verifier,
+                },
+            )
+            assert exchange.status_code == 200, exchange.text
+            token = str(exchange.json()["access_token"])
+
+            response = client.get("/api-resources", headers={"authorization": f"Bearer {token}"})
+
+        # Le claim `admin` est présent (le 403 prouve le contrôle de rôle, pas un 401).
+        assert response.status_code == 403
+        assert response.headers["www-authenticate"] == 'Bearer error="insufficient_scope"'

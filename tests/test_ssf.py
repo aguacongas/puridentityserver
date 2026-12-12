@@ -160,6 +160,50 @@ def _token_for(
     return str(response.json()["access_token"])
 
 
+def _user_access_token(client: TestClient, email: str, scope: str) -> str:
+    """Émet un access token ``authorization_code`` (PKCE) pour un compte connecté."""
+    login = client.post(
+        "/login",
+        data={"username": email, "password": "password", "next": "/"},
+        follow_redirects=False,
+    )
+    assert login.status_code == 302, login.text
+    verifier = "puridentity-code-verifier-0123456789abcdefghijklmnopqrstuv"
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+        .rstrip(b"=")
+        .decode("ascii")
+    )
+    authorize = client.get(
+        "/authorize",
+        params={
+            "response_type": "code",
+            "client_id": "ssf-app",
+            "redirect_uri": "https://app.example/callback",
+            "scope": scope,
+            "state": "state-admin",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        },
+        follow_redirects=False,
+    )
+    assert authorize.status_code == 302, authorize.text
+    code = parse_qs(urlparse(authorize.headers["location"]).query)["code"][0]
+    exchange = client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": "ssf-app",
+            "client_secret": "ssf-secret",
+            "code": code,
+            "redirect_uri": "https://app.example/callback",
+            "code_verifier": verifier,
+        },
+    )
+    assert exchange.status_code == 200, exchange.text
+    return str(exchange.json()["access_token"])
+
+
 def _create_stream(
     client: TestClient,
     token: str,
@@ -1483,6 +1527,24 @@ class TestSsfRoutes:
         assert without_scope.status_code == 401
         assert without_scope.headers["WWW-Authenticate"] == "Bearer"
         assert without_token.status_code == 401
+
+    def test_admin_endpoint_refuses_user_without_admin_role(self) -> None:
+        """Un jeton émis à un utilisateur sans rôle ``admin`` reçoit un 403 (issue #345)."""
+        settings = _settings(
+            require_login=True,
+            identity_seed_users={"bob": {"email": "bob@example.com", "password": "password"}},
+            users_seed={"bob": {"roles": ["member"]}},
+        )
+        with TestClient(create_app(settings)) as client:
+            token = _user_access_token(client, "bob@example.com", "openid admin")
+            response = client.post(
+                "/admin/ssf/events",
+                json={"event": "credential-change", "sub": "u"},
+                headers=_auth(token),
+            )
+
+        assert response.status_code == 403
+        assert response.headers["WWW-Authenticate"] == 'Bearer error="insufficient_scope"'
 
     def test_admin_endpoint_emits_credential_change(self) -> None:
         with _app() as client:
