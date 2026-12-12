@@ -526,6 +526,9 @@ class TestUserInfoHonorsAccessTokenClaims:
         distinct, pas au filtrage des claims.
         """
         tm = _token_manager()
+        additional: dict[str, object] = {"client_id": "web-app"}
+        if claims_parameter is not None:
+            additional["claims"] = claims_parameter
         token = run(
             tm.create_access_token(
                 algorithm=JWTAlgorithm.RS256,
@@ -535,9 +538,7 @@ class TestUserInfoHonorsAccessTokenClaims:
                 expires_at=9999999999,
                 issued_at=1000000000,
                 scopes=frozenset({Scope.OPENID}),
-                additional_claims=(
-                    {"claims": claims_parameter} if claims_parameter is not None else None
-                ),
+                additional_claims=additional,
             )
         )
         usecase = UserInfoUseCase(

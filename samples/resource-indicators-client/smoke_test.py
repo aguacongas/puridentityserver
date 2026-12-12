@@ -5,8 +5,12 @@ Smoke test du sample ``resource-indicators-client``.
 Lance un serveur PurIdentityServer en sous-processus avec une configuration
 **spécifique à ce test** (générée par ``smoke_common.py`` : port 8119, deux
 ApiResources ``sample-api`` / ``sample-other`` portant un ``indicator``, le
-client confidentiel ``sample-ri-client`` et
-``protected_resource_enabled = true``), puis joue le scénario :
+client confidentiel ``sample-ri-client``,
+``protected_resource_enabled = true`` et
+``protected_resource_expected_audiences = [<RESOURCE_A>]`` — liste explicite
+qui prime sur la liste par défaut, épinglant l'audience attendue par le
+resource server intégré sur l'indicator de ``sample-api``), puis joue le
+scénario en 11 étapes :
 
 1. le discovery annonce les endpoints d'autorisation et de jetons ;
 2. ``GET /authorize`` avec ``resource`` = URI enregistrée -> ``302`` code,
@@ -27,7 +31,11 @@ client confidentiel ``sample-ri-client`` et
 9. sans jeton / jeton invalide / transport en query string -> ``401`` avec
    challenge ``WWW-Authenticate`` (RFC 6750 §2-§3) ;
 10. ``x-fapi-interaction-id`` absente côté client -> ``uuid4`` généré en
-    réponse (la suite l'exige même sans émission côté client).
+    réponse (la suite l'exige même sans émission côté client) ;
+11. jeton émis pour ``resource=<RESOURCE_B>`` (``aud = RESOURCE_B``,
+    audience étrangère à ``protected_resource_expected_audiences`` épinglé
+    sur ``RESOURCE_A``) -> ``GET /protected-resource`` -> ``401``
+    ``invalid_token`` (validation d'audience RFC 9068 §4, issue #342).
 
 Les sous-processus sont terminés dans tous les cas (``finally``) et un
 garde-fou borne la durée totale.
@@ -166,7 +174,7 @@ def _run_scenario() -> None:
         metadata = http.get(f"{SERVER_URL}/.well-known/openid-configuration").json()
         assert "authorization_endpoint" in metadata, metadata
         assert "token_endpoint" in metadata, metadata
-        print("  [1/10] discovery OK (authorization_endpoint / token_endpoint)")
+        print("  [1/11] discovery OK (authorization_endpoint / token_endpoint)")
 
         auth = _authorize(http, resource=RESOURCE_A)
         response = _exchange(http, _code_of(auth))
@@ -176,22 +184,22 @@ def _run_scenario() -> None:
         refresh_token = str(body["refresh_token"])
         claims = _friendly(token)
         assert claims["aud"] == RESOURCE_A, claims
-        print(f"  [2/10] resource enregistrée -> code échangé, aud={claims['aud']!r} OK")
+        print(f"  [2/11] resource enregistrée -> code échangé, aud={claims['aud']!r} OK")
 
         auth = _authorize(http)
         response = _exchange(http, _code_of(auth))
         assert response.status_code == 200, response.text
         claims = _friendly(str(response.json()["access_token"]))
         assert claims["aud"] == CLIENT_ID, claims
-        print(f"  [3/10] sans resource -> aud={claims['aud']!r} (client_id, historique) OK")
+        print(f"  [3/11] sans resource -> aud={claims['aud']!r} (client_id, historique) OK")
 
         response = _authorize(http, resource=UNKNOWN_RESOURCE)
         assert _error_of(response) == "invalid_target", response.headers.get("location")
-        print("  [4/10] resource inconnue -> 302 error=invalid_target OK")
+        print("  [4/11] resource inconnue -> 302 error=invalid_target OK")
 
         response = _authorize(http, resource="pas-une-uri")
         assert _error_of(response) == "invalid_target", response.headers.get("location")
-        print("  [5/10] resource malformée -> 302 error=invalid_target OK")
+        print("  [5/11] resource malformée -> 302 error=invalid_target OK")
 
         auth = http.get(
             f"{SERVER_URL}/authorize",
@@ -201,7 +209,7 @@ def _run_scenario() -> None:
         assert response.status_code == 200, response.text
         claims = _friendly(str(response.json()["access_token"]))
         assert claims["aud"] == [RESOURCE_A, RESOURCE_B], claims
-        print(f"  [6/10] deux resources répétées -> aud en liste {claims['aud']!r} OK")
+        print(f"  [6/11] deux resources répétées -> aud en liste {claims['aud']!r} OK")
 
         rejected = _refresh(http, refresh_token, resource=RESOURCE_B)
         assert rejected.status_code == 400, rejected.text
@@ -211,7 +219,7 @@ def _run_scenario() -> None:
         claims = _friendly(str(renewed.json()["access_token"]))
         assert claims["aud"] == RESOURCE_A, claims
         print(
-            "  [7/10] refresh: resource hors périmètre -> 400 invalid_target ; "
+            "  [7/11] refresh: resource hors périmètre -> 400 invalid_target ; "
             f"sans resource -> aud conservé {claims['aud']!r} OK"
         )
 
@@ -229,7 +237,7 @@ def _run_scenario() -> None:
         body = response.json()
         assert "openid" in str(body["scope"]), body
         print(
-            "  [8/10] GET /protected-resource -> 200 (JSON, "
+            "  [8/11] GET /protected-resource -> 200 (JSON, "
             "x-fapi-interaction-id échoyée, Date présent) OK"
         )
 
@@ -247,7 +255,7 @@ def _run_scenario() -> None:
         assert response.status_code == 401, response.text
         assert response.json()["error"] == "invalid_request"
         print(
-            "  [9/10] sans jeton / jeton invalide / transport query -> 401 "
+            "  [9/11] sans jeton / jeton invalide / transport query -> 401 "
             "+ challenge WWW-Authenticate OK"
         )
 
@@ -257,7 +265,26 @@ def _run_scenario() -> None:
         )
         assert response.status_code == 200, response.text
         UUID(response.headers["x-fapi-interaction-id"])
-        print("  [10/10] x-fapi-interaction-id absente -> uuid4 généré en réponse OK")
+        print("  [10/11] x-fapi-interaction-id absente -> uuid4 généré en réponse OK")
+
+        auth = _authorize(http, resource=RESOURCE_B)
+        response = _exchange(http, _code_of(auth))
+        assert response.status_code == 200, response.text
+        claims = _friendly(str(response.json()["access_token"]))
+        assert claims["aud"] == RESOURCE_B, claims
+        response = http.get(
+            f"{SERVER_URL}/protected-resource",
+            headers={
+                "Authorization": f"Bearer {response.json()['access_token']}",
+                "x-fapi-interaction-id": "ri-smoke-aud",
+            },
+        )
+        assert response.status_code == 401, response.text
+        assert response.json()["error"] == "invalid_token", response.text
+        print(
+            "  [11/11] aud étrangère (RESOURCE_B hors "
+            "protected_resource_expected_audiences) -> 401 invalid_token OK"
+        )
     print()
 
 
@@ -270,7 +297,13 @@ def main() -> None:
             port=SERVER_PORT,
             clients=_CLIENTS,
             api_resources=_API_RESOURCES,
-            extra_settings={"protected_resource_enabled": True},
+            extra_settings={
+                "protected_resource_enabled": True,
+                # Liste explicite qui prime sur le défaut (issuer + client_id
+                # du jeton + ApiResources) : épinglée sur l'indicator de
+                # sample-api (RESOURCE_A), un jeton RESOURCE_B est refusé.
+                "protected_resource_expected_audiences": [RESOURCE_A],
+            },
         ),
     ):
         print(

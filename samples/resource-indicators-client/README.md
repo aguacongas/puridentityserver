@@ -25,7 +25,14 @@ valide le jeton présenté avant de servir un corps JSON minimal.
    `Authorization: Bearer <token>` (le transport en query string est refusé,
    RFC 6750 §2.3), répond `401` + challenge `WWW-Authenticate` pour tout
    jeton absent/invalide/révoqué, échoie l'en-tête `x-fapi-interaction-id`
-   (ou en génère un `uuid4`) et laisse le `Date` HTTP posé par uvicorn.
+   (ou en génère un `uuid4`) et laisse le `Date` HTTP posé par uvicorn ;
+5. à la réception, le claim `aud` est validé contre les audiences attendues
+   (RFC 9068 §4, RFC 8725 §2.8) : sans liste explicite, la liste par défaut
+   vaut l'issuer, le `client_id` du jeton et les noms/indicators des
+   ApiResources enregistrées ; une liste explicite
+   (`PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES`) prime et la
+   remplace. Un jeton dont l'`aud` n'intersecte aucune audience attendue
+   est rejeté `401 invalid_token` (étape 11 du smoke test).
 
 ## Prérequis
 
@@ -76,7 +83,10 @@ Le client affiche, étape par étape :
 Le test de bout en bout lance un serveur dédié (port `8119`, config générée
 par `samples/smoke_common.py` : ApiResources `sample-api` / `sample-other`
 avec `indicator`, client `sample-ri-client`,
-`protected_resource_enabled = true`) et vérifie en 10 étapes :
+`protected_resource_enabled = true`,
+`protected_resource_expected_audiences = [<fixture RESOURCE_A>]` — liste
+explicite épinglant l'audience attendue sur l'indicator de `sample-api`) et
+vérifie en 11 étapes :
 
 1. discovery OK ;
 2. `resource` enregistrée → code échangé, `aud` = l'URI ciblée (chaîne) ;
@@ -90,20 +100,53 @@ avec `indicator`, client `sample-ri-client`,
    échoyée, `Date` présent ;
 9. sans jeton / jeton invalide / transport en query → `401` + challenge
    `WWW-Authenticate` ;
-10. `x-fapi-interaction-id` absente → `uuid4` généré en réponse.
+10. `x-fapi-interaction-id` absente → `uuid4` généré en réponse ;
+11. `resource=<RESOURCE_B>` (indicator de `sample-other`) → jeton
+    `aud = RESOURCE_B` → `GET /protected-resource` → `401 invalid_token`
+    (audience étrangère à la liste explicite épinglée sur `RESOURCE_A`).
 
 ```sh
 uv run python samples/resource-indicators-client/smoke_test.py
 ```
 
-Sortie attendue : dix lignes `[n/10] ... OK` suivies de
+Sortie attendue : onze lignes `[n/11] ... OK` suivies de
 `=== SCÉNARIO OK en <durée>s ===`.
+
+## Exercice manuel : refus d'une audience étrangère
+
+Le smoke test (étape 11) est l'exercice le plus court. En mode local
+(serveur déjà démarré sur le port 8000, voir « Prérequis ») :
+
+1. redémarrer le serveur avec l'audience attendue épinglée sur une valeur
+   autre que celle du jeton autorisé ci-dessous, par ex. sur
+   `http://127.0.0.1:8000/protected-resource` seule :
+
+   ```sh
+   PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES="http://127.0.0.1:8000/protected-resource" uv run python -m puridentityserver
+   ```
+
+   (PowerShell : `$env:PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES="http://127.0.0.1:8000/protected-resource"`) ;
+2. autoriser avec un `resource` qui n'est pas l'audience attendue — par
+   défaut `RI_RESOURCE` vaut l'indicator de `sample-api`, donc viser une
+   autre ressource enregistrée si la configuration en déclare une, ou
+   simplement sans `resource` (jeton `aud = client_id`) ;
+3. constater `401 invalid_token` à l'appel `GET /protected-resource`
+   (étape 3 du client ci-dessus). Sans la variable, ce même jeton passe :
+   la liste par défaut inclut le `client_id` du jeton, l'issuer et les
+   noms/indicators des ApiResources.
 
 ## Configuration
 
 - `protected_resource_enabled` (dans `[settings]`, env
   `PURIDENTITYSERVER_PROTECTED_RESOURCE_ENABLED`) : monte
   `GET /protected-resource` (défaut `false`) ;
+- `protected_resource_expected_audiences` (dans `[settings]`, env
+  `PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES`, liste séparée
+  par des virgules) : liste explicite des audiences attendues par le
+  resource server intégré (RFC 9068 §4) ; quand elle est non vide, elle
+  prime sur la liste par défaut (issuer + `client_id` du jeton +
+  noms/indicators des ApiResources enregistrées). Défaut : vide
+  (liste par défaut) ;
 - `indicator` d'une entrée `[[settings.api_resources_seed]]` (env
   `PURIDENTITYSERVER_API_RESOURCES_SEED`, JSON) : URI absolue sans fragment
   acceptée en paramètre `resource` ; toute valeur hors registre vaut

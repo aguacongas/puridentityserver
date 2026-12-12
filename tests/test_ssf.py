@@ -36,6 +36,7 @@ from puridentityserver.application.ssf import (
     SsfTransmitterUseCase,
     SsfVerificationRequest,
 )
+from puridentityserver.domain.api_resource import ApiResource
 from puridentityserver.domain.authorization import Scope
 from puridentityserver.domain.jwks import JWTAlgorithm
 from puridentityserver.domain.revocation import RevokedToken, token_hash
@@ -276,18 +277,31 @@ def _stream(
     )
 
 
-def _mint(tm: PyJWTTokenManager, scopes: frozenset[Scope], *, subject: str = "alice") -> str:
-    """Signe un access token RS256 de test avec le magasin de clés partagé."""
+def _mint(
+    tm: PyJWTTokenManager,
+    scopes: frozenset[Scope],
+    *,
+    subject: str = "alice",
+    audience: str = "ssf-app",
+    client_id: str = "ssf-app",
+) -> str:
+    """Signe un access token RS256 de test avec le magasin de clés partagé.
+
+    Le claim privé ``client_id`` est posé comme à l'émission réelle (RFC 9068 §2.2) :
+    la liste d'audiences attendues par défaut valide ``aud`` contre l'issuer,
+    le ``client_id`` du jeton et les ApiResources enregistrées.
+    """
     now = int(time.time())
     return run(
         tm.create_access_token(
             algorithm=JWTAlgorithm.RS256,
             issuer=_ISSUER,
             subject=subject,
-            audience="ssf-app",
+            audience=audience,
             expires_at=now + 3600,
             issued_at=now,
             scopes=scopes,
+            additional_claims={"client_id": client_id} if client_id else None,
         )
     )
 
@@ -1759,3 +1773,161 @@ def test_ssf_push_allow_local_targets_env_flag(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setenv("PURIDENTITYSERVER_SSF_PUSH_ALLOW_LOCAL_TARGETS", "true")
     assert Settings(_env_file=None).ssf_push_allow_local_targets is True
+
+
+class _StubApiResourceReader:
+    """Lecteur d'ApiResources factice pour les tests de validation d'audience."""
+
+    def __init__(self, resources: list[ApiResource]) -> None:
+        self._resources = resources
+
+    async def find_by_name(self, name: str) -> ApiResource | None:
+        """Retourne la resource portant ``name``, ou ``None``."""
+        for resource in self._resources:
+            if resource.name == name:
+                return resource
+        return None
+
+    async def find_all(self) -> list[ApiResource]:
+        """Retourne toutes les resources enregistrées."""
+        return list(self._resources)
+
+
+class TestSsfAudience:
+    """Couvre la validation de l'audience (RFC 9068 §4) du transmitter SSF."""
+
+    def _usecase(
+        self,
+        token_manager: PyJWTTokenManager,
+        *,
+        expected_audiences: tuple[str, ...] = (),
+        api_resources: _StubApiResourceReader | None = None,
+    ) -> SsfTransmitterUseCase:
+        return SsfTransmitterUseCase(
+            SsfConfig(
+                issuer=_ISSUER,
+                expected_audiences=expected_audiences,
+                api_resources=api_resources,
+            ),
+            InMemorySsfStreamRepository(),
+            token_manager,
+            InMemoryRevokedTokenRepository(),
+            _KEYS,
+        )
+
+    def _result(
+        self,
+        usecase: SsfTransmitterUseCase,
+        token: str,
+    ) -> SsfPrincipal | SsfError:
+        return run(usecase.authenticate(f"Bearer {token}", SCOPE_SSF_READ))
+
+    def test_client_id_audience_is_accepted(self) -> None:
+        token_manager = PyJWTTokenManager(_KEYS)
+        token = _mint(token_manager, frozenset({Scope(SCOPE_SSF_READ)}))
+
+        result = self._result(self._usecase(token_manager), token)
+
+        assert isinstance(result, SsfPrincipal)
+        assert result.subject == "alice"
+
+    def test_issuer_audience_is_accepted(self) -> None:
+        token_manager = PyJWTTokenManager(_KEYS)
+        token = _mint(
+            token_manager,
+            frozenset({Scope(SCOPE_SSF_READ)}),
+            audience=_ISSUER,
+        )
+
+        result = self._result(self._usecase(token_manager), token)
+
+        assert isinstance(result, SsfPrincipal)
+
+    def test_foreign_audience_is_refused(self) -> None:
+        token_manager = PyJWTTokenManager(_KEYS)
+        token = _mint(token_manager, frozenset({Scope(SCOPE_SSF_READ)}), audience="other-app")
+
+        result = self._result(self._usecase(token_manager), token)
+
+        assert isinstance(result, SsfError)
+        assert result.status_code == 401
+        assert result.error == "invalid_token"
+
+    def test_token_without_client_id_claim_is_refused(self) -> None:
+        token_manager = PyJWTTokenManager(_KEYS)
+        token = _mint(token_manager, frozenset({Scope(SCOPE_SSF_READ)}), client_id="")
+
+        result = self._result(self._usecase(token_manager), token)
+
+        assert isinstance(result, SsfError)
+        assert result.status_code == 401
+
+    def test_api_resource_audience_is_accepted(self) -> None:
+        token_manager = PyJWTTokenManager(_KEYS)
+        token = _mint(
+            token_manager,
+            frozenset({Scope(SCOPE_SSF_READ)}),
+            audience="sample-api",
+        )
+        usecase = self._usecase(
+            token_manager,
+            api_resources=_StubApiResourceReader([ApiResource(name="sample-api")]),
+        )
+
+        result = self._result(usecase, token)
+
+        assert isinstance(result, SsfPrincipal)
+
+    def test_api_resource_indicator_audience_is_accepted(self) -> None:
+        token_manager = PyJWTTokenManager(_KEYS)
+        token = _mint(
+            token_manager,
+            frozenset({Scope(SCOPE_SSF_READ)}),
+            audience="https://api.example/protected",
+        )
+        usecase = self._usecase(
+            token_manager,
+            api_resources=_StubApiResourceReader(
+                [ApiResource(name="sample-api", indicator="https://api.example/protected")]
+            ),
+        )
+
+        result = self._result(usecase, token)
+
+        assert isinstance(result, SsfPrincipal)
+
+    def test_api_resource_without_reader_is_refused(self) -> None:
+        token_manager = PyJWTTokenManager(_KEYS)
+        token = _mint(
+            token_manager,
+            frozenset({Scope(SCOPE_SSF_READ)}),
+            audience="sample-api",
+        )
+
+        result = self._result(self._usecase(token_manager), token)
+
+        assert isinstance(result, SsfError)
+        assert result.status_code == 401
+
+    def test_explicit_expected_audiences_override_default(self) -> None:
+        token_manager = PyJWTTokenManager(_KEYS)
+        token = _mint(
+            token_manager,
+            frozenset({Scope(SCOPE_SSF_READ)}),
+            audience="explicit-app",
+        )
+        usecase = self._usecase(token_manager, expected_audiences=("explicit-app",))
+
+        result = self._result(usecase, token)
+
+        assert isinstance(result, SsfPrincipal)
+
+    def test_explicit_list_refuses_client_id_audience(self) -> None:
+        token_manager = PyJWTTokenManager(_KEYS)
+        token = _mint(token_manager, frozenset({Scope(SCOPE_SSF_READ)}))
+        usecase = self._usecase(token_manager, expected_audiences=("explicit-app",))
+
+        result = self._result(usecase, token)
+
+        assert isinstance(result, SsfError)
+        assert result.status_code == 401

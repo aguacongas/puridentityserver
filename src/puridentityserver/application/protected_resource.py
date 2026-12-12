@@ -2,12 +2,17 @@
 
 Ressource protégée de démonstration appelée par la suite de
 certification avec l'access token émis par ce serveur : le jeton
-présenté est validé (signature, ``iss``, expiration, denylist de
-révocation RFC 6749 §5.2) avant de restituer un corps JSON minimal.
+présenté est validé (signature, ``iss``, expiration, révocation — et
+``aud``, RFC 9068 §4) avant de restituer un corps JSON minimal.
 
-Le contrôle d'``aud`` n'est pas opposé : la suite appelle la ressource
-sans resource indicator — le ``aud`` du jeton reste alors celui des
-resources accordées au client (RFC 8707 §2, comportement RP-side).
+Le claim ``aud`` est validé contre la liste d'audiences attendues
+(RFC 9068 §4) : la liste explicite de la configuration prime ; à défaut
+de liste explicite, la liste par défaut documentée vaut l'issuer, le
+``client_id`` du jeton (RFC 9068 §2.2 — l'audience « sans resource
+indicator », RFC 8707 §2) et les noms/indicators des ApiResources
+enregistrées. Un jeton dont l'``aud`` n'intersecte aucune audience
+attendue est rejeté (``invalid_token``) — c'est la protection anti
+confusion d'audience entre ressources du même issuer (RFC 8725 §2.8).
 
 Un access token lié à un certificat client mTLS (RFC 8705 §3.3, claim
 ``cnf.x5t#S256``) n'est accepté que présenté avec ce certificat, lu
@@ -22,12 +27,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from puridentityserver.application.audience import audience_matches, expected_audience_set
 from puridentityserver.application.tls_binding import certificate_binding_error
 from puridentityserver.domain.authorization import ClientCertificate
 from puridentityserver.domain.dpop import access_token_hash
 from puridentityserver.domain.revocation import token_hash
 from puridentityserver.interfaces.domain.dpop import DpopProofValidator, DpopValidationError
 from puridentityserver.interfaces.domain.tokens import TokenManager
+from puridentityserver.interfaces.repositories.readers import ApiResourceReader
 from puridentityserver.interfaces.repositories.revoked_token_repository import (
     RevokedTokenRepository,
 )
@@ -38,9 +45,19 @@ _DPOP_CHALLENGE_INVALID = 'DPoP error="invalid_token"'
 
 @dataclass(frozen=True, slots=True)
 class ProtectedResourceConfig:
-    """Paramètres du resource server intégré."""
+    """Paramètres du resource server intégré.
+
+    ``expected_audiences`` porte la liste des audiences attendues pour
+    valider le claim ``aud`` (RFC 9068 §4). Une liste explicite prime et
+    remplace la liste par défaut documentée (issuer, ``client_id`` du
+    jeton, noms/indicators des ApiResources) — ``api_resources``
+    alimente la liste par défaut et n'est utilisé que lorsque
+    ``expected_audiences`` est vide.
+    """
 
     issuer: str
+    expected_audiences: tuple[str, ...] = ()
+    api_resources: ApiResourceReader | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +135,17 @@ class ProtectedResourceUseCase:
             return ProtectedResourceError(
                 error="invalid_token",
                 error_description="Access token invalide, expiré ou de l'émetteur inattendu",
+            )
+        expected = await expected_audience_set(
+            self._config.expected_audiences,
+            issuer=self._config.issuer,
+            client_id=claims.get("client_id"),
+            api_resources=self._config.api_resources,
+        )
+        if not audience_matches(claims.get("aud"), expected):
+            return ProtectedResourceError(
+                error="invalid_token",
+                error_description="Access token dont l'audience est inattendue",
             )
         if await self._revoked_tokens.is_revoked(token_hash(request.access_token)):
             return ProtectedResourceError(

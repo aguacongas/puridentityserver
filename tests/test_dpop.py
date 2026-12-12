@@ -562,10 +562,15 @@ class TestUserInfoDPoP:
 
     @staticmethod
     def _token(token_manager: PyJWTTokenManager, key: ec.EllipticCurvePrivateKey | None) -> str:
-        """Émet un access token signé par ``token_manager``, lié si ``key`` est fourni."""
-        additional: dict[str, object] | None = None
+        """Émet un access token signé par ``token_manager``, lié si ``key`` est fourni.
+
+        Le claim privé ``client_id`` est posé comme à l'émission réelle
+        (RFC 9068 §2.2) : il alimente la liste d'audiences attendues par
+        défaut (RFC 9068 §4).
+        """
+        additional: dict[str, object] = {"client_id": _CLIENT_ID}
         if key is not None:
-            additional = {"cnf": {"jkt": jwk_thumbprint(_ec_jwk(key))}}
+            additional["cnf"] = {"jkt": jwk_thumbprint(_ec_jwk(key))}
         return run(
             token_manager.create_access_token(
                 algorithm=JWTAlgorithm.RS256,
