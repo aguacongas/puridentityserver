@@ -16,7 +16,9 @@ Aucune connaissance préalable du projet n'est nécessaire : suivez les étapes.
   - serveur A (`role = full`, port 8107) : émet les jetons et expose les CRUD ;
   - serveur B (`role = admin`, port 8108) : n'expose **que** la gestion des
     resources, ne connaît pas les clés de A et valide les jetons **à distance**
-    via le JWKS publié par A.
+    via le JWKS publié par A ;
+  - le scénario se termine par la **révocation** (RFC 7009) du jeton admin sur
+    A, refusé en `401` sur les CRUD (denylist, issue #348).
 
 ## Prérequis
 
@@ -91,15 +93,17 @@ uv run python samples/admin-api-client/smoke_test.py
 Le test démarre les deux serveurs et vérifie :
 
 ```text
-  [1/9] serveur A (role=full) : discovery + JWKS publiés sur http://127.0.0.1:8107
-  [2/9] A : GET /api-resources sans jeton -> 401 (WWW-Authenticate: Bearer)
-  [3/9] A : jeton sans claim admin -> 401
-  [4/9] A : jeton scope=admin -> 200 (resources ['management', 'sample-api'])
-  [5/9] A : CRUD /identity-resources avec le jeton admin -> 201 puis 204
-  [6/9] serveur B (role=admin) : ni discovery ni /token sur http://127.0.0.1:8108
-  [7/9] B : GET /api-resources sans jeton -> 401
-  [8/9] B : jeton émis par A accepté (signature validée via JWKS distant)
-  [9/9] B : jeton non admin -> 401
+  [1/11] serveur A (role=full) : discovery + JWKS publiés sur http://127.0.0.1:8107
+  [2/11] A : GET /api-resources sans jeton -> 401 (WWW-Authenticate: Bearer)
+  [3/11] A : jeton sans claim admin -> 401
+  [4/11] A : jeton scope=admin -> 200 (resources ['management', 'sample-api'])
+  [5/11] A : CRUD /identity-resources avec le jeton admin -> 201 puis 204
+  [6/11] serveur B (role=admin) : ni discovery ni /token sur http://127.0.0.1:8108
+  [7/11] B : GET /api-resources sans jeton -> 401
+  [8/11] B : jeton émis par A accepté (signature validée via JWKS distant)
+  [9/11] B : jeton non admin -> 401
+  [10/11] A : POST /revoke du jeton admin (RFC 7009) -> 200
+  [11/11] A : jeton révoqué refusé sur les CRUD -> 401 (denylist, issue #348)
 === SCÉNARIO OK en ...s ===
 ```
 

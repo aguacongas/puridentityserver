@@ -226,7 +226,13 @@ tests/             pytest unit + intégration (TestClient httpx)
     claim : sans lui les CRUD répondent `403` (`error=insufficient_scope`) —
     le scope du client ne suffit plus (issue #345). Un jeton machine
     (`client_credentials`, `sub` = `client_id`) reste jugé sur le seul
-    claim, le M2M étant inchangé. `POST /register` gagne un mode
+    claim, le M2M étant inchangé. Un access token **révoqué**
+    (`POST /revoke`, RFC 7009) ou émis pour un **sujet révoqué** (receiver
+    SSF) est en outre refusé par le vérificateur local → `401` sur les CRUD
+    et l'admin SSF (denylist opposée, issue #348) ; le déploiement à
+    distance (`management_jwt_jwks_url`) n'oppose pas ce denylist, les
+    jetons d'un issuer tiers n'étant pas révocables localement.
+    `POST /register` gagne un mode
     `registration_initial_access_token_mode` : `static` (défaut, initial access
     tokens hachés), `jwt` (Bearer JWT + claim configurable) ou `disabled`.
     Les deux serveurs sont des **packages indépendants** guidés par `role`,

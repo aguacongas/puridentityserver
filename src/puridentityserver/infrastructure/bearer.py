@@ -3,10 +3,14 @@
 Deux implémentations du port ``BearerTokenVerifier`` :
 
 - ``LocalBearerVerifier`` valide un jeton signé par l'issuer courant à
-  l'aide des clés de signature locales (aucun appel réseau) ;
+  l'aide des clés de signature locales (aucun appel réseau) puis oppose la
+  denylist de révocation (RFC 7009) et la révocation par sujet (issue #348) :
+  un access token révoqué n'ouvre plus les routes protégées par
+  ``BearerClaimAuthorizer`` (CRUD d'administration, registration, admin SSF) ;
 - ``JwksBearerVerifier`` valide un jeton émis par un issuer tiers en
   récupérant le JWKS publié par cet issuer (discovery puis ``PyJWKClient``,
-  qui met les clés en cache et gère la rotation).
+  qui met les clés en cache et gère la rotation) — hors de portée du denylist
+  local (jetons d'un issuer non révocable ici).
 
 ``build_bearer_verifier`` choisit l'implémentation selon la configuration :
 validation locale quand l'issuer de gestion est celui du serveur, distante
@@ -23,24 +27,60 @@ from urllib.request import urlopen
 import jwt as pyjwt
 from jwt import PyJWKClient
 
+from puridentityserver.domain.revocation import token_hash
 from puridentityserver.infrastructure.settings import Settings
 from puridentityserver.interfaces.domain.bearer import BearerTokenVerifier
 from puridentityserver.interfaces.domain.tokens import TokenManager
+from puridentityserver.interfaces.repositories.revoked_token_repository import (
+    RevokedTokenRepository,
+)
 
 _HTTP_TIMEOUT = 10
 
 
 class LocalBearerVerifier:
-    """Valide un jeton signé par l'issuer courant (clés locales, sans réseau)."""
+    """Valide un jeton signé par l'issuer courant (clés locales, sans réseau).
 
-    def __init__(self, token_manager: TokenManager, issuer: str) -> None:
-        """Injection du gestionnaire de jetons et de l'issuer attendu."""
+    Après la validation cryptographique (signature, ``iss``, ``exp``,
+    ``typ``), le jeton est opposé au denylist de révocation puis la
+    révocation par sujet (issue #348) : un access token révoqué par
+    ``POST /revoke`` ou appartenant à un sujet révoqué est refusé
+    (``verify`` renvoie ``None`` → 401), au même titre que sur
+    ``/userinfo``, ``/introspect`` et ``/protected-resource``.
+    """
+
+    def __init__(
+        self,
+        token_manager: TokenManager,
+        issuer: str,
+        revoked_tokens: RevokedTokenRepository,
+    ) -> None:
+        """Injection du gestionnaire de jetons, de l'issuer attendu et du denylist."""
         self._token_manager = token_manager
         self._issuer = issuer
+        self._revoked_tokens = revoked_tokens
 
     async def verify(self, token: str) -> dict[str, object] | None:
-        """Valide le jeton contre les clés locales (signature, ``iss``, ``exp``, ``typ``)."""
-        return await self._token_manager.validate_access_token(token=token, issuer=self._issuer)
+        """Valide le jeton puis le refuse s'il est révoqué (jeton ou sujet).
+
+        L'ordre est ``exp`` → denylist du jeton → denylist du sujet,
+        comme sur ``/userinfo`` : un jeton déjà expiré n'atteint jamais
+        le denylist, et une entrée purgée (postérieure à son ``exp``) ne
+        peut libérer un jeton encore valide.
+        """
+        claims = await self._token_manager.validate_access_token(token=token, issuer=self._issuer)
+        if claims is None:
+            return None
+        if await self._revoked_tokens.is_revoked(token_hash(token)):
+            return None
+        subject = claims.get("sub")
+        if (
+            isinstance(subject, str)
+            and subject
+            and await self._revoked_tokens.is_subject_revoked(subject)
+        ):
+            return None
+        return claims
 
 
 class JwksBearerVerifier:
@@ -95,8 +135,17 @@ def _fetch_json(url: str) -> dict[str, object]:
     return payload if isinstance(payload, dict) else {}
 
 
-def build_bearer_verifier(settings: Settings, token_manager: TokenManager) -> BearerTokenVerifier:
-    """Choisit la vérification locale (même issuer) ou distante (issuer tiers)."""
+def build_bearer_verifier(
+    settings: Settings,
+    token_manager: TokenManager,
+    revoked_tokens: RevokedTokenRepository,
+) -> BearerTokenVerifier:
+    """Choisit la vérification locale (même issuer) ou distante (issuer tiers).
+
+    ``revoked_tokens`` (denylist, issue #348) n'est utilisé que par la
+    vérification locale : le mode JWKS distant ne concerne que des jetons
+    d'un issuer tiers, non révocables depuis ce déploiement.
+    """
     issuer = settings.management_issuer
     if settings.management_jwt_jwks_url or issuer != settings.issuer:
         return JwksBearerVerifier(
@@ -104,4 +153,4 @@ def build_bearer_verifier(settings: Settings, token_manager: TokenManager) -> Be
             jwks_url=settings.management_jwt_jwks_url,
             audience=settings.management_jwt_audience,
         )
-    return LocalBearerVerifier(token_manager, issuer)
+    return LocalBearerVerifier(token_manager, issuer, revoked_tokens)
