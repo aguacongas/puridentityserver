@@ -189,6 +189,7 @@ Points clés (identiques au proxy local de certification) :
 - TLS 1.2/1.3 limité aux suites ECDHE (secret perfect forward) : toute suite RSA sans PFS fait échouer `DisallowInsecureCipher` (FAPI1) — même `ssl_ciphers` que `certification/local/nginx-mtls.conf`.
 - Buffers de requête **et** de réponse à 32k (`client_header_buffer_size`, `large_client_header_buffers 4 32k`, `proxy_buffer(s)`) : la trust chain du plan `federation` pèse ~9 Ko dans la query de `/authorize` — au-delà du défaut nginx (4 × 8k), le module `with-jar-and-get-and-trust-chain` reçoit un **414** et `…-post-and-trust-chain` un **502** (les deux étaient `INTERRUPTED` avant ces réglages).
 - `trust_proxy_headers = true` côté OP (déjà activé dans `config.render.toml`) pour reconstruire l'URL publique (claim `htu` DPoP, RFC 9449 §4.3).
+- Durcissement des réponses (issue #358, alertes ZAP #332/#334) : `server_tokens off;` (plus de version dans `Server:`), HSTS `max-age=31536000; includeSubDomains` en `always`, masquage des marqueurs de proxy amont (`X-Render-Origin-Server`, `Rndr-Id`, `Via` — divulgation de chaîne, ZAP 40025), et `Cache-Control: no-store` par défaut via un `map` sur `$upstream_http_cache_control` (valeur amont conservée quand elle existe — jamais de doublon ; le `map` est au niveau http, le fichier est inclus via `conf.d/`).
 
 ```bash
 sudo cp certification/proxy/nginx-oracle.conf /etc/nginx/conf.d/puridentity.conf
@@ -211,6 +212,26 @@ sudo nginx -t && sudo systemctl reload nginx
 > (dashboard → Environment), puis redéployée — sans quoi l'OP ignore les
 > en-têtes de certificat (fail-closed) et les modules mTLS échouent. Conserver
 > ce fichier pour tout rechargement ultérieur (le regénérer casserait la paire).
+
+**Redéploiement du template durci (issue #358) sur une VM existante** : recopier le
+fichier et rejouer les substitutions ci-dessus (le secret est relu depuis
+`/etc/nginx/puridentity-proxy-secret`, jamais régénéré), puis
+`sudo nginx -t && sudo systemctl reload nginx`. Vérifier les en-têtes :
+
+```bash
+curl -sI "https://puridentity-op-cert.duckdns.org/.well-known/openid-configuration" | grep -iE '^(server|strict-transport-security|cache-control):'
+# attendu : Server: nginx (sans version), Strict-Transport-Security présent,
+# Cache-Control: no-store — et plus de rndr-id / x-render-origin-server.
+```
+
+`server_tokens off;` masque le banner mais ne met pas nginx à jour : l'alerte
+ZAP 20020 (version affectée par des CVE connues) ne se résorbe durablement que par
+le niveau de patch des paquets de la VM — `sudo apt update && sudo apt upgrade nginx`
+(Ubuntu) ou `sudo dnf update nginx` (Oracle Linux), en contrôlant les correctifs
+distrib publiés pour le build installé (le numéro de version peut ne pas changer
+quand la distrib backporte). Après redéploiement et patch, relancer le scan
+(`workflow_dispatch` sur `zap-full-scan.yml`) : les issues #332/#334 sont
+auto-gérées par l'action et se mettront à jour.
 
 ## 5bis. Notes Oracle Linux 9 (SELinux / firewalld)
 
