@@ -490,7 +490,7 @@ def _ssf_transmitter(
     protégée (claim configuré) ; le route n'est alors jamais monté sans lui.
     """
     usecase = SsfTransmitterUseCase(
-        SsfConfig(issuer=settings.issuer),
+        SsfConfig(issuer=settings.issuer, api_resources=stores.api_resource),
         stores.ssf_stream,
         token_manager,
         stores.revoked,
@@ -844,7 +844,11 @@ class ProtocolDependencies:
             token_usecase=self.token_usecase,
         )
         self.userinfo_usecase = UserInfoUseCase(
-            UserInfoConfig(issuer=settings.issuer, subject_seed=settings.subject_pairwise_seed),
+            UserInfoConfig(
+                issuer=settings.issuer,
+                subject_seed=settings.subject_pairwise_seed,
+                api_resources=self.readers.api_resource,
+            ),
             self.token_manager,
             self.claims_provider,
             stores.revoked,
@@ -856,7 +860,11 @@ class ProtocolDependencies:
         self.protected_resource_usecase: ProtectedResourceUseCase | None = None
         if settings.protected_resource_enabled:
             self.protected_resource_usecase = ProtectedResourceUseCase(
-                ProtectedResourceConfig(issuer=settings.issuer),
+                ProtectedResourceConfig(
+                    issuer=settings.issuer,
+                    expected_audiences=settings.protected_resource_expected_audiences,
+                    api_resources=self.readers.api_resource,
+                ),
                 self.token_manager,
                 stores.revoked,
                 dpop=self.dpop_validator,

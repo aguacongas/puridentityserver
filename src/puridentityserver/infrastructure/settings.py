@@ -673,7 +673,8 @@ class Settings(BaseSettings):
     # exigé. `management_jwt_issuer` vide signifie « cet issuer » ; une valeur
     # différente (déploiement séparé) fait valider le jeton à distance via le
     # JWKS découvert sur cet issuer. `management_jwt_audience` vide désactive
-    # le contrôle d'audience.
+    # le contrôle d'audience ; sinon le claim `aud` du jeton doit en porter la
+    # valeur — au chemin local comme au chemin JWKS (RFC 9068 §4).
     management_jwt_issuer: str = ""
     management_jwt_jwks_url: str = ""
     management_jwt_audience: str = ""
@@ -734,6 +735,11 @@ class Settings(BaseSettings):
     # pas). Désactivé par défaut ; les déploiements de certification le
     # rallument via `config.toml`.
     protected_resource_enabled: bool = False
+    # Audiences attendues par ``GET /protected-resource`` (RFC 9068 §4).
+    # Liste explicite : elle prime et remplace la liste par défaut documentée
+    # (issuer, ``client_id`` du jeton, noms/indicators des ApiResources
+    # enregistrées). Vide = défaut documenté.
+    protected_resource_expected_audiences: Annotated[tuple[str, ...], NoDecode] = ()
 
     # API d'autorisation AuthZEN 1.0 - PDP (issue #174) : POST
     # /access/v1/evaluation (décision `permit`/`deny` sur sujet x action x
@@ -834,6 +840,14 @@ class Settings(BaseSettings):
     @classmethod
     def _split_initial_access_tokens(cls, value: object) -> object:
         """Transforme `PURIDENTITYSERVER_REGISTRATION_INITIAL_ACCESS_TOKENS` en tuple."""
+        if isinstance(value, str):
+            return tuple(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+    @field_validator("protected_resource_expected_audiences", mode="before")
+    @classmethod
+    def _split_protected_resource_expected_audiences(cls, value: object) -> object:
+        """Transforme ``PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES="a,b"`` en tuple."""
         if isinstance(value, str):
             return tuple(part.strip() for part in value.split(",") if part.strip())
         return value

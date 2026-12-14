@@ -440,9 +440,19 @@ et l'administration par-dessus les mêmes stores.
   **sous-ensemble** du périmètre (réutilisation du support sans `resource` →
   périmètre d'origine). L'`aud` de l'access token porte alors l'URI ciblée
   (chaîne) ou la liste des URI (ordre du client), prioritairement au calcul
-  par scopes. Le **resource server intégré** `GET /protected-resource`
+  par scopes. À la réception, le claim `aud` est validé contre les
+  audiences attendues (RFC 9068 §4, issue #342) sur `/userinfo`, le
+  transmitter SSF et le **resource server intégré** : à défaut de liste
+  explicite, la liste par défaut vaut l'issuer, le `client_id` émettant
+  dans le jeton (RFC 9068 §2.2) et les noms/indicators des ApiResources
+  enregistrées — un `aud` sans intersection est rejeté `401 invalid_token`
+  (RFC 6750 §3.1). Pour le resource server intégré uniquement, la liste
+  explicite `protected_resource_expected_audiences`
+  (`PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES`, liste
+  séparée par des virgules, défaut vide) prime et remplace la liste par
+  défaut. Le **resource server intégré** `GET /protected-resource`
   (flag `protected_resource_enabled`, FAPI-R-6.2.1) valide le Bearer présenté
-  (signature, `iss`, expiration, denylist) et répond `401` + challenge
+  (signature, `iss`, expiration, `aud`, denylist) et répond `401` + challenge
   `WWW-Authenticate` en cas d'absence, de jeton invalide ou de transport en
   query string (RFC 6750 §2.3) ; chaque réponse porte
   `x-fapi-interaction-id` (écho ou `uuid4` généré) — sample

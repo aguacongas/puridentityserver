@@ -20,6 +20,14 @@ dont l'audience est ce présentateur — un stream d'un autre client répond
 ``404`` comme un stream inconnu, sans révéler son existence. Le
 déclencheur d'administration (``admin_required_claim``) reste exempt du
 cloisonnement.
+
+Le claim ``aud`` des jetons présentés est validé contre la liste
+d'audiences attendues (RFC 9068 §4) : une liste explicite de la
+configuration prime ; à défaut, la liste par défaut documentée vaut
+l'issuer, le ``client_id`` émettant dans le jeton (RFC 9068 §2.2)
+et les noms/indicators des ApiResources enregistrées. Un jeton dont
+l'``aud`` n'intersecte aucune audience attendue est rejeté
+(``invalid_token``).
 """
 
 from __future__ import annotations
@@ -34,6 +42,7 @@ import jwt as pyjwt
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from jwt.algorithms import AllowedPrivateKeys
 
+from puridentityserver.application.audience import audience_matches, expected_audience_set
 from puridentityserver.domain.jwks import JWTAlgorithm
 from puridentityserver.domain.revocation import token_hash
 from puridentityserver.domain.ssf import (
@@ -61,6 +70,7 @@ from puridentityserver.domain.ssf import (
 from puridentityserver.infrastructure.jwks import first_active_key
 from puridentityserver.interfaces.domain.jwks import KeyManager
 from puridentityserver.interfaces.domain.tokens import TokenManager
+from puridentityserver.interfaces.repositories.readers import ApiResourceReader
 from puridentityserver.interfaces.repositories.revoked_token_repository import (
     RevokedTokenRepository,
 )
@@ -92,9 +102,19 @@ class SetPushNotifier(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class SsfConfig:
-    """Paramètres du transmitter (issuer = base de toutes les URLs publiées)."""
+    """Paramètres du transmitter (issuer = base de toutes les URLs publiées).
+
+    ``expected_audiences`` porte la liste des audiences attendues pour
+    valider le claim ``aud`` du jeton présenté (RFC 9068 §4). Une liste
+    explicite prime et remplace la liste par défaut documentée (issuer,
+    ``client_id`` du jeton, noms/indicators des ApiResources) —
+    ``api_resources`` alimente la liste par défaut et n'est utilisé que
+    lorsque ``expected_audiences`` est vide.
+    """
 
     issuer: str
+    expected_audiences: tuple[str, ...] = ()
+    api_resources: ApiResourceReader | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +167,16 @@ def invalid_token() -> SsfError:
     return SsfError(
         error="invalid_token",
         error_description="Access token invalide, expiré, révoqué ou de l'émetteur inattendu",
+        status_code=401,
+        challenge='Bearer error="invalid_token"',
+    )
+
+
+def unrecognized_audience() -> SsfError:
+    """Construit un ``401 invalid_token`` pour une audience inattendue (RFC 9068 §4)."""
+    return SsfError(
+        error="invalid_token",
+        error_description="Access token dont l'audience est inattendue",
         status_code=401,
         challenge='Bearer error="invalid_token"',
     )
@@ -254,7 +284,8 @@ class SsfTransmitterUseCase:
 
         Le jeton n'est accepté que présenté en ``Bearer`` d'un en-tête
         (RFC 6750 §2.1 : le jeton en query string est ignoré, donc
-        refusé), valide, non révoqué et porteur du scope demandé.
+        refusé), valide, non révoqué, porteur du scope demandé et dont
+        l'``aud`` intersecte une audience attendue (RFC 9068 §4).
         """
         scheme, _, token = authorization.partition(" ")
         if scheme.strip().lower() != "bearer" or not token.strip():
@@ -264,6 +295,14 @@ class SsfTransmitterUseCase:
         )
         if claims is None:
             return invalid_token()
+        expected = await expected_audience_set(
+            self._config.expected_audiences,
+            issuer=self._config.issuer,
+            client_id=claims.get("client_id"),
+            api_resources=self._config.api_resources,
+        )
+        if not audience_matches(claims.get("aud"), expected):
+            return unrecognized_audience()
         if await self._revoked_tokens.is_revoked(token_hash(token.strip())):
             return invalid_token()
         if await self._revoked_tokens.is_subject_revoked(str(claims.get("sub", ""))):

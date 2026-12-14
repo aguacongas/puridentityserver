@@ -12,6 +12,14 @@ en cours d'exécution (configuration `config.toml` par défaut, port 8000) :
    jeton (`200` + en-tête `x-fapi-interaction-id`), puis sans jeton
    (`401` + challenge `WWW-Authenticate`, RFC 6750 §3).
 
+Refus d'audience étrangère (RFC 9068 §4, exercice manuel, voir README
+« Exercice manuel : refus d'une audience étrangère ») : démarrer le serveur
+avec `PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES` épinglé sur
+l'audience attendue, autoriser avec un `resource` différent de cette
+audience (ou sans `resource`), puis constater `401 invalid_token` à
+l'étape 3 ci-dessous. L'exercice le plus court est le smoke test
+(étape 11) : `uv run python samples/resource-indicators-client/smoke_test.py`.
+
 Usage (depuis la racine du dépôt, serveur déjà démarré - voir README.md) :
 
     uv run python samples/resource-indicators-client/client.py
@@ -147,6 +155,14 @@ def main() -> None:
     print(f"   WWW-Authenticate      : {challenge}")
     if response.status_code == 401:
         print(f"   corps                 : {response.json()}")
+
+    print(
+        "\nRefus d'audience étrangère (manuel) : démarrer le serveur avec "
+        "PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES épinglé sur "
+        "l'audience attendue, autoriser avec un autre resource (ou sans "
+        "resource), constater 401 à l'étape 3. Voir README ; exercice le "
+        "plus court : smoke_test.py (étape 11)."
+    )
 
     print("\nÉtapes 1-2 rejouables en curl :")
     print(

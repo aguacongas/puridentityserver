@@ -20,6 +20,7 @@ from puridentityserver.application.userinfo import (
     UserInfoResponse,
     UserInfoUseCase,
 )
+from puridentityserver.domain.api_resource import ApiResource
 from puridentityserver.domain.authorization import Client, Scope
 from puridentityserver.domain.jwks import JWTAlgorithm
 from puridentityserver.domain.revocation import RevokedToken, token_hash
@@ -76,17 +77,25 @@ def _access_token(
     subject: str = "alice",
     issuer: str = _ISSUER,
     scopes: frozenset[Scope] = frozenset({Scope.OPENID}),
+    audience: str = "web-app",
+    client_id: str = "web-app",
 ) -> str:
-    """Émet un access_token signé par ``token_manager``."""
+    """Émet un access_token signé par ``token_manager`` (parité production).
+
+    Le claim privé ``client_id`` est posé comme à l'émission réelle (RFC 9068 §2.2) :
+    la liste d'audiences attendues par défaut valide ``aud`` contre l'issuer,
+    le ``client_id`` du jeton et les ApiResources enregistrées.
+    """
     return run(
         token_manager.create_access_token(
             algorithm=JWTAlgorithm.RS256,
             issuer=issuer,
             subject=subject,
-            audience="web-app",
+            audience=audience,
             expires_at=9999999999,
             issued_at=1000000000,
             scopes=scopes,
+            additional_claims={"client_id": client_id} if client_id else None,
         )
     )
 
@@ -347,7 +356,7 @@ class TestSignedUserinfo:
     """Réponses UserInfo signées ``application/jwt`` (OIDC Core 1.0 §5.3.1, §5.3.2)."""
 
     def _usecase(
-        self, client: Client
+        self, client: Client, expected_audiences: tuple[str, ...] = ()
     ) -> tuple[UserInfoUseCase, PyJWTTokenManager, DefaultKeyManager]:
         """Construit le use case avec ``client`` dans le registre et ses propres clés."""
         key_manager = DefaultKeyManager(InMemoryKeyPairRepository())
@@ -355,7 +364,7 @@ class TestSignedUserinfo:
         clients = InMemoryClientRepository()
         run(clients.save(client))
         usecase = UserInfoUseCase(
-            UserInfoConfig(issuer=_ISSUER),
+            UserInfoConfig(issuer=_ISSUER, expected_audiences=expected_audiences),
             token_manager,
             UserStoreClaimsProvider(InMemoryUserRepository()),
             InMemoryRevokedTokenRepository(),
@@ -451,7 +460,9 @@ class TestSignedUserinfo:
     def test_returns_json_when_access_token_has_no_client_claim(self) -> None:
         """Sans claim privé ``client_id``, le client émetteur n'est pas résolvable."""
         client = Client(client_id="signed-app", userinfo_signed_response_alg="RS256")
-        usecase, token_manager, _ = self._usecase(client)
+        # Sans claim privé ``client_id``, la liste par défaut ne couvre pas
+        # l'audience : la liste explicite est déclarée comme documenté.
+        usecase, token_manager, _ = self._usecase(client, expected_audiences=("signed-app",))
         token = run(
             token_manager.create_access_token(
                 algorithm=JWTAlgorithm.RS256,
@@ -689,3 +700,134 @@ class TestUserInfoEndpoint:
             "ssf.read",
             "ssf.manage",
         ]
+
+
+class _StubApiResourceReader:
+    """Lecteur d'ApiResources factice pour les tests de validation d'audience."""
+
+    def __init__(self, resources: list[ApiResource]) -> None:
+        self._resources = resources
+
+    async def find_by_name(self, name: str) -> ApiResource | None:
+        """Retourne la resource portant ``name``, ou ``None``."""
+        for resource in self._resources:
+            if resource.name == name:
+                return resource
+        return None
+
+    async def find_all(self) -> list[ApiResource]:
+        """Retourne toutes les resources enregistrées."""
+        return list(self._resources)
+
+
+class TestUserInfoAudience:
+    """Couvre la validation de l'audience (RFC 9068 §4) de ``GET /userinfo``."""
+
+    def _usecase(
+        self,
+        tm: PyJWTTokenManager,
+        *,
+        expected_audiences: tuple[str, ...] = (),
+        api_resources: _StubApiResourceReader | None = None,
+    ) -> UserInfoUseCase:
+        return UserInfoUseCase(
+            UserInfoConfig(
+                issuer=_ISSUER,
+                expected_audiences=expected_audiences,
+                api_resources=api_resources,
+            ),
+            tm,
+            UserStoreClaimsProvider(InMemoryUserRepository()),
+            InMemoryRevokedTokenRepository(),
+        )
+
+    def _result(self, usecase: UserInfoUseCase, token: str) -> UserInfoResponse | UserInfoError:
+        return run(usecase.execute(UserInfoRequest(access_token=token)))
+
+    def test_client_id_audience_is_accepted(self) -> None:
+        tm = _make_token_manager()
+        token = _access_token(tm)
+
+        result = self._result(self._usecase(tm), token)
+
+        assert not isinstance(result, UserInfoError)
+        assert result.claims["sub"] == "alice"
+
+    def test_issuer_audience_is_accepted(self) -> None:
+        tm = _make_token_manager()
+        token = _access_token(tm, audience=_ISSUER)
+
+        result = self._result(self._usecase(tm), token)
+
+        assert not isinstance(result, UserInfoError)
+
+    def test_foreign_audience_is_refused(self) -> None:
+        tm = _make_token_manager()
+        token = _access_token(tm, audience="other-app")
+
+        result = self._result(self._usecase(tm), token)
+
+        assert isinstance(result, UserInfoError)
+        assert result.error == "invalid_token"
+
+    def test_token_without_client_id_claim_is_refused(self) -> None:
+        tm = _make_token_manager()
+        token = _access_token(tm, client_id="")
+
+        result = self._result(self._usecase(tm), token)
+
+        assert isinstance(result, UserInfoError)
+        assert result.error == "invalid_token"
+
+    def test_api_resource_audience_is_accepted(self) -> None:
+        tm = _make_token_manager()
+        token = _access_token(tm, audience="sample-api")
+        usecase = self._usecase(
+            tm, api_resources=_StubApiResourceReader([ApiResource(name="sample-api")])
+        )
+
+        result = self._result(usecase, token)
+
+        assert not isinstance(result, UserInfoError)
+
+    def test_api_resource_indicator_audience_is_accepted(self) -> None:
+        tm = _make_token_manager()
+        token = _access_token(tm, audience="https://api.example/protected")
+        usecase = self._usecase(
+            tm,
+            api_resources=_StubApiResourceReader(
+                [ApiResource(name="sample-api", indicator="https://api.example/protected")]
+            ),
+        )
+
+        result = self._result(usecase, token)
+
+        assert not isinstance(result, UserInfoError)
+
+    def test_api_resource_without_reader_is_refused(self) -> None:
+        tm = _make_token_manager()
+        token = _access_token(tm, audience="sample-api")
+
+        result = self._result(self._usecase(tm), token)
+
+        assert isinstance(result, UserInfoError)
+        assert result.error == "invalid_token"
+
+    def test_explicit_expected_audiences_override_default(self) -> None:
+        tm = _make_token_manager()
+        token = _access_token(tm, audience="explicit-app")
+        usecase = self._usecase(tm, expected_audiences=("explicit-app",))
+
+        result = self._result(usecase, token)
+
+        assert not isinstance(result, UserInfoError)
+
+    def test_explicit_list_refuses_client_id_audience(self) -> None:
+        tm = _make_token_manager()
+        token = _access_token(tm)
+        usecase = self._usecase(tm, expected_audiences=("explicit-app",))
+
+        result = self._result(usecase, token)
+
+        assert isinstance(result, UserInfoError)
+        assert result.error == "invalid_token"

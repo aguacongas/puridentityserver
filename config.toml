@@ -369,8 +369,14 @@ par_ttl_seconds = 90
 # (en-tête `Authorization: Bearer`, en-tête `x-fapi-interaction-id` échoyée).
 # - protected_resource_enabled : monte la ressource protégée (404 sinon).
 #   Le `resource.resourceUrl` des plans de certification y pointe.
-# Surchargeable via `PURIDENTITYSERVER_PROTECTED_RESOURCE_ENABLED`.
+# - protected_resource_expected_audiences : audiences attendues pour valider
+#   le claim `aud` (RFC 9068 §4, issue #342) ; une liste explicite prime sur
+#   la liste par défaut (issuer, `client_id` du jeton, noms/indicators des
+#   ApiResources enregistrées). Vide = défaut documenté.
+# Surchargeables via `PURIDENTITYSERVER_PROTECTED_RESOURCE_ENABLED` et
+# `PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES` (virgules).
 protected_resource_enabled = true
+protected_resource_expected_audiences = []
 
 # API d'autorisation AuthZEN 1.0 - PDP (issue #174) : POST
 # /access/v1/evaluation rend la decision `permit`/`deny` d'une demande

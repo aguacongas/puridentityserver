@@ -31,6 +31,8 @@ from puridentityserver.application.claim_authorizer import (
     BearerClaimAuthorizer,
     ClaimRule,
 )
+from puridentityserver.domain.authorization import Scope
+from puridentityserver.domain.jwks import JWTAlgorithm
 from puridentityserver.domain.revocation import RevokedSubject, RevokedToken, token_hash
 from puridentityserver.domain.userinfo import UserClaims
 from puridentityserver.infrastructure import bearer as bearer_module
@@ -322,6 +324,21 @@ class TestAdminSettings:
         assert settings.admin_required_claim_values == ("admin", "operator")
         assert settings.registration_required_claim_values == ("register",)
 
+    def test_env_splits_protected_resource_expected_audiences(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            "PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES",
+            "https://api.example/protected, sample-api",
+        )
+
+        settings = Settings(_env_file=None)
+
+        assert settings.protected_resource_expected_audiences == (
+            "https://api.example/protected",
+            "sample-api",
+        )
+
 
 class TestBearerVerifierSelection:
     """Couvre le choix du vérificateur local ou distant (JWKS)."""
@@ -352,6 +369,69 @@ class TestBearerVerifierSelection:
             build_bearer_verifier(settings, self._manager(), InMemoryRevokedTokenRepository()),
             JwksBearerVerifier,
         )
+
+
+class TestLocalBearerVerifierAudience:
+    """Couvre le contrôle d'audience du vérificateur local (RFC 9068 §4, issue #342)."""
+
+    def _token(self, manager: PyJWTTokenManager, audience: str | list[str] = "management") -> str:
+        """Émet un access token local portant ``audience``."""
+        return run(
+            manager.create_access_token(
+                algorithm=JWTAlgorithm.RS256,
+                issuer=_ISSUER,
+                subject="admin-app",
+                audience=audience,
+                expires_at=9999999999,
+                issued_at=1000000000,
+                scopes=frozenset({Scope("admin")}),
+            )
+        )
+
+    def _manager(self) -> PyJWTTokenManager:
+        return PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
+
+    def test_accepts_token_with_expected_audience(self) -> None:
+        manager = self._manager()
+        verifier = LocalBearerVerifier(
+            manager, _ISSUER, InMemoryRevokedTokenRepository(), audience="management"
+        )
+
+        claims = run(verifier.verify(self._token(manager)))
+
+        assert claims is not None
+        assert claims["aud"] == "management"
+
+    def test_accepts_token_with_audience_list_containing_expected(self) -> None:
+        manager = self._manager()
+        verifier = LocalBearerVerifier(
+            manager, _ISSUER, InMemoryRevokedTokenRepository(), audience="management"
+        )
+
+        claims = run(verifier.verify(self._token(manager, ["other", "management"])))
+
+        assert claims is not None
+
+    def test_refuses_token_with_foreign_audience(self) -> None:
+        manager = self._manager()
+        verifier = LocalBearerVerifier(
+            manager, _ISSUER, InMemoryRevokedTokenRepository(), audience="management"
+        )
+
+        assert run(verifier.verify(self._token(manager, "other-app"))) is None
+
+    def test_empty_audience_disables_check(self) -> None:
+        manager = self._manager()
+        verifier = LocalBearerVerifier(manager, _ISSUER, InMemoryRevokedTokenRepository())
+
+        assert run(verifier.verify(self._token(manager, "other-app"))) is not None
+
+    def test_refuses_invalid_token(self) -> None:
+        verifier = LocalBearerVerifier(
+            self._manager(), _ISSUER, InMemoryRevokedTokenRepository(), audience="management"
+        )
+
+        assert run(verifier.verify("pas-un-jwt")) is None
 
 
 class TestJwksBearerVerifier:

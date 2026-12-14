@@ -1,9 +1,18 @@
 """Cas d'utilisation : endpoint UserInfo (OIDC Core 1.0 §5.3, RFC 6750 §2).
 
-Valide l'access token Bearer, récupère les claims de l'utilisateur via le
+Valide l'access token Bearer (signature, ``iss``, expiration, révocation
+et ``aud`` — RFC 9068 §4), récupère les claims de l'utilisateur via le
 ``ClaimsProvider`` injecté et filtre ces claims selon les scopes accordés
 au jeton (OIDC Core 1.0 §5.4) élargis des claims du member ``userinfo``
 du paramètre ``claims`` porté par l'access_token (OIDC Core 1.0 §5.5).
+
+Le claim ``aud`` est validé contre la liste d'audiences attendues
+(RFC 9068 §4) : une liste explicite de la configuration prime ; à défaut
+de liste explicite, la liste par défaut documentée vaut l'issuer, le
+``client_id`` émettant dans le jeton (claim privé RFC 9068 §2.2 — l'audience
+« sans resource indicator », RFC 8707 §2) et les noms/indicators des
+ApiResources enregistrées. Un jeton dont l'``aud`` n'intersecte aucune
+audience attendue est rejeté (``invalid_token``).
 
 Un access token lié à une clé DPoP (RFC 9449 §5.1, claim ``cnf.jkt``)
 n'est accepté que via le scheme ``DPoP`` avec une preuve dont l'empreinte
@@ -25,6 +34,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from puridentityserver.application.audience import audience_matches, expected_audience_set
 from puridentityserver.application.claims_request import (
     allowed_scope_claims,
     requested_userinfo_claims,
@@ -44,6 +54,7 @@ from puridentityserver.interfaces.domain.dpop import DpopProofValidator, DpopVal
 from puridentityserver.interfaces.domain.tokens import TokenManager
 from puridentityserver.interfaces.domain.userinfo import ClaimsProvider
 from puridentityserver.interfaces.repositories.readers import (
+    ApiResourceReader,
     ClientReader,
     IdentityResourceReader,
 )
@@ -56,11 +67,21 @@ _DPOP_CHALLENGE_INVALID = 'DPoP error="invalid_token"'
 
 @dataclass(frozen=True, slots=True)
 class UserInfoConfig:
-    """Paramètres de l'endpoint UserInfo."""
+    """Paramètres de l'endpoint UserInfo.
+
+    ``expected_audiences`` porte la liste des audiences attendues pour
+    valider le claim ``aud`` (RFC 9068 §4). Une liste explicite prime et
+    remplace la liste par défaut documentée (issuer, ``client_id`` du
+    jeton, noms/indicators des ApiResources) — ``api_resources``
+    alimente la liste par défaut et n'est utilisé que lorsque
+    ``expected_audiences`` est vide.
+    """
 
     issuer: str
     userinfo_endpoint: str = ""
     subject_seed: str = ""
+    expected_audiences: tuple[str, ...] = ()
+    api_resources: ApiResourceReader | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +184,18 @@ class UserInfoUseCase:
             return UserInfoError(
                 error="invalid_token",
                 error_description="Access token invalide, expiré ou de l'émetteur inattendu",
+            )
+
+        expected = await expected_audience_set(
+            self._config.expected_audiences,
+            issuer=self._config.issuer,
+            client_id=claims.get("client_id"),
+            api_resources=self._config.api_resources,
+        )
+        if not audience_matches(claims.get("aud"), expected):
+            return UserInfoError(
+                error="invalid_token",
+                error_description="Access token dont l'audience est inattendue",
             )
 
         if await self._blacklist.is_revoked(token_hash(request.access_token)):
