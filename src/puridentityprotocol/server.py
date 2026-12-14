@@ -592,6 +592,9 @@ class ProtocolDependencies:
             session_rotation_days=settings.jwks_rotation_days,
             session_grace_period_days=settings.jwks_grace_period_days,
             password_policy=settings.password_policy,
+            cookie_secure=settings.cookie_secure,
+            trusted_origin=settings.base_url or settings.issuer,
+            trust_proxy_headers=settings.trust_proxy_headers,
         )
         self.config = _discovery_config(settings, self._token_endpoint_auth_methods(settings))
         self.jwks_usecase = JWKSetUseCase(

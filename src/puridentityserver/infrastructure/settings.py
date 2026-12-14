@@ -768,6 +768,14 @@ class Settings(BaseSettings):
     # sur une exposition directe.
     trust_proxy_headers: bool = False
 
+    # Cookie de session de l'identité : drapeau `Secure` (RFC 6265 §5.3) —
+    # défaut `true` : le cookie ne quitte jamais une connexion non TLS.
+    # Passé à `false` uniquement pour un service délibérément servi en
+    # HTTP clair (dev local, harness de tests sans TLS), jamais derrière
+    # un reverse proxy qui termine le TLS (le cookie traverse alors
+    # l'origine publique en HTTPS).
+    cookie_secure: bool = True
+
     # Certificat client mTLS (RFC 8705) transmis par le proxy de
     # terminaison TLS : noms d'en-têtes configurables pour s'adapter à
     # n'importe quelle plateforme (Cloudflare Transform Rules RFC 9440
