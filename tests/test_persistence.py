@@ -13,12 +13,16 @@ import pytest
 from sqlalchemy import text
 
 from puridentityserver.application.jwks import JWKSetConfig, JWKSetUseCase
+from puridentityserver.domain.dpop import DPoPReplay
 from puridentityserver.domain.jwks import JWTAlgorithm, KeyPair, KeyUse
 from puridentityserver.infrastructure.jwks import DefaultKeyManager
 from puridentityserver.infrastructure.persistence.factory import build_key_pair_repository
 from puridentityserver.infrastructure.persistence.memory.keys import InMemoryKeyPairRepository
 from puridentityserver.infrastructure.persistence.sql import base as sql_base
 from puridentityserver.infrastructure.persistence.sql.base import async_dsn
+from puridentityserver.infrastructure.persistence.sql.dpop_replays import (
+    SQLDpopReplayRepository,
+)
 from puridentityserver.infrastructure.persistence.sql.keys import (
     KeyPairRow,
     SQLKeyPairRepository,
@@ -39,6 +43,12 @@ def run(awaitable: Awaitable[_T]) -> _T:
 
 async def _make_repo(tmp_path: Path) -> SQLKeyPairRepository:
     repo = SQLKeyPairRepository(f"sqlite+aiosqlite:///{tmp_path / 'keys.db'}")
+    await repo.initialise()
+    return repo
+
+
+async def _make_dpop_repo(tmp_path: Path) -> SQLDpopReplayRepository:
+    repo = SQLDpopReplayRepository(f"sqlite+aiosqlite:///{tmp_path / 'replays.db'}")
     await repo.initialise()
     return repo
 
@@ -290,6 +300,48 @@ def test_sql_repo_refuses_second_holder_of_family_slot(tmp_path: Path) -> None:
 
     assert [key.kid for key in run(repo.find_all())] == ["first"]
     _close(repo)
+
+
+def test_sql_dpop_repo_save_if_absent_refuses_duplicate(tmp_path: Path) -> None:
+    """Le second ``save_if_absent`` d'un même ``jti_hash`` rend ``False`` (issue #350).
+
+    La clé primaire rejette la seconde insertion : le conflit est traduit
+    en ``False`` (rejet protocolaire) au lieu d'un ``IntegrityError``
+    qui se serait muée en réponse ``500``.
+    """
+    repo = run(_make_dpop_repo(tmp_path))
+    replay = DPoPReplay(
+        jti_hash="a" * 64,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+    )
+
+    assert run(repo.save_if_absent(replay)) is True
+    assert run(repo.save_if_absent(replay)) is False
+    run(repo.close())
+
+
+def test_sql_dpop_repo_concurrent_save_accepts_once(tmp_path: Path) -> None:
+    """Deux ``save_if_absent`` simultanés d'un même ``jti_hash`` : un seul ``True`` (issue #350).
+
+    Chaque appel possède sa session : la seconde insertion perd sur la
+    clé primaire et la rend ``False`` — rejet protocolaire, jamais une
+    ``IntegrityError`` propagée qui se muée en réponse ``500``.
+    """
+    repo = run(_make_dpop_repo(tmp_path))
+    replay = DPoPReplay(
+        jti_hash="b" * 64,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+    )
+
+    async def _both() -> list[bool]:
+        results = await asyncio.gather(
+            repo.save_if_absent(replay),
+            repo.save_if_absent(replay),
+        )
+        return list(results)
+
+    assert sorted(run(_both())) == [False, True]
+    run(repo.close())
 
 
 def test_sql_repo_keeps_distinct_null_slots_for_drain_keys(tmp_path: Path) -> None:

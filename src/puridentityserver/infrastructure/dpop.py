@@ -110,14 +110,12 @@ class PyJWTDpopProofValidator:
 
         now = datetime.now(timezone.utc)
         digest = jti_hash(payload.jti)
-        if await self._replays.is_used(digest):
-            return _reject("Le jti de la preuve DPoP a déjà été présenté (RFC 9449 §11)")
-        await self._replays.save(
-            DPoPReplay(
-                jti_hash=digest,
-                expires_at=now + timedelta(seconds=2 * DPOP_IAT_SKEW_SECONDS),
-            )
+        replay = DPoPReplay(
+            jti_hash=digest,
+            expires_at=now + timedelta(seconds=2 * DPOP_IAT_SKEW_SECONDS),
         )
+        if not await self._replays.save_if_absent(replay):
+            return _reject("Le jti de la preuve DPoP a déjà été présenté (RFC 9449 §11)")
         await self._replays.purge_expired()
         return DPoPProof(
             jkt=thumbprint,

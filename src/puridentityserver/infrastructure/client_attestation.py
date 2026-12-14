@@ -232,13 +232,13 @@ class PyJWTClientAttestationVerifier:
         if not isinstance(jti, str) or not jti:
             return "claim jti absente ou vide du PoP (§5.2)"
         digest = jti_hash(f"{_JTI_NAMESPACE}{jti}")
-        if await self._replays.is_used(digest):
-            return "jti du PoP déjà présenté (anti-replay, §9-12)"
         # L'entrée est purgée au-delà de la fenêtre d'iat encore acceptée.
         expires_at = datetime.now(timezone.utc) + timedelta(
             seconds=_ATTESTATION_POP_IAT_SKEW_SECONDS + _LEEWAY_SECONDS
         )
-        await self._replays.save(DPoPReplay(jti_hash=digest, expires_at=expires_at))
+        replay = DPoPReplay(jti_hash=digest, expires_at=expires_at)
+        if not await self._replays.save_if_absent(replay):
+            return "jti du PoP déjà présenté (anti-replay, §9-12)"
         await self._replays.purge_expired()
         return None
 

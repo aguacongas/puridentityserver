@@ -24,7 +24,10 @@ client seed public **avec ``require_dpop = true``**) puis joue le scénario :
    DPoP`` (le lien se conserve au renouvellement, RFC 9449 §5.1) ;
 8. ``/authorize`` avec ``dpop_jkt`` (autre clé) puis ``/token`` avec la
    preuve d'une autre clé -> ``400 invalid_grant`` (mismatch d'empreinte,
-   RFC 9449 §10).
+   RFC 9449 §10) ;
+9. double soumission **concurrente** d'une même preuve sur ``/userinfo``
+   -> exactement un ``200`` et un ``401 invalid_dpop_proof``, jamais un
+   ``500`` : l'anti-rejeu est atomique (issue #350).
 
 Le sous-processus est terminé dans tous les cas (``finally``) et un
 garde-fou borne la durée totale.
@@ -42,6 +45,7 @@ import json
 import secrets
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -189,13 +193,13 @@ def _run_scenario() -> None:
         assert "RS256" not in algorithms, algorithms
         assert "none" not in algorithms, algorithms
         assert not any(name.startswith("HS") for name in algorithms), algorithms
-        print(f"  [1/8] discovery OK (dpop_signing_alg_values_supported={algorithms})")
+        print(f"  [1/9] discovery OK (dpop_signing_alg_values_supported={algorithms})")
 
         code = _authorize(http)
         response = _token(http, code)
         assert response.status_code == 400, response.text
         assert response.json()["error"] == "invalid_request", response.text
-        print("  [2/8] /token sans preuve -> 400 invalid_request (require_dpop) OK")
+        print("  [2/9] /token sans preuve -> 400 invalid_request (require_dpop) OK")
 
         proof = _proof(key, htu=token_url)
         response = _token(http, code, proof=proof)
@@ -208,18 +212,18 @@ def _run_scenario() -> None:
         assert claims["cnf"]["jkt"] == _thumbprint(key), claims["cnf"]
         access_token = payload["access_token"]
         refresh_token = payload["refresh_token"]
-        print("  [3/8] /token avec preuve -> 200 token_type=DPoP + cnf.jkt OK")
+        print("  [3/9] /token avec preuve -> 200 token_type=DPoP + cnf.jkt OK")
 
         code = _authorize(http)
         response = _token(http, code, proof=proof)
         assert response.status_code == 400, response.text
         assert response.json()["error"] == "invalid_dpop_proof", response.text
-        print("  [4/8] rejeu de la preuve (jti déjà présenté) -> 400 invalid_dpop_proof OK")
+        print("  [4/9] rejeu de la preuve (jti déjà présenté) -> 400 invalid_dpop_proof OK")
 
         response = http.get(f"{userinfo_url}", headers={"Authorization": f"Bearer {access_token}"})
         assert response.status_code == 401, response.text
         assert response.headers["www-authenticate"].startswith('DPoP error="invalid_token"')
-        print("  [5/8] /userinfo Bearer sur jeton lié -> 401 + WWW-Authenticate: DPoP OK")
+        print("  [5/9] /userinfo Bearer sur jeton lié -> 401 + WWW-Authenticate: DPoP OK")
 
         userinfo_proof = _proof(
             key, htu=userinfo_url, method="GET", ath=_access_token_hash(access_token)
@@ -230,7 +234,7 @@ def _run_scenario() -> None:
         )
         assert response.status_code == 200, response.text
         assert "sub" in response.json(), response.json()
-        print("  [6/8] /userinfo scheme DPoP + ath -> 200 (claims) OK")
+        print("  [6/9] /userinfo scheme DPoP + ath -> 200 (claims) OK")
 
         response = http.post(
             token_url,
@@ -242,7 +246,7 @@ def _run_scenario() -> None:
         )
         assert response.status_code == 400, response.text
         assert response.json()["error"] == "invalid_request", response.text
-        print("  [7a/8] refresh lié sans preuve -> 400 invalid_request OK")
+        print("  [7a/9] refresh lié sans preuve -> 400 invalid_request OK")
 
         response = http.post(
             token_url,
@@ -260,13 +264,34 @@ def _run_scenario() -> None:
             refreshed["access_token"], options={"verify_signature": False, "verify_exp": False}
         )
         assert refreshed_claims["cnf"]["jkt"] == _thumbprint(key), refreshed_claims["cnf"]
-        print("  [7b/8] refresh avec preuve -> 200 token_type=DPoP (lien conservé) OK")
+        print("  [7b/9] refresh avec preuve -> 200 token_type=DPoP (lien conservé) OK")
 
         code = _authorize(http, dpop_jkt=_thumbprint(other_key))
         response = _token(http, code, proof=_proof(key, htu=token_url))
         assert response.status_code == 400, response.text
         assert response.json()["error"] == "invalid_grant", response.text
-        print("  [8/8] preuve d'une autre clé que dpop_jkt -> 400 invalid_grant OK")
+        print("  [8/9] preuve d'une autre clé que dpop_jkt -> 400 invalid_grant OK")
+
+        race_proof = _proof(
+            key, htu=userinfo_url, method="GET", ath=_access_token_hash(access_token)
+        )
+        race_headers = {"Authorization": f"DPoP {access_token}", "DPoP": race_proof}
+
+        def _deliver() -> httpx.Response:
+            with httpx.Client(follow_redirects=False, timeout=_HTTP_TIMEOUT) as twin:
+                return twin.get(userinfo_url, headers=race_headers)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(_deliver), pool.submit(_deliver)]
+            responses = [future.result() for future in futures]
+        statuses = sorted(item.status_code for item in responses)
+        assert statuses == [200, 401], [item.text for item in responses]
+        loser = next(item for item in responses if item.status_code == 401)
+        assert loser.json()["error"] == "invalid_dpop_proof", loser.text
+        print(
+            "  [9/9] double soumission concurrente d'une même preuve -> "
+            "un 200 et un 401 invalid_dpop_proof (jamais 500) OK"
+        )
     print()
 
 
