@@ -54,6 +54,7 @@ from puridentityserver.domain.authorization import (
 )
 from puridentityserver.domain.dpop import (
     DPOP_PROOF_TYPE,
+    DPoPReplay,
     access_token_hash,
 )
 from puridentityserver.domain.jwks import JWTAlgorithm
@@ -294,6 +295,27 @@ class TestDpopProofValidator:
         assert isinstance(second, DpopValidationError)
         assert "déjà" in second.error_description
 
+    def test_concurrent_replay_accepted_once(self) -> None:
+        """Deux validations concurrentes d'une même preuve : une seule passe (issue #350)."""
+        key = ec.generate_private_key(ec.SECP256R1())
+        validator, _ = _validator()
+        proof = _proof(key)
+
+        async def _race() -> list[object]:
+            results = await asyncio.gather(
+                validator.validate(proof=proof, htu=_TOKEN_ENDPOINT, method="POST"),
+                validator.validate(proof=proof, htu=_TOKEN_ENDPOINT, method="POST"),
+            )
+            return list(results)
+
+        results = run(_race())
+        accepted = [item for item in results if not isinstance(item, DpopValidationError)]
+        rejected = [item for item in results if isinstance(item, DpopValidationError)]
+
+        assert len(accepted) == 1
+        assert len(rejected) == 1
+        assert "déjà" in rejected[0].error_description
+
     def test_accepts_valid_proof_and_returns_binding(self) -> None:
         key = ec.generate_private_key(ec.SECP256R1())
         validator, replays = _validator()
@@ -306,6 +328,21 @@ class TestDpopProofValidator:
         assert result.nonce == "server-nonce"
         assert result.htm == "POST"
         assert run(replays.is_used(hashlib.sha256(result.jti.encode()).hexdigest()))
+
+
+class TestDpopReplayStore:
+    """Couvre l'insertion atomique du store anti-replay (issue #350)."""
+
+    def test_save_if_absent_tranche_la_course(self) -> None:
+        """Le second enregistrement d'une même empreinte est refusé (``False``)."""
+        replays = InMemoryDpopReplayRepository()
+        replay = DPoPReplay(
+            jti_hash="d" * 64,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        )
+
+        assert run(replays.save_if_absent(replay)) is True
+        assert run(replays.save_if_absent(replay)) is False
 
 
 class TestDpopGrantGuard:
@@ -338,13 +375,13 @@ class TestDpopGrantGuard:
         result = self._evaluate(self._client(require_dpop=True), "")
 
         assert isinstance(result, DpopGuardError)
-        assert result.error == "invalid_dpop_proof"
+        assert result.error == "invalid_request"
 
     def test_requires_proof_for_bound_request(self) -> None:
         result = self._evaluate(self._client(), "", bound_jkt="une-empreinte")
 
         assert isinstance(result, DpopGuardError)
-        assert result.error == "invalid_dpop_proof"
+        assert result.error == "invalid_request"
 
     def test_rejects_invalid_proof(self) -> None:
         result = self._evaluate(self._client(), "preuve-malformee")
@@ -449,7 +486,7 @@ class TestTokenUseCaseDPoP:
 
         result = run(usecase.execute(self._request("")))
 
-        assert getattr(result, "error", "") == "invalid_dpop_proof"
+        assert getattr(result, "error", "") == "invalid_request"
 
     def test_issues_bound_token_with_valid_proof(self) -> None:
         usecase, codes, _ = self._make_usecase(require_dpop=True)
@@ -470,7 +507,7 @@ class TestTokenUseCaseDPoP:
 
         result = run(usecase.execute(self._request("")))
 
-        assert getattr(result, "error", "") == "invalid_dpop_proof"
+        assert getattr(result, "error", "") == "invalid_request"
 
     def test_rejects_proof_of_another_key_on_bound_code(self) -> None:
         usecase, codes, _ = self._make_usecase()
@@ -540,7 +577,7 @@ class TestTokenUseCaseDPoP:
             )
         )
 
-        assert getattr(result, "error", "") == "invalid_dpop_proof"
+        assert getattr(result, "error", "") == "invalid_request"
 
 
 class TestUserInfoDPoP:
@@ -795,7 +832,7 @@ class TestDpopHttpEndpoints:
             response = self._token_request(client, code)
 
         assert response.status_code == 400
-        assert response.json()["error"] == "invalid_dpop_proof"
+        assert response.json()["error"] == "invalid_request"
 
     def test_token_issues_dpop_bound_access_token(self) -> None:
         key = ec.generate_private_key(ec.SECP256R1())

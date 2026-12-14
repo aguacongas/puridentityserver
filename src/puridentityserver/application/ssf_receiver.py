@@ -155,7 +155,8 @@ class SsfReceiverUseCase:
         subject = await self._subject(claims, metadata)
         if isinstance(subject, SsfError):
             return subject
-        await self._remember(claims)
+        if not await self._remember(claims):
+            return None
         await self._revoke(subject)
         return None
 
@@ -181,16 +182,21 @@ class SsfReceiverUseCase:
         """Indique que le ``jti`` du SET a déjà été acquitté (fenêtre glissante)."""
         return await self._replays.is_used(_replay_digest(claims))
 
-    async def _remember(self, claims: dict[str, object]) -> None:
+    async def _remember(self, claims: dict[str, object]) -> bool:
         """Trace le ``jti`` d'un SET accepté (anti-replay, expiration glissante).
 
         Un SET refusé en amont n'est **pas** tracé : sa prochaine
         livraison subira la même validation et restera rejouable.
+        Retourne ``False`` si une livraison concurrente a déjà tracé ce
+        ``jti`` : l'appelant doit alors s'abstenir d'agir (issue #350).
         """
         digest = _replay_digest(claims)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=_REPLAY_WINDOW_SECONDS)
-        await self._replays.save(DPoPReplay(jti_hash=digest, expires_at=expires_at))
+        replay = DPoPReplay(jti_hash=digest, expires_at=expires_at)
+        if not await self._replays.save_if_absent(replay):
+            return False
         await self._replays.purge_expired()
+        return True
 
     async def _subject(
         self, claims: dict[str, object], metadata: SsfTransmitterMetadata

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, DateTime, String, delete
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -62,8 +63,15 @@ class SQLDpopReplayRepository:
         """Ferme proprement le moteur (libère les connexions)."""
         await self._engine.dispose()
 
-    async def save(self, replay: DPoPReplay) -> None:
-        """Insère le ``jti`` présenté (insertion par ``jti_hash``)."""
+    async def save_if_absent(self, replay: DPoPReplay) -> bool:
+        """Insère le ``jti`` s'il est inconnu ; ``False`` s'il était déjà présent.
+
+        Un conflit d'unicité sur la clé primaire ``jti_hash`` — notamment
+        la seconde insertion d'une course entre deux requêtes — est
+        traduit en ``False`` plutôt que laissé fuir en ``IntegrityError``
+        (réponse ``500``), à l'image de ``SQLKeyPairRepository.save``
+        (issue #350).
+        """
         async with self._session_factory() as session:
             session.add(
                 DpopReplayRow(
@@ -72,7 +80,12 @@ class SQLDpopReplayRepository:
                     seen_at=replay.seen_at,
                 )
             )
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                return False
+        return True
 
     async def is_used(self, jti_hash: str) -> bool:
         """Indique si l'empreinte figure déjà dans le store."""

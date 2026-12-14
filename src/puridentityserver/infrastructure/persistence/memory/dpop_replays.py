@@ -24,10 +24,17 @@ class InMemoryDpopReplayRepository:
         self._replays: dict[str, DPoPReplay] = {}
         self._lock = asyncio.Lock()
 
-    async def save(self, replay: DPoPReplay) -> None:
-        """Enregistre le ``jti`` présenté (insertion par ``jti_hash``)."""
+    async def save_if_absent(self, replay: DPoPReplay) -> bool:
+        """Insère le ``jti`` s'il est inconnu ; ``False`` s'il était déjà présent.
+
+        La vérification et l'insertion partagent le même verrou : sur une
+        course, un seul appelant obtient ``True`` (issue #350).
+        """
         async with self._lock:
+            if replay.jti_hash in self._replays:
+                return False
             self._replays[replay.jti_hash] = replay
+            return True
 
     async def is_used(self, jti_hash: str) -> bool:
         """Indique si l'empreinte a déjà été présentée."""

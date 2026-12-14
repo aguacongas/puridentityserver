@@ -23,7 +23,7 @@ Le scénario vérifie :
    **query** portant `code`, `state` et `iss` (RFC 9207) ;
 5. `/token` avec un `code_verifier` erroné → `400 invalid_grant`
    (le code d'autorisation reste intact) ;
-6. `/token` **sans preuve DPoP** → `400 invalid_dpop_proof` ; avec la
+6. `/token` **sans preuve DPoP** → `400 invalid_request` ; avec la
    bonne preuve fraîche → `200` : `token_type=DPoP`, claim `cnf.jkt`
    (RFC 9449 §6.1), id_token `PS256` et `refresh_token` ;
 7. `/protected-resource` sans preuve → `401` ; avec preuve portant
