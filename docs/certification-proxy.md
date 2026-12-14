@@ -237,10 +237,12 @@ curl -s -D - -o NUL -X TRACE "https://puridentity-op-cert.duckdns.org/" | grep -
 
 `server_tokens off;` masque le banner mais ne met pas nginx à jour : l'alerte
 ZAP 20020 (version affectée par des CVE connues) ne se résorbe durablement que par
-le niveau de patch des paquets de la VM — `sudo apt update && sudo apt upgrade nginx`
-(Ubuntu) ou `sudo dnf update nginx` (Oracle Linux), en contrôlant les correctifs
-distrib publiés pour le build installé (le numéro de version peut ne pas changer
-quand la distrib backporte). Après redéploiement et patch, relancer le scan
+le niveau de patch éditorial de la VM — `sudo apt update && sudo apt upgrade nginx`
+(Ubuntu) ou, sur Oracle Linux, le passage au stream de module `nginx:1.26`
+(`sudo dnf module enable nginx:1.26 && sudo dnf module update nginx`, issue #363)
+— en contrôlant les correctifs de la distrib (un simple `dnf update nginx` est
+une **no-op** sur le canal 1.20.1 ; le numéro exact peut ne pas changer quand la distrib
+backporte). Après redéploiement et patch, relancer le scan
 (`workflow_dispatch` sur `zap-full-scan.yml`) : les issues #332/#334 sont
 auto-gérées par l'action et se mettront à jour.
 
