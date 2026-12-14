@@ -18,7 +18,7 @@ puis joue le flux complet FAPI2 en 8 étapes :
    **query** : ``code``, ``state`` et ``iss`` (RFC 9207) ;
 5. ``/token`` avec un ``code_verifier`` erroné → ``400 invalid_grant``
    (le code reste intact) ;
-6. ``/token`` **sans preuve DPoP** → ``400 invalid_dpop_proof`` ; avec la
+6. ``/token`` **sans preuve DPoP** → ``400 invalid_request`` ; avec la
    bonne preuve fraîche → ``200`` : ``token_type=DPoP``, ``cnf.jkt`` dans
    l'access token, id_token ``PS256`` et refresh_token ;
 7. ``/protected-resource`` sans preuve → ``401`` ; avec preuve (``ath``)
@@ -145,7 +145,7 @@ def _check_bound_token(harness: Fapi2Harness, code: str, *, verifier: str) -> di
     refused = harness.token_request(form)
     payload = dict(refused.json())
     assert refused.status_code in (400, 401), (refused.status_code, payload)
-    assert payload.get("error") == "invalid_dpop_proof", payload
+    assert payload.get("error") == "invalid_request", payload
     proof = harness.dpop.proof(harness.token_endpoint)
     response = harness.token_request(form, dpop=proof)
     assert response.status_code == 200, (response.status_code, response.text[:300])

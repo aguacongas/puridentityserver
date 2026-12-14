@@ -25,6 +25,9 @@ Le scénario vérifie :
    renouvellement (RFC 9449 §5.1) ;
 8. `/authorize` avec `dpop_jkt` (autre clé) puis `/token` avec la preuve d'une
    autre clé → `400 invalid_grant` (mismatch d'empreinte, RFC 9449 §10).
+9. double soumission **concurrente** d'une même preuve sur `/userinfo`
+   → exactement un `200` et un `401 invalid_dpop_proof`, jamais un
+   `500` : l'anti-rejeu est atomique (issue #350).
 
 ## Lancement
 
@@ -32,7 +35,7 @@ Le scénario vérifie :
 uv run python samples/dpop-client/smoke_test.py
 ```
 
-Attendu : `=== SCÉNARIO OK en <n>s ===` (8 étapes `[1/8]` à `[8/8]`).
+Attendu : `=== SCÉNARIO OK en <n>s ===` (9 étapes `[1/9]` à `[9/9]`).
 
 ## À quoi sert DPoP ?
 
@@ -51,7 +54,9 @@ Points du scénario, par clause RFC 9449 :
 - **§5.1** le jeton émis porte `cnf.jkt` (empreinte RFC 7638 de la clé) et
   `token_type: DPoP`, au premier échange comme au renouvellement du refresh ;
 - **§11** le `jti` de chaque preuve est mémorisé (anti-replay) : rejouer la
-  même preuve vaut `invalid_dpop_proof` ;
+  même preuve vaut `invalid_dpop_proof`, et l'insertion est **atomique** -
+  deux soumissions concurrentes d'une même preuve n'en laissent passer
+  qu'une seule, sans `500` (issue #350) ;
 - **§7** `/userinfo` exige le scheme `DPoP` + une preuve `ath` (empreinte du
   jeton présenté) pour un jeton lié — le scheme `Bearer` est refusé avec un
   challenge `DPoP error="invalid_token"` ;

@@ -18,10 +18,19 @@ class DpopReplayRepository(Protocol):
     Ne manipule que l'empreinte SHA-256 d'un ``jti`` (jamais le ``jti``
     en clair). Les entrées expirées doivent être purgées régulièrement
     (``purge_expired``) pour borner la taille du store.
+
+    L'insertion est **atomique** (``save_if_absent``) : l'appelant apparaît
+    comme le seul présentateur du ``jti`` même si deux requêtes
+    concurrentes portent la même preuve (issue #350).
     """
 
-    async def save(self, replay: DPoPReplay) -> None:
-        """Enregistre un ``jti`` présenté (insertion par ``jti_hash``)."""
+    async def save_if_absent(self, replay: DPoPReplay) -> bool:
+        """Insère le ``jti`` s'il est inconnu ; ``False`` s'il était déjà présent.
+
+        L'opération est atomique : sur une course entre deux appels, un
+        seul reçoit ``True`` — l'autre est traité comme un rejeu, sans
+        exception et sans réponse ``500``.
+        """
         ...
 
     async def is_used(self, jti_hash: str) -> bool:

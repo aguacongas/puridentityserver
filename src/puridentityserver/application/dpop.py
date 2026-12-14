@@ -82,17 +82,19 @@ class DpopGrantGuard:
     async def _missing_proof(client: Client, *, bound_jkt: str) -> DpopGuardResult:
         """Traite l'absence de preuve : obligation du drapeau, puis liaison.
 
-        RFC 9449 §5.2 : l'absence de preuve sur un endpoint qui l'exige
-        (client ``require_dpop`` ou demande liée) vaut ``invalid_dpop_proof``.
+        RFC 9449 §5.2 impose de rejeter la demande d'un client lié à DPoP
+        sans en-tête ; l'absence de preuve vaut ``invalid_request``
+        (paramètre requis manquant, RFC 6749 §5.2) — ``invalid_dpop_proof``
+        reste réservé à une preuve présente mais invalide (§4.3).
         """
         if client.require_dpop:
             return DpopGuardError(
-                "invalid_dpop_proof",
+                "invalid_request",
                 "Ce client exige une preuve DPoP (RFC 9449 §5.2)",
             )
         if bound_jkt:
             return DpopGuardError(
-                "invalid_dpop_proof",
+                "invalid_request",
                 "La demande est liée à une clé DPoP : preuve DPoP absente",
             )
         return DpopBinding()

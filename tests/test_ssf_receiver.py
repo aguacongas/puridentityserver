@@ -423,6 +423,35 @@ class TestSsfReceiverUseCase:
         assert run(refresh.find_by_token_hash("issued-after")) is not None
         assert run(revoked.is_subject_revoked("alice")) is True
 
+    def test_remember_refuses_second_trace_of_same_jti(self) -> None:
+        """Le second tracé d'un même ``jti`` échoue : la course est tranchée (issue #350)."""
+        usecase, _, _ = _usecase()
+        claims = _claims()
+
+        first = run(usecase._remember(claims))
+        second = run(usecase._remember(claims))
+
+        assert first is True
+        assert second is False
+
+    def test_concurrent_deliveries_are_both_acked(self) -> None:
+        """Deux livraisons simultanées du même SET : acquittées, sans exception (issue #350)."""
+        usecase, _, revoked = _usecase()
+        claims = _claims()
+        token = _token(claims)
+
+        async def _race() -> list[object]:
+            results = await asyncio.gather(
+                usecase.receive(token),
+                usecase.receive(token),
+            )
+            return list(results)
+
+        results = run(_race())
+
+        assert results == [None, None]
+        assert run(revoked.is_subject_revoked("alice")) is True
+
     @pytest.mark.parametrize(
         "claims",
         [

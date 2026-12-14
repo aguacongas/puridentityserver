@@ -192,10 +192,10 @@ class PyJWTSignedRequestObjectVerifier:
         if not isinstance(jti, str) or not jti:
             return _refus("claim jti absent ou vide")
         digest = jti_hash(f"{namespace}{jti}")
-        if await self._replays.is_used(digest):
-            return _refus("claim jti déjà présenté (anti-replay)")
         exp = datetime.fromtimestamp(_timestamp(claims, "exp"), tz=timezone.utc)
-        await self._replays.save(DPoPReplay(jti_hash=digest, expires_at=exp))
+        replay = DPoPReplay(jti_hash=digest, expires_at=exp)
+        if not await self._replays.save_if_absent(replay):
+            return _refus("claim jti déjà présenté (anti-replay)")
         await self._replays.purge_expired()
         return SignedRequestObjectResult(claims=claims)
 
