@@ -392,7 +392,6 @@ class _SessionCookieTransport(CookieTransport):
     @cookie_secure.setter
     def cookie_secure(self, value: bool) -> None:
         """Ignore la valeur de construction : la configuration serveur prime."""
-        return
 
 
 cookie_backend = AuthenticationBackend(

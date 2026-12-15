@@ -89,6 +89,13 @@ base_url = ""
 host = "127.0.0.1"
 port = 8000
 
+# Cookie de session : `Secure` désactivé car ce fichier sert un serveur
+# local en HTTP clair (démo/dev) — un cookie `Secure` ne serait jamais
+# renvoyé hors HTTPS, bloquant toute connexion (issue #343). Le défaut de
+# production reste `true` (PURIDENTITYSERVER_COOKIE_SECURE) : passez à
+# `true` ici derrière un reverse proxy qui termine le TLS.
+cookie_secure = false
+
 # Origines autorisées à appeler les endpoints depuis un navigateur (CORS) :
 # déduites automatiquement des `redirect_uris` et des `web_origins` des
 # clients actifs (enregistrés ou seedés). Aucune liste statique : un client
