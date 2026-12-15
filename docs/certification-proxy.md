@@ -189,7 +189,8 @@ Points clés (identiques au proxy local de certification) :
 - TLS 1.2/1.3 limité aux suites ECDHE (secret perfect forward) : toute suite RSA sans PFS fait échouer `DisallowInsecureCipher` (FAPI1) — même `ssl_ciphers` que `certification/local/nginx-mtls.conf`.
 - Buffers de requête **et** de réponse à 32k (`client_header_buffer_size`, `large_client_header_buffers 4 32k`, `proxy_buffer(s)`) : la trust chain du plan `federation` pèse ~9 Ko dans la query de `/authorize` — au-delà du défaut nginx (4 × 8k), le module `with-jar-and-get-and-trust-chain` reçoit un **414** et `…-post-and-trust-chain` un **502** (les deux étaient `INTERRUPTED` avant ces réglages).
 - `trust_proxy_headers = true` côté OP (déjà activé dans `config.render.toml`) pour reconstruire l'URL publique (claim `htu` DPoP, RFC 9449 §4.3).
-- Durcissement des réponses (issue #358, alertes ZAP #332/#334) : `server_tokens off;` (plus de version dans `Server:`), HSTS `max-age=31536000; includeSubDomains` en `always`, masquage des marqueurs de proxy amont (`X-Render-Origin-Server`, `Rndr-Id`, `Via` — divulgation de chaîne, ZAP 40025), et `Cache-Control: no-store` par défaut via un `map` sur `$upstream_http_cache_control` (valeur amont conservée quand elle existe — jamais de doublon ; le `map` est au niveau http, le fichier est inclus via `conf.d/`).
+- Durcissement des réponses (issue #358, alertes ZAP #332/#334) : `server_tokens off;` (plus de version dans `Server:`), HSTS `max-age=31536000; includeSubDomains` en `always`, masquage des marqueurs de proxy amont (`X-Render-Origin-Server`, `Rndr-Id`, `Via` — divulgation de chaîne, ZAP 40025), et politique de `Cache-Control` explicite via un `map` sur `"$upstream_http_cache_control|$upstream_status"` (issue #365, ZAP 10049) : valeur amont conservée telle quelle quand elle existe (jamais de doublon), sinon `no-store` sur 5xx (erreurs proxy/backend) et `public, max-age=60` sur les autres statuts 1xx-4xx (discovery, JWKS, robots, sitemap, favicon — réponses publiques idempotentes). Le `map` est au niveau http, le fichier est inclus via `conf.d/`.
+ - Durcissement du **port 80** (issue #334, alerte ZAP 40025) : bloc serveur dédié `listen 80 default_server;` (idem `[::]:80`) qui prime sur le serveur par défaut du `nginx.conf` d'origine (celui de l'OS, qui servait une page versionnée `nginx/1.20.1` + banner). Il répond **405** à TRACE/TRACK, **404** à OPTIONS (mêmes statuts que le port 443, mêmes banners masqués : ZAP ne détecte alors plus deux nœuds et n'alerte plus sur la divulgation du proxy) et **301 permanent** vers HTTPS pour tout le reste (GET/POST/... ; `Location` construit sur le nom d'hôte réel via `{HOSTNAME}`/`$request_uri`, aucun open redirect). HSTS n'est posé que sur le port 443 (une HSTS sur une 301 en clair serait ignorée par les navigateurs ; le navigateur est déjà redirigé vers HTTPS en une étape). Le port 80 reste exposé (le blind-spot de l'alerte 40025 balaie aussi ce port en HTTP clair).
 
 ```bash
 sudo cp certification/proxy/nginx-oracle.conf /etc/nginx/conf.d/puridentity.conf
@@ -213,7 +214,7 @@ sudo nginx -t && sudo systemctl reload nginx
 > en-têtes de certificat (fail-closed) et les modules mTLS échouent. Conserver
 > ce fichier pour tout rechargement ultérieur (le regénérer casserait la paire).
 
-**Redéploiement du template durci (issue #358) sur une VM existante** : recopier le
+**Redéploiement du template durci (issue #358, alerte ZAP 40025 issue #334) sur une VM existante** : recopier le
 fichier et rejouer les substitutions ci-dessus (le secret est relu depuis
 `/etc/nginx/puridentity-proxy-secret`, jamais régénéré), puis
 `sudo nginx -t && sudo systemctl reload nginx`. Vérifier les en-têtes :
@@ -221,15 +222,27 @@ fichier et rejouer les substitutions ci-dessus (le secret est relu depuis
 ```bash
 curl -sI "https://puridentity-op-cert.duckdns.org/.well-known/openid-configuration" | grep -iE '^(server|strict-transport-security|cache-control):'
 # attendu : Server: nginx (sans version), Strict-Transport-Security présent,
-# Cache-Control: no-store — et plus de rndr-id / x-render-origin-server.
+# Cache-Control: public, max-age=60 (ou valeur amont conservée) — et plus de rndr-id / x-render-origin-server.
+
+# Port 80 (alerte ZAP 40025) : redirection HTTPS + TRACE/OPTIONS durcis
+curl -s -D - -o NUL "http://puridentity-op-cert.duckdns.org/" | grep -iE '^(HTTP|server|location):'
+# attendu : 301 + Server: nginx (sans version) + Location: https://puridentity-op-cert.duckdns.org/
+curl -s -D - -o NUL -X TRACE "http://puridentity-op-cert.duckdns.org/" | grep -iE '^(HTTP|server):'
+# attendu : 405 + Server: nginx (sans version)
+curl -s -D - -o NUL -X OPTIONS "http://puridentity-op-cert.duckdns.org/" | grep -iE '^(HTTP|server):'
+# attendu : 404 + Server: nginx (sans version)
+curl -s -D - -o NUL -X TRACE "https://puridentity-op-cert.duckdns.org/" | grep -iE '^(HTTP|server):'
+# attendu : 405 (inchangé) — mêmes statuts et banner entre les deux ports.
 ```
 
 `server_tokens off;` masque le banner mais ne met pas nginx à jour : l'alerte
 ZAP 20020 (version affectée par des CVE connues) ne se résorbe durablement que par
-le niveau de patch des paquets de la VM — `sudo apt update && sudo apt upgrade nginx`
-(Ubuntu) ou `sudo dnf update nginx` (Oracle Linux), en contrôlant les correctifs
-distrib publiés pour le build installé (le numéro de version peut ne pas changer
-quand la distrib backporte). Après redéploiement et patch, relancer le scan
+le niveau de patch éditorial de la VM — `sudo apt update && sudo apt upgrade nginx`
+(Ubuntu) ou, sur Oracle Linux, le passage au stream de module `nginx:1.26`
+(`sudo dnf module enable nginx:1.26 && sudo dnf module update nginx`, issue #363)
+— en contrôlant les correctifs de la distrib (un simple `dnf update nginx` est
+une **no-op** sur le canal 1.20.1 ; le numéro exact peut ne pas changer quand la distrib
+backporte). Après redéploiement et patch, relancer le scan
 (`workflow_dispatch` sur `zap-full-scan.yml`) : les issues #332/#334 sont
 auto-gérées par l'action et se mettront à jour.
 
