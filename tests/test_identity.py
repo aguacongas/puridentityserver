@@ -558,26 +558,35 @@ async def test_reset_password_history_disabled_when_depth_zero(
 async def test_get_login_page_escapes_next_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """GET /login rend le formulaire HTML avec ``next`` échappé (XSS safe)."""
+    """GET /login assainit ``next`` (anti open-redirect) puis l'échappe (XSS safe)."""
     _inject_test_db(monkeypatch)
     await apply_schema()
     from puridentityserver.identity.config import login_router
 
     router = login_router()
-    for route in router.routes:
-        if route.path == "/login" and "GET" in route.methods:
-            page = await route.endpoint(next_url='"><script>')
-            break
-    else:
-        raise AssertionError("GET /login introuvable")
+    endpoint = next(
+        (
+            route.endpoint
+            for route in router.routes
+            if route.path == "/login" and "GET" in route.methods
+        ),
+        None,
+    )
+    assert endpoint is not None, "GET /login introuvable"
 
+    # chemin relatif valide : conservé tel quel puis échappé dans le HTML
+    page = await endpoint(next_url='/?q="><script>')
     assert isinstance(page, str)  # le endpoint renvoie le HTML brut (enveloppé par HTMLResponse)
     assert "Connexion à PurIdentityServer" in page
     assert 'name="username"' in page
-    assert 'value="&quot;&gt;&lt;script&gt;"' in page
+    assert 'value="/?q=&quot;&gt;&lt;script&gt;"' in page
     assert (
         "script" in page
     )  # seul le littéral « script » échappé apparaît (pas de balise effective)
+
+    # valeur non conforme (ni chemin relatif ni URL de l'OP) : repli sur /
+    page = await endpoint(next_url='"><script>')
+    assert 'value="/"' in page
 
 
 # ─────────────────────────────────────────────────────────────────────────────

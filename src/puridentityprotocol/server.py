@@ -306,6 +306,16 @@ def _client_attestation_verifier(
     )
 
 
+def _identity_trusted_origin(settings: Settings) -> str:
+    """Origine acceptée dans les URL de retour ``next`` (anti open-redirect).
+
+    ``base_url`` fait foi s'il est renseigné (URL publique reconstruite
+    derrière un proxy), sinon l'``issuer`` — les deux décrivent l'origine
+    de l'OP telle que les flux ``/authorize`` la produisent.
+    """
+    return settings.base_url or settings.issuer
+
+
 def _discovery_config(
     settings: Settings, token_endpoint_auth_methods: tuple[str, ...]
 ) -> DiscoveryConfig:
@@ -592,6 +602,9 @@ class ProtocolDependencies:
             session_rotation_days=settings.jwks_rotation_days,
             session_grace_period_days=settings.jwks_grace_period_days,
             password_policy=settings.password_policy,
+            cookie_secure=settings.cookie_secure,
+            trusted_origin=_identity_trusted_origin(settings),
+            trust_proxy_headers=settings.trust_proxy_headers,
         )
         self.config = _discovery_config(settings, self._token_endpoint_auth_methods(settings))
         self.jwks_usecase = JWKSetUseCase(

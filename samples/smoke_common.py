@@ -149,6 +149,9 @@ def render_server_config(
         f'host = "{HOST}"\n'
         f"port = {port}\n"
         f"jwks_algorithms = {json.dumps(list(jwks_algorithms))}\n"
+        # Les samples parlent au serveur en HTTP local : un cookie `Secure`
+        # ne serait jamais renvoyé par les clients Python (issue #343).
+        "cookie_secure = false\n"
     )
     lines: list[str] = []
     if registration_enabled:

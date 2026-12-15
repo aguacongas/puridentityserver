@@ -34,7 +34,7 @@ import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -52,6 +52,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from puridentityserver.domain.password_policy import PasswordPolicy
+from puridentityserver.identity.login_throttle import LoginThrottle
 from puridentityserver.identity.memory_db import InMemoryUserDatabase
 from puridentityserver.identity.rotating_signer import RotatingTokenSigner
 from puridentityserver.identity.session_strategy import SessionJWTStrategy
@@ -71,6 +72,17 @@ _DEFAULT_PASSWORD_POLICY = PasswordPolicy()
 _password_policy = _DEFAULT_PASSWORD_POLICY
 _NOT_CONFIGURED = "configure_identity() n'a pas encore été appelé"
 _SESSION_COOKIE_NAME = "fastapiusersauth"
+
+# ── durcissement du login (issue #343) ───────────────────────────────────────
+# ``_cookie_secure`` : drapeau ``Secure`` des cookies de session (Settings
+# ``cookie_secure``, défaut ``true``). ``_trusted_origin`` : origine de
+# l'OP (``base_url`` ou ``issuer``) dont seules les URL absolues de retour
+# sont acceptées (anti open-redirect). ``_trust_proxy_headers`` : confiance
+# accordée à ``X-Forwarded-For`` pour la clé du throttle.
+_cookie_secure = True
+_trusted_origin = ""
+_trust_proxy_headers = False
+_login_throttle = LoginThrottle()
 
 # ── base de données users (async, séparée des stores OIDC) ──────────────────
 _IDENTITY_STORAGE_TYPES = ("memory", "sql")
@@ -271,6 +283,24 @@ class UserManager(BaseUserManager[User, uuid.UUID]):
                 return True
         return False
 
+    async def validate_password(self, password: str, user: User | BaseUserCreate) -> None:
+        """Applique la ``PasswordPolicy`` serveur à toute création ou mise à jour.
+
+        Point d'attache officiel fastapi-users : ``create`` (donc
+        ``POST /auth/register``, issue #343) et ``_update`` (reset via le
+        routeur, mise à jour admin) l'invoquent — les parcours ``prompt=create``
+        et ``reset_password`` conservent leur contrôle préalable, rendu ici
+        unique. L'historique n'est vérifié que pour un compte existant ;
+        la première violation lève ``InvalidPasswordException``.
+        """
+        violations = list(_password_policy.validate(password, getattr(user, "email", "")))
+        if isinstance(user, User) and await self._password_in_history(
+            user, password, _password_policy.history_depth
+        ):
+            violations.append("mot de passe déjà utilisé (historique récent)")
+        if violations:
+            raise exceptions.InvalidPasswordException(", ".join(violations))
+
 
 def configure_identity(
     *,
@@ -281,6 +311,9 @@ def configure_identity(
     session_rotation_days: int = 90,
     session_grace_period_days: int = 7,
     password_policy: PasswordPolicy | None = None,
+    cookie_secure: bool = True,
+    trusted_origin: str = "",
+    trust_proxy_headers: bool = False,
 ) -> None:
     """Injecte les KeyManagers rotatifs (session, reset, verify) depuis la configuration.
 
@@ -292,9 +325,17 @@ def configure_identity(
     rotation et la politique de mots de passe (réinitialisation) sont
     injectées ici — la page ``/signup`` reçoit la sienne via
     ``signup_router``.
+
+    ``cookie_secure`` pilote le drapeau ``Secure`` des cookies de session
+    (défaut ``true``), ``trusted_origin`` l'origine acceptée dans les URL
+    de retour ``next`` (anti open-redirect) et ``trust_proxy_headers`` la
+    confiance en ``X-Forwarded-For`` pour la clé du throttle de login.
+    Chaque (re)configuration repart d'un throttle de login vierge.
     """
     global _session_signer, _reset_signer, _verify_signer
     global _cookie_lifetime_seconds, _password_policy
+    global _cookie_secure, _trusted_origin, _trust_proxy_headers
+    global _login_throttle
     _session_signer = RotatingTokenSigner(
         session_key_manager,
         token_audience=["fastapi-users:auth"],
@@ -315,6 +356,10 @@ def configure_identity(
     )
     _cookie_lifetime_seconds = cookie_lifetime_seconds
     _password_policy = password_policy if password_policy is not None else PasswordPolicy()
+    _cookie_secure = cookie_secure
+    _trusted_origin = trusted_origin
+    _trust_proxy_headers = trust_proxy_headers
+    _login_throttle = LoginThrottle()
 
 
 def _session_strategy(lifetime_seconds: int | None = None) -> SessionJWTStrategy[User, uuid.UUID]:
@@ -329,9 +374,29 @@ def _session_strategy(lifetime_seconds: int | None = None) -> SessionJWTStrategy
     )
 
 
+class _SessionCookieTransport(CookieTransport):
+    """Transport de cookie de session dont le drapeau ``Secure`` est dynamique.
+
+    ``cookie_secure`` est une propriété : la valeur de ``_cookie_secure``
+    (réglage ``Settings.cookie_secure``, issue #343) est lue à chaque
+    émission de cookie et non à la construction du backend — les routes
+    fastapi-users et les deux formulaires (``/login``, ``/signup``)
+    partagent ainsi le même réglage.
+    """
+
+    @property
+    def cookie_secure(self) -> bool:
+        """Drapeau ``Secure`` courant (configuration serveur)."""
+        return _cookie_secure
+
+    @cookie_secure.setter
+    def cookie_secure(self, value: bool) -> None:
+        """Ignore la valeur de construction : la configuration serveur prime."""
+
+
 cookie_backend = AuthenticationBackend(
     name="cookie",
-    transport=CookieTransport(cookie_secure=False, cookie_max_age=3600),
+    transport=_SessionCookieTransport(cookie_max_age=3600),
     get_strategy=_session_strategy,
 )
 
@@ -477,6 +542,12 @@ async def seed_users(seed: Mapping[str, Mapping[str, str]]) -> dict[str, User]:
     (``email``, ``password``). Source : ``Settings.identity_seed_users``
     (config.toml / `PURIDENTITYSERVER_IDENTITY_SEED_USERS` / ``.env``). Les comptes
     existants sont rechargés plutôt que recréés (idempotent entre démarrages).
+
+    Le seed échappe à la ``PasswordPolicy`` (issue #343) : les mots de passe
+    de démonstration (``password``) sont volontairement non conformes et ne
+    doivent pas bloquer le démarrage — le hachage et l'insertion passent
+    directement par l'adaptateur, ``UserManager.create`` appliquant la
+    politique à ``POST /auth/register`` et aux parcours utilisateur.
     """
     if not seed:
         return {}
@@ -489,7 +560,8 @@ async def seed_users(seed: Mapping[str, Mapping[str, str]]) -> dict[str, User]:
             if existing is not None:
                 result[subject] = existing
                 continue
-            user = await UserManager(user_db).create(BaseUserCreate(email=email, password=password))
+            hashed_password = UserManager(user_db).password_helper.hash(password)
+            user = await user_db.create({"email": email, "hashed_password": hashed_password})
             result[subject] = user
     return result
 
@@ -528,6 +600,51 @@ def _client_id_from_next(next_url: str) -> str:
     return parse_qs(query).get("client_id", [""])[0]
 
 
+def _safe_next(next_url: str) -> str:
+    r"""Assainit l'URL de retour d'un formulaire de connexion (anti open-redirect, issue #343).
+
+    N'accepte que les chemins relatifs de même origine (``/…`` à l'exclusion
+    de ``//`` et ``/\``, qui valent URL externe en navigation) ou une URL
+    absolue ``http(s)`` dont l'hôte est celui de l'OP — les flux ``/authorize``
+    produisent des retours absolus sur leur propre origine. Toute autre
+    valeur (autre hôte, schéma exotique, URL d'identifiants) replie sur ``/``.
+    La chaîne acceptée est rendue **telle quelle** : son empreinte ``reauth``
+    doit rester identique à celle recalculée par ``/authorize`` (sinon
+    boucle de reconnexion, cf. ``reauth_context``).
+    """
+    if next_url.startswith("/") and not next_url.startswith(("//", "/\\")):
+        return next_url
+    parts = urlsplit(next_url)
+    origin = urlsplit(_trusted_origin)
+    if parts.scheme in ("http", "https") and parts.netloc and parts.netloc == origin.netloc:
+        return next_url
+    return "/"
+
+
+def _login_client_key(request: Request) -> str:
+    """Clé d'adresse du client pour le throttle de ``POST /login``.
+
+    ``X-Forwarded-For`` (premier saut) n'est honoré que si
+    ``trust_proxy_headers`` est activé — sinon l'adresse socket de la
+    connexion fait foi. Sert de préfixe de clé avec l'identifiant soumis,
+    pour ne pas verrouiller les comptes d'autres clients.
+    """
+    if _trust_proxy_headers:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        candidate = forwarded.split(",")[0].strip() if forwarded else ""
+        if candidate:
+            return candidate
+    return request.client.host if request.client else ""
+
+
+def _login_error_redirect(next_url: str, message: str) -> RedirectResponse:
+    """Retour sur le formulaire de connexion avec un message (erreur inline)."""
+    return RedirectResponse(
+        f"/login?next={quote(next_url, safe='')}&error={quote(message)}",
+        status_code=302,
+    )
+
+
 async def _resolve_cookie_lifetime(
     client_id: str,
     next_url: str,
@@ -559,8 +676,14 @@ def login_router(
     @router.get("/login", response_class=HTMLResponse)
     async def login_page(
         next_url: Annotated[str, Query(alias="next")] = "/",
+        error: Annotated[str, Query()] = "",
     ) -> str:
-        """Affiche le formulaire de connexion (client_id du flow en champ caché)."""
+        """Affiche le formulaire de connexion (client_id du flow en champ caché).
+
+        ``next`` est assaini (anti open-redirect, issue #343) avant d'être
+        réfléchi dans le champ caché et le lien d'annulation.
+        """
+        next_url = _safe_next(next_url)
         client_id = _client_id_from_next(next_url)
         hidden = (
             f'<input type="hidden" name="client_id" value="{html.escape(client_id)}">'
@@ -568,7 +691,7 @@ def login_router(
             else ""
         )
         return _LOGIN_PAGE.format(
-            error="", next=html.escape(next_url, quote=True), client_hidden=hidden
+            error=_error_block(error), next=html.escape(next_url, quote=True), client_hidden=hidden
         )
 
     @router.post("/login")
@@ -577,18 +700,34 @@ def login_router(
         password: Annotated[str, Form()],
         next_url: Annotated[str, Form(alias="next")] = "/",
         client_id: Annotated[str, Form()] = "",
+        client_key: Annotated[str, Depends(_login_client_key)] = "",
     ) -> RedirectResponse:
         """Authentifie, pose le cookie de session puis redirige vers ``next``.
 
         La durée du cookie est celle du client du flow si elle est
-        configurée (sinon la durée serveur par défaut).
+        configurée (sinon la durée serveur par défaut). ``next`` est
+        assaini (anti open-redirect) et la tentative est soumise au
+        throttle : après ``max_attempts`` échecs consécutifs la clé
+        (adresse + identifiant) est verrouillée temporairement et le
+        formulaire est renvoyé avec un message explicite (issue #343).
         """
+        next_url = _safe_next(next_url)
+        throttle_key = f"{client_key}|{username.strip().lower()}"
+        if await _login_throttle.locked(throttle_key):
+            return _login_error_redirect(
+                next_url, "trop de tentatives : connexion temporairement bloquée"
+            )
         credentials = OAuth2PasswordRequestForm(username=username, password=password)
         async with _user_db() as user_db:
             user = await UserManager(user_db).authenticate(credentials)
             if user is None or not user.is_active:
-                return RedirectResponse(f"/login?next={quote(next_url, safe='')}", status_code=302)
+                if await _login_throttle.record_failure(throttle_key):
+                    return _login_error_redirect(
+                        next_url, "trop de tentatives : connexion temporairement bloquée"
+                    )
+                return _login_error_redirect(next_url, "identifiants invalides")
 
+            await _login_throttle.reset(throttle_key)
             lifetime = await _resolve_cookie_lifetime(
                 client_id, next_url, resolve_session_lifetime, _cookie_lifetime_seconds
             )
@@ -597,8 +736,8 @@ def login_router(
             token = await strategy.write_token(
                 user, sid=uuid.uuid4().hex, reauth=reauth_context(next_url)
             )
-            login_response = await CookieTransport(
-                cookie_secure=False, cookie_max_age=lifetime
+            login_response = await _SessionCookieTransport(
+                cookie_max_age=lifetime
             ).get_login_response(token)
             redirect = RedirectResponse(next_url or "/", status_code=302)
             cookie = login_response.headers.get("set-cookie")
@@ -723,7 +862,12 @@ def signup_router(
         next_url: Annotated[str, Query(alias="next")] = "/",
         error: Annotated[str, Query()] = "",
     ) -> str:
-        """Affiche le formulaire d'inscription (annulation = ``register=cancelled``)."""
+        """Affiche le formulaire d'inscription (annulation = ``register=cancelled``).
+
+        ``next`` est assaini (anti open-redirect, issue #343) avant d'être
+        réfléchi dans le champ caché et le lien d'annulation.
+        """
+        next_url = _safe_next(next_url)
         client_id = _client_id_from_next(next_url)
         hidden = (
             f'<input type="hidden" name="client_id" value="{html.escape(client_id)}">'
@@ -756,7 +900,9 @@ def signup_router(
         configurée (sinon la durée serveur par défaut), comme ``/login``.
         Mot de passe contraire à la politique, email déjà inscrit ou
         malformé : retour sur le formulaire avec le détail (erreur inline).
+        ``next`` est assaini comme sur ``/login`` (anti open-redirect).
         """
+        next_url = _safe_next(next_url)
         policy = await _resolve_signup_policy(
             client_id or _client_id_from_next(next_url),
             resolve_password_policy,
@@ -785,9 +931,8 @@ def signup_router(
         token = await strategy.write_token(
             user, sid=uuid.uuid4().hex, reauth=reauth_context(next_url)
         )
-        login_response = await CookieTransport(
-            cookie_secure=False, cookie_max_age=lifetime
-        ).get_login_response(token)
+        transport = _SessionCookieTransport(cookie_max_age=lifetime)
+        login_response = await transport.get_login_response(token)
         redirect = RedirectResponse(next_url or "/", status_code=302)
         cookie = login_response.headers.get("set-cookie")
         if cookie:

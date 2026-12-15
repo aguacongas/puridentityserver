@@ -72,6 +72,27 @@ temporel de 30 s.
 uv run python samples/pkce-client/smoke_test.py
 ```
 
+## Sécurité du login (issue #343)
+
+Le serveur durcit l'authentification que ce parcours utilise :
+
+- **Anti open-redirect** : le paramètre `next` du formulaire de login
+  n'accepte que les chemins relatifs ou une URL absolue sur l'origine
+  du serveur ; toute autre valeur (ex.
+  `next=https://evil.example/phish`) est remplacée par `/` — le smoke
+  test enchaîne sur le retour légitime vers `/authorize` ;
+- **Verrouillage anti force-brute** : 5 échecs consécutifs pour une
+  même clé (adresse + identifiant) verrouillent la connexion pendant
+  5 minutes — la réponse différencie « identifiants invalides » de
+  « trop de tentatives », et le verrou s'applique même avec les bons
+  identifiants. Une connexion réussie remet le compteur à zéro ;
+- **Cookie de session `Secure`** : le drapeau `Secure` du cookie est
+  piloté par `cookie_secure` (défaut `true` ; ce sample et les autres
+  samples locaux tournent en HTTP, `samples/smoke_common.py` force
+  donc `cookie_secure = false`) ;
+- **Politique de mots de passe** : `POST /auth/register` applique la
+  même `PasswordPolicy` que le parcours `prompt=create`.
+
 ## Configuration
 
 Le client se configure de trois façons complémentaires (du plus prioritaire

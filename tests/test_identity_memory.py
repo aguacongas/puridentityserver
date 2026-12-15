@@ -34,6 +34,10 @@ _SEED = {
     "bob": {"email": "bob@example.com", "password": "password"},
 }
 
+# Mot conforme à la PasswordPolicy par défaut (≥12 car., majuscule,
+# minuscule, chiffre, spécial) — issue #343 : POST /auth/register l'applique.
+_STRONG_PASSWORD = "MotDePasse.2026!"
+
 
 def _app(**settings: object) -> FastAPI:
     """Construit une application de test avec les réglages fournis."""
@@ -247,14 +251,14 @@ class TestApplicationInMemoryMode:
         with TestClient(_app()) as client:
             register = client.post(
                 "/auth/register",
-                json={"email": "nouveau@example.com", "password": "mot-de-passe-42"},
+                json={"email": "nouveau@example.com", "password": _STRONG_PASSWORD},
             )
             assert register.status_code == 201
             assert register.json()["email"] == "nouveau@example.com"
 
             duplicate = client.post(
                 "/auth/register",
-                json={"email": "NOUVEAU@example.com", "password": "mot-de-passe-42"},
+                json={"email": "NOUVEAU@example.com", "password": _STRONG_PASSWORD},
             )
             assert duplicate.status_code == 400
 
@@ -262,7 +266,7 @@ class TestApplicationInMemoryMode:
                 "/login",
                 data={
                     "username": "nouveau@example.com",
-                    "password": "mot-de-passe-42",
+                    "password": _STRONG_PASSWORD,
                     "next": "/",
                 },
                 follow_redirects=False,
