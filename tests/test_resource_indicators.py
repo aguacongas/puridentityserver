@@ -153,6 +153,7 @@ _PAR_CLIENT = Client(
     redirect_uris=frozenset({_REDIRECT_URI}),
     scopes=frozenset({Scope.OPENID}),
     client_type=ClientType.PUBLIC,
+    pkce_required=False,
 )
 
 _PAR_PARAMS: dict[str, str] = {

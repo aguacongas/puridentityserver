@@ -116,6 +116,7 @@ class ClientRow(PersistenceBase):
     device_code_lifetime_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     device_code_interval_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     par_required: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    pkce_required: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
     require_consent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     require_dpop: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     fapi_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
@@ -238,6 +239,7 @@ def _to_row(client: Client) -> ClientRow:
         device_code_lifetime_seconds=client.device_code_lifetime_seconds,
         device_code_interval_seconds=client.device_code_interval_seconds,
         par_required=client.par_required,
+        pkce_required=client.pkce_required,
         require_consent=client.require_consent,
         require_dpop=client.require_dpop,
         fapi_enabled=client.fapi_enabled,
@@ -348,6 +350,7 @@ def _from_row(row: ClientRow) -> Client:
         device_code_lifetime_seconds=row.device_code_lifetime_seconds,
         device_code_interval_seconds=row.device_code_interval_seconds,
         par_required=row.par_required,
+        pkce_required=row.pkce_required,
         require_consent=row.require_consent,
         require_dpop=row.require_dpop,
         fapi_enabled=row.fapi_enabled,

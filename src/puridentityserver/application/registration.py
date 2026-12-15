@@ -184,6 +184,10 @@ class RegistrationConfig:
     dcr_allow_full_grants: bool = False
     subject_seed: str = ""
     client_attestation_enabled: bool = False
+    #: PKCE exigé pour les clients publics (RFC 7636 §4.4, issue #349) :
+    #: valeur figée à la création, RFC 7591 n'exposant pas de champ
+    #: ``pkce_required`` ; l'update RFC 7592 conserve la valeur courante.
+    pkce_required_for_public_clients: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -394,6 +398,7 @@ class RegistrationUseCase:
             tls_client_auth_subject_dn=metadata.tls_client_auth_subject_dn,
             tls_client_certificate_hash=metadata.tls_client_certificate_hash,
             par_required=metadata.par_required,
+            pkce_required=self._config.pkce_required_for_public_clients,
             require_consent=metadata.require_consent,
             require_dpop=metadata.dpop_bound_access_tokens,
             tls_client_certificate_bound_access_tokens=(
@@ -492,6 +497,7 @@ class RegistrationUseCase:
             device_code_interval_seconds=client.device_code_interval_seconds,
             binding_message_max_length=client.binding_message_max_length,
             par_required=metadata.par_required,
+            pkce_required=client.pkce_required,
             require_consent=metadata.require_consent,
             require_dpop=metadata.dpop_bound_access_tokens,
             tls_client_certificate_bound_access_tokens=(
