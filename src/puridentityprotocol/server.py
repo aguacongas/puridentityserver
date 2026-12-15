@@ -160,6 +160,7 @@ from puridentityserver.interfaces.api.discovery import discovery_router
 from puridentityserver.interfaces.api.federation import federation_router
 from puridentityserver.interfaces.api.introspect import introspect_router
 from puridentityserver.interfaces.api.jwks import jwk_set_router
+from puridentityserver.interfaces.api.landing import landing_router
 from puridentityserver.interfaces.api.logout import logout_router
 from puridentityserver.interfaces.api.oid4vci import oid4vci_router
 from puridentityserver.interfaces.api.oid4vp import oid4vp_router
@@ -1090,6 +1091,9 @@ class ProtocolDependencies:
 
     def mount(self, app: FastAPI) -> None:
         """Monte les endpoints de protocole OIDC/OAuth sur ``app``."""
+        # Pages publiques (landing, robots, sitemap, favicon) : le spider ZAP
+        # pivote sur la racine - une page 200 est requise pour decouvrir /.
+        app.include_router(landing_router(self.settings.base_url or self.settings.issuer))
         app.include_router(discovery_router(self.discovery_usecase))
         app.include_router(jwk_set_router(self.jwks_usecase))
         if self.federation_usecase is not None:
