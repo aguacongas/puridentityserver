@@ -564,8 +564,38 @@ def test_token_client_credentials_issues_access_token() -> None:
     assert "refresh_token" not in body
 
 
-def test_public_client_without_pkce_still_requires_verifier() -> None:
+def test_public_client_without_pkce_rejected_at_authorize() -> None:
+    """RFC 7636 §4.4, issue #349 : le code flow public exige son challenge."""
     public = {"client_id": "spa", "redirect_uris": ["https://spa.example/cb"], "scopes": "openid"}
+    with TestClient(_app((public,))) as client:
+        auth = client.get(
+            "/authorize",
+            params={
+                "response_type": "code",
+                "client_id": "spa",
+                "redirect_uri": "https://spa.example/cb",
+                "scope": "openid",
+                "state": "no-pkce",
+            },
+            follow_redirects=False,
+        )
+
+    assert auth.status_code == 302
+    query = _redirect_query(auth.headers["location"])
+    assert query["error"] == ["invalid_request"]
+    assert query["error_description"][0].startswith("code_challenge requis")
+    assert query["state"] == ["no-pkce"]
+    assert "code" not in query
+
+
+def test_public_client_pkce_not_required_allows_plain_code() -> None:
+    """La clé seed ``pkce_required = false`` déroge au défaut strict (issue #349)."""
+    public = {
+        "client_id": "spa",
+        "redirect_uris": ["https://spa.example/cb"],
+        "scopes": "openid",
+        "pkce_required": False,
+    }
     with TestClient(_app((public,))) as client:
         auth = client.get(
             "/authorize",
@@ -577,7 +607,8 @@ def test_public_client_without_pkce_still_requires_verifier() -> None:
             },
             follow_redirects=False,
         )
-        code = _redirect_query(auth.headers["location"])["code"][0]
+        query = _redirect_query(auth.headers["location"])
+        code = query["code"][0]
         response = client.post(
             "/token",
             data={
@@ -588,8 +619,8 @@ def test_public_client_without_pkce_still_requires_verifier() -> None:
             },
         )
 
-    assert response.status_code == 400
-    assert response.json()["error"] == "invalid_grant"
+    assert response.status_code == 200, response.text
+    assert response.json()["id_token"]
 
 
 def test_public_client_with_pkce_succeeds() -> None:
@@ -673,6 +704,7 @@ def _authorize_code_ttl(client: Client, server_ttl: int = 600) -> float:
                 client_id=client.client_id,
                 redirect_uri=next(iter(client.redirect_uris)),
                 scope="openid",
+                code_challenge=_s256_challenge("verifier-verifier"),
             )
         )
     )

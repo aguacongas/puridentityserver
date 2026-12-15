@@ -61,6 +61,7 @@ _PUBLIC_CLIENT = Client(
     redirect_uris=frozenset({"https://app.example/callback"}),
     scopes=frozenset({Scope.OPENID, Scope.PROFILE}),
     client_type=ClientType.PUBLIC,
+    pkce_required=False,
 )
 
 _CONFIDENTIAL_CLIENT = Client(
@@ -172,6 +173,7 @@ def _app(seed: tuple[dict[str, object], ...] | None = None, **settings: object) 
                         "redirect_uris": ["https://app.example/callback"],
                         "scopes": "openid profile",
                         "client_type": "public",
+                        "pkce_required": False,
                     },
                 )
             ),
@@ -657,6 +659,7 @@ class TestParRequiredPerClient:
             "redirect_uris": ["https://app.example/callback"],
             "scopes": "openid profile",
             "client_type": "public",
+            "pkce_required": False,
             "par_required": True,
         },
     )

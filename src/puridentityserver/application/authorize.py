@@ -72,6 +72,7 @@ from puridentityserver.application.session_management import (
 from puridentityserver.domain.authorization import (
     AuthorizationCode,
     Client,
+    ClientType,
     ResponseMode,
     Scope,
     resolve_lifetime_seconds,
@@ -407,6 +408,35 @@ async def validate_authorization_request(
     )
 
 
+def _pkce_error(
+    request: AuthorizeRequest,
+    client: Client,
+    response_mode: ResponseMode,
+) -> AuthorizeError | None:
+    """Exige le PKCE d'un client public sur un code flow (RFC 7636 §4.4).
+
+    Issue #349 : sans ``code_challenge``, le porteur final du code n'est
+    pas lié à la demande, le code ne peut donc pas être émis. La clé
+    ``pkce_required`` posée à ``false`` sur le client déroge au défaut
+    strict. ``None`` : la demande peut poursuivre son exécution.
+    """
+    if (
+        client.client_type is ClientType.PUBLIC
+        and client.pkce_required
+        and "code" in request.response_type.split()
+        and not request.code_challenge
+    ):
+        # L'erreur part par la redirect_uri, déjà validée par
+        # _client_request_error (RFC 6749 §4.1.2.1).
+        return _authorize_error(
+            "invalid_request",
+            request,
+            description="code_challenge requis pour les clients publics (RFC 7636 §4.4)",
+            response_mode=response_mode,
+        )
+    return None
+
+
 async def _scope_profile_error(
     scopes: frozenset[Scope],
     scope_registry: ScopeRegistry | None,
@@ -440,7 +470,7 @@ def _client_request_error(
     scopes: frozenset[Scope],
     response_mode: ResponseMode,
 ) -> AuthorizeError | None:
-    """Vérifie la ``redirect_uri`` enregistrée et le realm OpenID 2.0.
+    """Vérifie ``redirect_uri``, realm OpenID 2.0 et exigence PKCE (issue #349).
 
     La redirection doit pointer vers une URI enregistrée du client
     (RFC 6749 §3.1.2.3) ; le ``openid2_realm`` doit, s'il est fourni,
@@ -453,7 +483,10 @@ def _client_request_error(
             response_mode=response_mode,
             redirectable=False,
         )
-    return _openid20_realm_error(request, client, scopes, response_mode)
+    realm_error = _openid20_realm_error(request, client, scopes, response_mode)
+    if realm_error is not None:
+        return realm_error
+    return _pkce_error(request, client, response_mode)
 
 
 def _openid20_realm_error(

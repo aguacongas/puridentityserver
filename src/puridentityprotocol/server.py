@@ -913,6 +913,7 @@ class ProtocolDependencies:
                 initial_access_token_mode=settings.registration_initial_access_token_mode,
                 subject_seed=settings.subject_pairwise_seed,
                 dcr_allow_full_grants=settings.dcr_allow_full_grants,
+                pkce_required_for_public_clients=settings.pkce_required_for_public_clients,
                 client_attestation_enabled=_client_attestation_enabled(settings),
             ),
             stores.client,
