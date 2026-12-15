@@ -112,7 +112,9 @@ def _run_flow() -> None:
         assert refused_query["error"] == ["invalid_request"], refused_query
         assert "code_challenge requis" in refused_query["error_description"][0]
         assert "code" not in refused_query
-        print("  [1/9] PKCE requis : /authorize sans code_challenge -> invalid_request (issue #349)")
+        print(
+            "  [1/9] PKCE requis : /authorize sans code_challenge -> invalid_request (issue #349)"
+        )
 
         response = http.get(f"{CLIENT_URL}/")
         assert response.status_code == 200, response.text
