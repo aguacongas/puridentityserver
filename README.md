@@ -76,6 +76,7 @@ les politiques de sécurité** — le glue entre la spec et la lib crypto.
 | `/openid20-identifiers`             | Export / liaison des identifiants OpenID 2.0 (administration, **désactivé par défaut**) | ✅ |
 | `/.well-known/ssf-configuration` + `/sse*` | Shared Signals Framework - transmitter CAEP (RFC 8935/8936, **désactivé par défaut**) | ✅ |
 | `/.well-known/authzen-configuration` + `/access/v1/evaluation` | API d'autorisation AuthZEN 1.0 - PDP (Authorization API 1.0, **désactivée par défaut**) | ✅ |
+| `/`, `/robots.txt`, `/sitemap.xml`, `/favicon.svg`, `/favicon.ico` | Pages publiques (landing, robots, sitemap, favicon) | ✅ |
 
 ## Documentation
 

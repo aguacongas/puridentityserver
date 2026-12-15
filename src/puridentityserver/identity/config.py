@@ -587,8 +587,6 @@ _LOGIN_PAGE = """<!doctype html>
     <label>Mot de passe <input type="password" name="password" required></label>
     <button type="submit">Se connecter</button>
   </form>
-  <p><small>Démo : <code>alice@example.com / password</code> (admin)
-    &nbsp;·&nbsp; <code>bob@example.com / password</code> (user)</small></p>
 </body>
 </html>
 """
