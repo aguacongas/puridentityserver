@@ -35,7 +35,11 @@ Le scénario vérifie :
    le RP fédéré ne place sa `redirect_uri` que dans le request object,
    §12.1.1.1 — l'OP la lit comme candidat et la valide au registre) ;
 9. même demande avec une `redirect_uri` absente du registre → page 400,
-   **aucune redirection** (jamais de cible choisie hors registre/trust chain).
+   **aucune redirection** (jamais de cible choisie hors registre/trust chain) ;
+10. `GET /authorize` avec `client_id = <entity>/INVALID` (trust chain
+   injoignable) dans un request object pourtant signé par le RP → l'erreur
+   `invalid_client` **retourne au RP** en 302 vers sa callback, validée
+   contre les `redirect_uris` de l'entité signataire (issue #352).
 
 ## Lancement
 
@@ -48,15 +52,16 @@ uv run python samples/federation-client/smoke_test.py
 Sortie pas-à-pas se terminant par :
 
 ```text
-  [1/9] entity statement de l'OP verifie (§5.1.1, §9)
-  [2/9] discovery : registration federation + types publies (§5.1.3)
-  [3/9] liste des subordonnes : seul le client federe est rendu (§8.2.2)
-  [4/9] subordinate statement signe par l'OP, cles attestees (§8.1, §3.1.3)
-  [5/9] fetch : contrats d'erreur (400 invalid_request, 404 not_found, §8.9)
-  [6/9] resolve : parametres obligatoires manquants -> 400 (§8.3)
-  [7/9] resolve : ancre injoignable -> 404, aucune chaine (§10.1)
-  [8/9] JAR refuse -> redirection d'erreur vers la callback du RP (issue #211)
-  [9/9] redirect_uri du JAR hors registre -> page 400, aucune redirection
+  [1/10] entity statement de l'OP verifie (§5.1.1, §9)
+  [2/10] discovery : registration federation + types publies (§5.1.3)
+  [3/10] liste des subordonnes : seul le client federe est rendu (§8.2.2)
+  [4/10] subordinate statement signe par l'OP, cles attestees (§8.1, §3.1.3)
+  [5/10] fetch : contrats d'erreur (400 invalid_request, 404 not_found, §8.9)
+  [6/10] resolve : parametres obligatoires manquants -> 400 (§8.3)
+  [7/10] resolve : ancre injoignable -> 404, aucune chaine (§10.1)
+  [8/10] JAR refuse -> redirection d'erreur vers la callback du RP (issue #211)
+  [9/10] redirect_uri du JAR hors registre -> page 400, aucune redirection
+  [10/10] client_id hors fédération -> invalid_client retourné au RP (issue #352)
 
 === SCENARIO OK ===
 ```

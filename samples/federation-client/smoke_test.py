@@ -33,7 +33,11 @@ Le scénario vérifie :
    ``invalid_request_object`` vers la callback du RP (issue #211 : le RP
    fédéré ne place sa ``redirect_uri`` que dans le request object, §12.1.1.1) ;
 9. même demande avec une ``redirect_uri`` hors registre → page 400, aucune
-   redirection (le registre reste l'autorité sur la cible).
+   redirection (le registre reste l'autorité sur la cible) ;
+10. ``GET /authorize`` avec un ``client_id = <entity>/INVALID`` (trust chain
+    injoignable) dans un request object pourtant signé par le RP → l'erreur
+    ``invalid_client`` **retourne** au RP en 302 vers sa callback, validée
+    contre les ``redirect_uris`` de l'entité signataire (issue #352).
 
 Le sous-processus est terminé dans tous les cas (``finally``) et un
 garde-fou borne la durée totale.
@@ -53,8 +57,8 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import jwt as pyjwt
-from cryptography.hazmat.primitives.asymmetric import ec
-from jwt.algorithms import ECAlgorithm
+from cryptography.hazmat.primitives.asymmetric import rsa
+from jwt.algorithms import RSAAlgorithm
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -80,12 +84,17 @@ _FEDERATED_CLIENT_BASE = {
 _PLAIN_CLIENT = {"client_id": "web-app"}
 
 
-def _federated_client_jwk() -> dict[str, str]:
-    """Génère la paire EC P-256 du RP et retourne sa clé publique JWK."""
-    key = ec.generate_private_key(ec.SECP256R1())
-    public_jwk = json.loads(ECAlgorithm.to_jwk(key.public_key()))
+def _federated_client_keypair() -> tuple[dict[str, str], rsa.RSAPrivateKey]:
+    """Génère la paire RSA-2048 du RP : (JWK public publié, clé privée).
+
+    RSA plutôt qu'EC : l'OP n'accepte que ``RS256``/``none`` pour les request
+    objects (OIDC Core 1.0 §10.1) — la clé publiée sert aussi à signer le JAR
+    de l'étape 10.
+    """
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_jwk = json.loads(RSAAlgorithm.to_jwk(key.public_key()))
     public_jwk["kid"] = pyjwt.PyJWK.from_dict(public_jwk).key_id or "sample-rp"
-    return public_jwk
+    return public_jwk, key
 
 
 def _decode(token: str, key_jwks: dict[str, object]) -> dict[str, object]:
@@ -126,7 +135,28 @@ def _invalid_request_object(redirect_uri: str) -> str:
     )
 
 
-def _run_scenario(rp_jwk: dict[str, str]) -> None:
+def _invalid_client_id_object(rp_key: rsa.RSAPrivateKey) -> str:
+    """Signe un request object **valide** portant un ``client_id`` hors entité.
+
+    La signature RS256 du RP est celle publiée dans son subordinate statement :
+    le jeton résout, mais le ``client_id = <entity>/INVALID`` n'a aucune trust
+    chain (le RP répond 404 sur son ``.well-known/openid-federation``) — le
+    refus doit alors retourner au RP par redirection (issue #352).
+    """
+    claims = {
+        "iss": _FEDERATED_CLIENT_ID,
+        "client_id": f"{_FEDERATED_CLIENT_ID}/INVALID",
+        "aud": SERVER_URL,
+        "response_type": "code",
+        "scope": "openid",
+        "redirect_uri": f"{_FEDERATED_CLIENT_ID}/cb",
+        "exp": int(time.time()) + 300,
+        "jti": "sample-352",
+    }
+    return str(pyjwt.encode(claims, rp_key, algorithm="RS256"))
+
+
+def _run_scenario(rp_jwk: dict[str, str], rp_key: rsa.RSAPrivateKey) -> None:
     """Joue le parcours de l'OP en supérieur de la fédération."""
     with httpx.Client(timeout=_HTTP_TIMEOUT) as http:
         response = http.get(f"{SERVER_URL}/.well-known/openid-federation")
@@ -142,18 +172,18 @@ def _run_scenario(rp_jwk: dict[str, str]) -> None:
         assert federation["federation_fetch_endpoint"] == f"{SERVER_URL}/federation/fetch"
         assert federation["federation_list_endpoint"] == f"{SERVER_URL}/federation/list"
         assert federation["federation_resolve_endpoint"] == f"{SERVER_URL}/federation/resolve"
-        print("  [1/9] entity statement de l'OP verifie (§5.1.1, §9)")
+        print("  [1/10] entity statement de l'OP verifie (§5.1.1, §9)")
 
         metadata = http.get(f"{SERVER_URL}/.well-known/openid-configuration").json()
         assert metadata["federation_registration_endpoint"].endswith("/federation/register")
         assert metadata["client_registration_types_supported"] == ["automatic", "explicit"]
-        print("  [2/9] discovery : registration federation + types publies (§5.1.3)")
+        print("  [2/10] discovery : registration federation + types publies (§5.1.3)")
 
         listed = http.get(f"{SERVER_URL}/federation/list")
         assert listed.status_code == 200, listed.text
         assert listed.headers["content-type"].startswith("application/json")
         assert listed.json() == [_FEDERATED_CLIENT_ID], listed.json()
-        print("  [3/9] liste des subordonnes : seul le client federe est rendu (§8.2.2)")
+        print("  [3/10] liste des subordonnes : seul le client federe est rendu (§8.2.2)")
 
         fetched = http.get(f"{SERVER_URL}/federation/fetch", params={"sub": _FEDERATED_CLIENT_ID})
         assert fetched.status_code == 200, fetched.text
@@ -165,7 +195,7 @@ def _run_scenario(rp_jwk: dict[str, str]) -> None:
         registered = subordinate["metadata"]["openid_relying_party"]
         assert registered["redirect_uris"] == [f"{_FEDERATED_CLIENT_ID}/cb"], registered
         assert registered["jwks"] == {"keys": [rp_jwk]}, registered
-        print("  [4/9] subordinate statement signe par l'OP, cles attestees (§8.1, §3.1.3)")
+        print("  [4/10] subordinate statement signe par l'OP, cles attestees (§8.1, §3.1.3)")
 
         missing = http.get(f"{SERVER_URL}/federation/fetch")
         assert missing.status_code == 400, missing.text
@@ -178,12 +208,12 @@ def _run_scenario(rp_jwk: dict[str, str]) -> None:
         )
         assert unknown.status_code == 404, unknown.text
         assert unknown.json()["error"] == "not_found", unknown.json()
-        print("  [5/9] fetch : contrats d'erreur (400 invalid_request, 404 not_found, §8.9)")
+        print("  [5/10] fetch : contrats d'erreur (400 invalid_request, 404 not_found, §8.9)")
 
         resolve_missing = http.get(f"{SERVER_URL}/federation/resolve")
         assert resolve_missing.status_code == 400, resolve_missing.text
         assert resolve_missing.json()["error"] == "invalid_request", resolve_missing.json()
-        print("  [6/9] resolve : parametres obligatoires manquants -> 400 (§8.3)")
+        print("  [6/10] resolve : parametres obligatoires manquants -> 400 (§8.3)")
 
         unresolvable = http.get(
             f"{SERVER_URL}/federation/resolve",
@@ -191,7 +221,7 @@ def _run_scenario(rp_jwk: dict[str, str]) -> None:
         )
         assert unresolvable.status_code == 404, unresolvable.text
         assert unresolvable.json()["error"] == "not_found", unresolvable.json()
-        print("  [7/9] resolve : ancre injoignable -> 404, aucune chaine (§10.1)")
+        print("  [7/10] resolve : ancre injoignable -> 404, aucune chaine (§10.1)")
 
         refused = http.get(
             f"{SERVER_URL}/authorize",
@@ -210,7 +240,7 @@ def _run_scenario(rp_jwk: dict[str, str]) -> None:
         refused_query = parse_qs(urlparse(location).query)
         assert refused_query["error"] == ["invalid_request_object"], refused_query
         assert refused_query["state"] == ["state-sample"], refused_query
-        print("  [8/9] JAR refuse -> redirection d'erreur vers la callback du RP (issue #211)")
+        print("  [8/10] JAR refuse -> redirection d'erreur vers la callback du RP (issue #211)")
 
         outside = http.get(
             f"{SERVER_URL}/authorize",
@@ -225,12 +255,31 @@ def _run_scenario(rp_jwk: dict[str, str]) -> None:
         )
         assert outside.status_code == 400, outside.text
         assert "location" not in outside.headers, dict(outside.headers)
-        print("  [9/9] redirect_uri du JAR hors registre -> page 400, aucune redirection")
+        print("  [9/10] redirect_uri du JAR hors registre -> page 400, aucune redirection")
+
+        unknown_client = http.get(
+            f"{SERVER_URL}/authorize",
+            params={
+                "client_id": f"{_FEDERATED_CLIENT_ID}/INVALID",
+                "response_type": "code",
+                "scope": "openid",
+                "state": "state-sample",
+                "request": _invalid_client_id_object(rp_key),
+            },
+            follow_redirects=False,
+        )
+        assert unknown_client.status_code == 302, unknown_client.text
+        invalid_location = unknown_client.headers["location"]
+        assert invalid_location.startswith(f"{_FEDERATED_CLIENT_ID}/cb?"), invalid_location
+        invalid_query = parse_qs(urlparse(invalid_location).query)
+        assert invalid_query["error"] == ["invalid_client"], invalid_query
+        assert invalid_query["state"] == ["state-sample"], invalid_query
+        print("  [10/10] client_id hors fédération -> invalid_client retourné au RP (issue #352)")
 
 
 def main() -> int:
     """Lance le serveur de test puis joue le scénario."""
-    rp_jwk = _federated_client_jwk()
+    rp_jwk, rp_key = _federated_client_keypair()
     clients = ({**_FEDERATED_CLIENT_BASE, "jwks": [rp_jwk]}, _PLAIN_CLIENT)
     with (
         watchdog(_DEADLINE),
@@ -240,7 +289,7 @@ def main() -> int:
             extra_settings={"federation_enabled": True},
         ),
     ):
-        _run_scenario(rp_jwk)
+        _run_scenario(rp_jwk, rp_key)
     print("\n=== SCENARIO OK ===")
     return 0
 
