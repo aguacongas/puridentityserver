@@ -486,6 +486,18 @@ class Settings(BaseSettings):
     # et peut resoudre la chaine de confiance d'un RP federe. Desactive par
     # defaut : sans lui, aucune route de federation n'est montee.
     federation_enabled: bool = False
+    # `mfa_enabled` active l'authentification forte (MFA, issue #286) :
+    # les routes `/mfa` (enrollment TOTP RFC 6238 + codes de secours,
+    # vérification) sont montées et le store MFA est ouvert. Désactivé par
+    # défaut : sans lui, aucune route MFA n'est montée et aucune table
+    # n'est créée — comportement inchangé. L'exigence du second facteur au
+    # login et la publication de `loa2` arrivent avec l'étape step-up
+    # (issue #373).
+    mfa_enabled: bool = False
+    # Facteurs d'authentification forte autorisés (enrollment + vérification).
+    # `totp` = TOTP RFC 6238 ; liste vide ou facteur inconnu : la page /mfa
+    # refuse l'enrollment (aucun mécanisme disponible), sans erreur serveur.
+    mfa_factors: Annotated[tuple[str, ...], NoDecode] = ("totp",)
 
     # ACR valeurs atteignables par l'OP (OIDC Discovery 1.0 §2). Default :
     # niveau password + le premier niveau EAP atteignable (EAP ACR Values
