@@ -56,6 +56,8 @@ Elle est lue au démarrage par [pydantic-settings](https://docs.pydantic.dev/lat
 | `PURIDENTITYSERVER_CIBA_INTERVAL_SECONDS` | `5` | Intervalle minimal conseillé (secondes) entre deux polls du client sur `/token` avec le grant CIBA. Le serveur retourne `slow_down` (+ 5 secondes) si le client interroge plus vite. |
 | `PURIDENTITYSERVER_SSF_ENABLED` | `false` | Active le **transmitter Shared Signals Framework** (OpenID SSF 1.0) : metadata `/.well-known/ssf-configuration`, contrôle des streams (`POST/GET/DELETE /sse`, `/sse/status`, `/sse/verification`), poll des SET (`POST /sse/{stream_id}/events`, RFC 8936) et émission des événements CAEP `session-revoked` / `credential-change`. Sans le flag, tous ces endpoints répondent `404`. Voir [`docs/ssf.md`](ssf.md). |
 | `PURIDENTITYSERVER_AUTHZEN_ENABLED` | `false` | Monte l'**API d'autorisation AuthZEN 1.0** (OpenID Foundation) : `POST /access/v1/evaluation` (décision `permit`/`deny` d'une demande sujet × action × ressource, PEP authentifié en `Basic` RFC 7617) et métadonnées `GET /.well-known/authzen-configuration`. Sans le flag, ces deux chemins répondent `404`. La politique se déclare en `[[settings.authzen_rules]]` (règles ordonnées, première applicable gagne, refus par défaut — un seed invalide refuse le démarrage). Voir [`docs/authzen.md`](authzen.md) et l'échantillon `samples/authzen-pep/`. |
+| `PURIDENTITYSERVER_MFA_ENABLED` | `false` | Active l'**authentification forte (MFA)** : montage des routes `/mfa` (enrollment TOTP RFC 6238 + codes de secours, vérification, régénération) et ouverture du store `mfa_credential`. Sans le flag, `/mfa` répond `404` et aucune table n'est créée (zéro empreinte par défaut). L'exigence du second facteur au login et la publication du niveau `loa2` arrivent avec l'étape step-up (issue #373). Échantillon `samples/mfa-client/`. |
+| `PURIDENTITYSERVER_MFA_FACTORS` | `totp` | Facteurs d'authentification forte admis (liste séparée par des virgules) : `totp` (TOTP RFC 6238 — seul supporté à ce stade). Une liste vide ou un facteur inconnu rend la page `/mfa` indisponible (message explicite, aucune erreur serveur). |
 | `PURIDENTITYSERVER_OPENID20_MIGRATION_ENABLED` | `false` | Active le support de la spec **« OpenID 2.0 to OpenID Connect Migration 1.0 »** (OIDF, version finale) : le scope `openid2` est alors accepté à `/authorize` (et à `/par`), le claim `openid2_id` est porté par l'`id_token` quand un identifiant OpenID 2.0 est associé au compte, le paramètre `openid2_realm` est vérifié contre les URI de redirection enregistrées du client (spec §3, OpenID 2.0 §9.2), et l'OP expose son rôle OpenID 2.0 (`/openid20/checkid_setup`, `/openid20/check_authentication`, `/openid20/id/{id}`). **Désactivé par défaut** : sans le flag, le scope `openid2` est refusé en `invalid_scope`, aucune route OpenID 2.0 n'est montée (`404`) et le claim `openid2_id` n'est jamais émis — aucun chemin actif en configuration standard. L'API d'administration (`GET/POST /openid20-identifiers`) n'est montée que si le flag est actif. Parcours RP détaillé dans `docs/openid20-migration.md` ; échantillon `samples/openid20-migration-client/`. |
 | `PURIDENTITYSERVER_OID4VCI_ENABLED` | `false` | Monte l’endpoint minimal OpenID4VCI (`/.well-known/openid-credential-issuer`, `/credential`) stratégie de slice #172 ; sans lui aucune route n’est exposée. |
 | `PURIDENTITYSERVER_OID4VCI_ENCRYPTION_ENABLED` | `false` | Active le chiffrement ECDH-ES des credential requests/réponses OID4VCI (§8.2, issues #304/#310) : publication des blocs `credential_request_encryption` / `credential_response_encryption` dans les métadonnées d'émetteur et acceptation des corps `/credential` en `application/jwt`. Les clés EC P-256 de la famille dédiée `KeyUse.CREDENTIAL` sont provisionnées à la première usage dans le store `key_pair` partagé (`STORAGE_TYPE` `memory`/`sql`) et **mises en rotation au démarrage** selon `JWKS_ROTATION_DAYS` : les clés antérieures restent publiées dans le `jwks` (la plus récente en tête) et déchiffrables — drain, jamais purgé. Sans le flag, aucune capability n'est annoncée ni acceptée (une demande de chiffrement est refusée en `invalid_encryption_parameters`). Voir `docs/oid4vci.md`. |
@@ -507,6 +509,42 @@ et l'administration par-dessus les mêmes stores.
   pour ne pas emettre un `acr` trompeur. Le niveau EAP `loa1`
   (mechanisme password) est publie par defaut ; `loa2`/`loa3` ne le sont
   que s'ils sont effectivement atteignables (EAP ACR Values 1.0).
+
+
+## Authentification forte — MFA (issue #286)
+
+Variables : `PURIDENTITYSERVER_MFA_ENABLED` (`false` par défaut) et
+`PURIDENTITYSERVER_MFA_FACTORS` (`totp`).
+
+Le drapeau `mfa_enabled` active les routes `/mfa` de la page
+d'authentification forte ; il est **éteint par défaut**, ce qui garantit
+un comportement strictement inchangé (aucune route, aucune table, aucun
+`loa2` publié tant qu'il n'est pas activé).
+
+Cycle de vie proposé par la page `/mfa` (session obligatoire, sinon
+retour par `/login?next=…`) :
+
+1. **enrollment** — QR code `otpauth://totp/` (SVG en data URI, clé
+   manuelle base32 en secours) à scanner avec l'application de
+   l'utilisateur (Aegis, Google Authenticator, 1Password…) ;
+2. **confirmation** — le premier code TOTP prouve la maîtrise du secret
+   (secret « en attente » promu secret actif) ;
+3. **codes de secours** — 10 codes à usage unique affichés **une seule
+   fois** (empreintes SHA-256 au repos, alphabet sans caractères
+   ambigus) ; le bouton « Régénérer » les remplace après preuve d'un
+   code valide ;
+4. **vérification** — code TOTP (fenêtre ±1 pas de 30 s, anti-rejeu par
+   le pas consommé) ou code de secours (consommé définitivement) ;
+5. **annulation** — le lien « Annuler » part avec le marqueur OP
+   `mfa=cancelled` (paramètre ignoré par `/authorize`, commenté par
+   l'étape step-up de l'issue #373).
+
+Sécurité : le secret TOTP est **chiffré au repos** (`SecretCipher`,
+même mécanisme que les autres secrets), les tentatives de vérification
+sont soumises au **throttle anti force brute** de `/login` (5 échecs →
+verrouillage temporaire) et le store MFA n'est ouvert que si `mfa_enabled`
+est actif. Exercice pas-à-pas : échantillon
+`samples/mfa-client/smoke_test.py` (smoke 8/8).
 
 
 ## DCR — grants étendus et profils FAPI (#176)

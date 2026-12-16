@@ -21,6 +21,7 @@ dependencies = [
     "fastapi-users[jwt,sqlalchemy]>=13.0.0",
     "cbor2>=6.1.5",
     "cose>=0.9.dev8",
+    "qrcode>=8.3",
 ]
 
 [project.optional-dependencies]

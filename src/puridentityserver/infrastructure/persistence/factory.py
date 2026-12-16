@@ -36,6 +36,7 @@ from puridentityserver.interfaces.repositories.identity_resource_repository impo
     IdentityResourceRepository,
 )
 from puridentityserver.interfaces.repositories.key_pair_repository import KeyPairRepository
+from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
 from puridentityserver.interfaces.repositories.openid20_identifier_repository import (
     OpenID20IdentifierRepository,
 )
@@ -151,6 +152,21 @@ def build_ssf_stream_repository(settings: Settings) -> SsfStreamRepository:
         )
 
         return SQLSsfStreamRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
+    raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
+
+
+def build_mfa_repository(settings: Settings) -> MfaRepository:
+    """Retourne le magasin de credentials MFA selon ``storage_type``."""
+    if settings.storage_type == "memory":
+        from puridentityserver.infrastructure.persistence.memory.mfa import (
+            InMemoryMfaRepository,
+        )
+
+        return InMemoryMfaRepository()
+    if settings.storage_type == "sql":
+        from puridentityserver.infrastructure.persistence.sql.mfa import SQLMfaRepository
+
+        return SQLMfaRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 

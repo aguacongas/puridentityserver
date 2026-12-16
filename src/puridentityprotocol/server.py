@@ -90,6 +90,7 @@ from puridentityserver.identity.config import (
     auth_router,
     configure_identity,
     login_router,
+    mfa_router,
     register_router,
     seed_users,
     signup_router,
@@ -1103,6 +1104,18 @@ class ProtocolDependencies:
             # sans lui, aucun chemin n'est exposé.
             app.include_router(federation_router(self.federation_usecase))
         app.include_router(login_router(self.resolve_session_lifetime))
+        if self.settings.mfa_enabled:
+            # Authentification forte (issue #286) : enrollment TOTP + codes
+            # de secours. Les routes ne sont montées que si la feature est
+            # activée — sans elle, aucune page /mfa n'est exposée.
+            app.include_router(
+                mfa_router(
+                    self.stores.mfa,
+                    secret_cipher=self.secret_cipher,
+                    factors=self.settings.mfa_factors,
+                    issuer=self.settings.issuer,
+                )
+            )
         app.include_router(
             signup_router(
                 self.resolve_session_lifetime,
