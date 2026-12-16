@@ -1068,6 +1068,11 @@ _MFA_UNAVAILABLE_PAGE = """<!doctype html>
 """
 
 
+# Message d'erreur inline quand un code soumis est refusé (TOTP ou secours) :
+# littéral unique partagé par enrollment, vérification et régénération.
+_MFA_INVALID_CODE = "code invalide"
+
+
 def _mfa_cancel_url(next_url: str) -> str:
     """Lien d'annulation : retour à ``next`` avec le marqueur ``mfa=cancelled``.
 
@@ -1258,7 +1263,7 @@ class _MfaFlow:
         pending = await self._secret_cipher.decrypt(credential.pending_secret_ciphertext)
         step = verify_totp(pending, code, last_step=credential.last_totp_step)
         if step is None:
-            return await self._code_failure(next_url, throttle_key, "code invalide")
+            return await self._code_failure(next_url, throttle_key, _MFA_INVALID_CODE)
         # L'enrollment ne consomme pas le pas : la confirmation prouve la
         # maîtrise du secret ; l'anti-rejeu s'établit à la première
         # vérification (une même valeur reste utilisable de bout en bout).
@@ -1278,7 +1283,7 @@ class _MfaFlow:
             return _mfa_error_redirect(next_url, "authentification forte non configurée")
         secret = await self._secret_cipher.decrypt(credential.totp_secret_ciphertext)
         if not _consume_mfa_code(credential, secret, code):
-            return await self._code_failure(next_url, throttle_key, "code invalide")
+            return await self._code_failure(next_url, throttle_key, _MFA_INVALID_CODE)
         await self._mfa_repository.save(credential)
         await _login_throttle.reset(throttle_key)
         return RedirectResponse(next_url or "/", status_code=302)
@@ -1292,7 +1297,7 @@ class _MfaFlow:
             return _mfa_error_redirect(next_url, "authentification forte non configurée")
         secret = await self._secret_cipher.decrypt(credential.totp_secret_ciphertext)
         if not _consume_mfa_code(credential, secret, code):
-            return await self._code_failure(next_url, throttle_key, "code invalide")
+            return await self._code_failure(next_url, throttle_key, _MFA_INVALID_CODE)
         codes = generate_backup_codes()
         credential.backup_code_hashes = tuple(hash_backup_code(item) for item in codes)
         await self._mfa_repository.save(credential)
