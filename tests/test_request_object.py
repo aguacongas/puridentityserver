@@ -1442,6 +1442,16 @@ class _StaticResolver:
         return self._result
 
 
+class _ChainMapResolver:
+    """Resolveur de trust chain par table : ``None`` hors entités déclarées."""
+
+    def __init__(self, chains: dict[str, object]) -> None:
+        self._chains = chains
+
+    async def resolve(self, entity_identifier: str) -> object:
+        return self._chains.get(entity_identifier)
+
+
 def _make_view(uris: object) -> object:
     from types import SimpleNamespace
 
@@ -1634,7 +1644,14 @@ def test_federated_error_page_resolver_raises() -> None:
     assert getattr(response, "status_code", None) == 400
 
 
-def _run_non_redirectable_error(redirect_uri: str, resolver: object = None) -> object:
+def _run_non_redirectable_error(
+    redirect_uri: str,
+    resolver: object = None,
+    *,
+    client_id: str = "https://rp.example/op",
+    request_jwt: str = "",
+    clients: tuple[Client, ...] = (),
+) -> object:
     """Joue ``_non_redirectable_error`` pour un client fédéré inconnu du registre."""
     import asyncio
 
@@ -1645,16 +1662,20 @@ def _run_non_redirectable_error(redirect_uri: str, resolver: object = None) -> o
     from puridentityserver.interfaces.api.authorize import _non_redirectable_error
 
     async def _main() -> object:
+        repository = InMemoryClientRepository()
+        for client in clients:
+            await repository.save(client)
         return await _non_redirectable_error(
             AuthorizeRequest(
                 response_type="code",
-                client_id="https://rp.example/op",
+                client_id=client_id,
                 redirect_uri=redirect_uri,
                 scope="openid",
                 state="state-fed",
             ),
-            InMemoryClientRepository(),
+            repository,
             federated_redirect_resolver=resolver,
+            request_jwt=request_jwt,
         )
 
     return asyncio.run(_main())
@@ -1688,3 +1709,85 @@ def test_non_redirectable_federated_page_without_resolver() -> None:
         "https://app.example/callback", resolver=_StaticResolver(result=None)
     )
     assert getattr(response, "status_code", None) == 400
+
+
+def test_non_redirectable_federated_issuer_fallback_when_chain_unreachable() -> None:
+    """``client_id`` hors fédération : repli sur l'``iss`` signataire (issue #352).
+
+    Le module ``…invalid-client-id-in-request-object`` envoie un
+    ``client_id = <entity>/INVALID`` dont la trust chain répond 404 : le refus
+    ``invalid_client`` repart alors en 302 vers la ``redirect_uri`` demandée,
+    admise seulement si elle figure sur les ``redirect_uris`` publiés par
+    l'entité **signataire** du request object — jamais une cible arbitraire.
+    """
+    issuer = "https://rp.example"
+    callback = f"{issuer}/callback"
+    resolver = _ChainMapResolver({issuer: _make_view((callback,))})
+    response = _run_non_redirectable_error(
+        callback,
+        resolver=resolver,
+        client_id=f"{issuer}/INVALID",
+        request_jwt=_request_object({"iss": issuer, "redirect_uri": callback}),
+    )
+    assert getattr(response, "status_code", None) == 302
+    location = getattr(response, "headers", {}).get("location", "")
+    assert location.startswith(f"{callback}?")
+    query = parse_qs(urlparse(location).query)
+    assert query["state"] == ["state-fed"]
+    assert query["error"] == ["invalid_client"]
+
+
+def test_non_redirectable_federated_issuer_fallback_outside_chain() -> None:
+    """Le repli n'admet pas une ``redirect_uri`` hors des ``redirect_uris`` de l'issuer."""
+    issuer = "https://rp.example"
+    resolver = _ChainMapResolver({issuer: _make_view((f"{issuer}/callback",))})
+    response = _run_non_redirectable_error(
+        "https://evil.example/steal",
+        resolver=resolver,
+        client_id=f"{issuer}/INVALID",
+        request_jwt=_request_object({"iss": issuer, "redirect_uri": "https://evil.example/steal"}),
+    )
+    assert getattr(response, "status_code", None) == 400
+
+
+def test_non_redirectable_federated_issuer_fallback_unreachable() -> None:
+    """Ni ``iss`` lisible ni entité signataire résoluble : échec fermé, page 400."""
+    response = _run_non_redirectable_error(
+        "https://rp.example/callback",
+        resolver=_StaticResolver(result=None),
+        client_id="https://rp.example/INVALID",
+        request_jwt="pas-un-jwt",
+    )
+    assert getattr(response, "status_code", None) == 400
+
+
+def test_non_redirectable_federated_issuer_fallback_registry() -> None:
+    """Repli issuer : le client enregistré de l'entité signataire fait foi.
+
+    La trust chain de l'issuer est injoignable (RP sans well-known) mais le
+    client fédéré est enregistré au registre : la ``redirect_uri`` demandée
+    est admise si elle figure sur ses ``redirect_uris`` enregistrés — même
+    arbitrage que ``_request_object_error_response`` (issue #352).
+    """
+    issuer = "https://rp.example"
+    callback = f"{issuer}/cb"
+    registered = Client(
+        client_id=issuer,
+        redirect_uris=frozenset({callback}),
+        scopes=frozenset({Scope.OPENID}),
+        client_type=ClientType.CONFIDENTIAL,
+        federated=True,
+    )
+    response = _run_non_redirectable_error(
+        callback,
+        resolver=_StaticResolver(result=None),
+        client_id=f"{issuer}/INVALID",
+        request_jwt=_request_object({"iss": issuer, "redirect_uri": callback}),
+        clients=(registered,),
+    )
+    assert getattr(response, "status_code", None) == 302
+    location = getattr(response, "headers", {}).get("location", "")
+    assert location.startswith(f"{callback}?")
+    query = parse_qs(urlparse(location).query)
+    assert query["error"] == ["invalid_client"]
+    assert query["state"] == ["state-fed"]

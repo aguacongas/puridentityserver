@@ -230,6 +230,7 @@ def authorize_router(
             issuer=issuer,
             register_marker=params.get("register", ""),
             federated_redirect_resolver=federated_redirect_resolver,
+            request_jwt=params.get("request", ""),
         )
         if pre is not None:
             return pre
@@ -665,6 +666,7 @@ async def _pre_execution_response(
     issuer: str = "",
     register_marker: str = "",
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
+    request_jwt: str = "",
 ) -> RedirectResponse | HTMLResponse | None:
     """Réponses possibles **avant** émission : page d'erreur, reconnexion, ``prompt``.
 
@@ -673,10 +675,16 @@ async def _pre_execution_response(
     (reconnexion exigée par ``prompt=login`` / ``max_age``, page
     d'inscription pour ``prompt=create``). ``register_marker`` porte le
     marqueur ``register=`` de l'URL (annulation/refus d'inscription, issue
-    #166). ``None`` : la demande peut être exécutée.
+    #166). ``request_jwt`` porte le request object brut de la demande
+    (query/corps), lu comme ancrage ``iss`` par le repli fédéré de
+    ``_non_redirectable_error`` (issue #352). ``None`` : la demande peut
+    être exécutée.
     """
     error_page = await _non_redirectable_error(
-        auth_request, client_repository, federated_redirect_resolver=federated_redirect_resolver
+        auth_request,
+        client_repository,
+        federated_redirect_resolver=federated_redirect_resolver,
+        request_jwt=request_jwt,
     )
     if error_page is not None:
         return error_page
@@ -724,6 +732,7 @@ async def _non_redirectable_error(
     client_repository: ClientReader | None,
     *,
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
+    request_jwt: str = "",
 ) -> RedirectResponse | HTMLResponse | None:
     """Affiche la page d'erreur pour les erreurs qui interdisent la redirection.
 
@@ -732,14 +741,19 @@ async def _non_redirectable_error(
     menée **avant** toute redirection vers ``/login`` ou ``/consent`` pour
     que l'utilisateur voie immédiatement la page d'erreur. ``None`` quand
     rien n'empêche de poursuivre (demande valide ou erreur redirigeable,
-    traitée plus loin après l'éventuelle reconnexion).
+    traitée plus loin après l'éventuelle reconnexion). ``request_jwt`` est
+    transmis au repli fédéré (issue #352).
     """
     if client_repository is None:
         return None
     validated = await validate_authorization_request(auth_request, client_repository)
     if isinstance(validated, AuthorizeError) and not validated.redirectable:
         federated = await _federated_error_redirect(
-            auth_request, validated, federated_redirect_resolver
+            auth_request,
+            validated,
+            federated_redirect_resolver,
+            client_repository=client_repository,
+            request_jwt=request_jwt,
         )
         if federated is not None:
             return federated
@@ -747,10 +761,37 @@ async def _non_redirectable_error(
     return None
 
 
+async def _issuer_fallback_redirect_uris(
+    issuer_id: str,
+    client_repository: ClientReader | None,
+    resolver: _TrustChainRedirectResolver | None,
+) -> set[str]:
+    """``redirect_uris`` admises pour le repli sur l'``iss`` du request object.
+
+    L'``iss`` lisible (non vérifié, RFC 9101 §6.1) nomme l'entité signataire
+    du request object : son **client enregistré**, quand il existe, fait foi
+    (même autorité que dans :func:`_request_object_error_response`), sinon sa
+    trust chain — même ordre d'arbitrage que le chemin du refus de request
+    object. Seuls les Entity Identifier https sont retenus ; sans entité
+    résoluble, ``set()`` : échec fermé, jamais de cible arbitraire
+    (issue #352).
+    """
+    if not _is_entity_identifier(issuer_id):
+        return set()
+    if client_repository is not None:
+        issuer_client = await client_repository.find_by_id(issuer_id)
+        if issuer_client is not None:
+            return set(issuer_client.redirect_uris)
+    return await _resolve_federated_allowed_redirect_uris(issuer_id, resolver) or set()
+
+
 async def _federated_error_redirect(
     auth_request: AuthorizeRequest,
     validated: AuthorizeError,
     resolver: _TrustChainRedirectResolver | None,
+    *,
+    client_repository: ClientReader | None = None,
+    request_jwt: str = "",
 ) -> RedirectResponse | HTMLResponse | None:
     """Redirige un refus fédéré vers la ``redirect_uri`` demandée si elle est admise.
 
@@ -760,12 +801,24 @@ async def _federated_error_redirect(
     cible que le RP a demandée et qui figure sur cette liste ; hors liste ou
     absente, ``None`` pour servir la page d'erreur — jamais une cible choisie
     arbitrairement dans la configuration (issue #211).
+
+    Quand la trust chain du ``client_id`` est elle-même injoignable (entity
+    que la fédération ne connaît pas, ex. ``<entity>/INVALID`` — module
+    ``…invalid-client-id-in-request-object``, issue #352), le repli lit
+    l'``iss`` lisible du request object ``request_jwt`` et arbitre ses
+    ``redirect_uris`` via :func:`_issuer_fallback_redirect_uris` (registre,
+    puis trust chain). Sans ``iss`` lisible ou entité résoluble, échec
+    fermé : page d'erreur.
     """
     if not _is_entity_identifier(auth_request.client_id):
         return None
     if validated.error not in {"invalid_client", "invalid_request"}:
         return None
     allowed = await _resolve_federated_allowed_redirect_uris(auth_request.client_id, resolver)
+    if not allowed and request_jwt:
+        allowed = await _issuer_fallback_redirect_uris(
+            unverified_issuer(request_jwt), client_repository, resolver
+        )
     redirect_uri = _pick_error_redirect_uri(
         {"redirect_uri": auth_request.redirect_uri}, allowed or set()
     )

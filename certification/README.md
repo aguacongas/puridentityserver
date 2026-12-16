@@ -778,11 +778,12 @@ page différente de l'OP :
 | `oidcc-prompt-login` | second formulaire de connexion (`prompt=login`) |
 | `oidcc-max-age-1` | second formulaire de connexion (`max_age=1`, une seconde après le premier) |
 
-Les modules FAPI1 « page » et le module fédéré sont du même ressort : leurs
+Les modules FAPI1 « page » sont du même ressort : leurs
 placeholders REVIEW attendent la page d'erreur réellement servie par l'OP. Les
 14 autres modules FAPI1 et les 4 modules FAPI2 reçoivent leur erreur par une 302
 vers la callback (RFC 6749 §4.1.2.1, issues #160/#178) et passent sans capture —
-le retrait des 18 captures devenues inutiles est tracé en issue #214. Deux
+le retrait des 18 captures devenues inutiles est tracé en issue #214. Le plan
+`federation` n'attend plus aucune capture depuis l'issue #352. Deux
 étapes couvrent ce besoin :
 
 1. **`capture_screenshots.py`** (étape « Captures d'écran réelles des modules de
@@ -790,11 +791,11 @@ le retrait des 18 captures devenues inutiles est tracé en issue #214. Deux
    relecture** (les 4 modules Core du tableau, les 6 modules du plan dynamic —
    arbitrages de `redirect_uri` absente/supplémentaire/non concordante et pages
    de connexion des clients DCR porteurs d'un `logo_uri`/`policy_uri`/`tos_uri`,
-   issue #168 —, les 2 modules FAPI1 servis en page HTML, le module fédéré
-   `invalid-client-id-in-request-object`, issue #212, et les 5 modules
+   issue #168 —, les 2 modules FAPI1 servis en page HTML
+   et les 5 modules
    positifs du plan `oid4vp` — round-trip wallet complet puis page «
    Presentation acceptee » du verifier listant les claims du credential
-   présenté, issues #224 et #302 — 18 PNG au total) avec
+   présenté, issues #224 et #302 — 17 PNG au total) avec
    chromium headless contre l'OP (`--base-url`),
    **contrôle chaque page
    avant export** (statut 400 + marqueur `<code>` du motif — ou extrait « manquants
@@ -844,20 +845,24 @@ Le PNG de secours ne survit qu'à une exécution manuelle sans `SCREENSHOTS_DIR`
 en CI, la capture réelle de chaque module de relecture est exigée et son absence
 fait échouer le run (issue #161).
 
-### Captures du plan `federation` : une seule, autonome
+### Captures du plan `federation` : aucune depuis l'issue #352
 
-Le plan `federation` n'attend **qu'une** capture :
-`invalid-client-id-in-request-object`. Ses 12 autres modules `…-invalid-*`
-exigeaient jadis la page d'erreur photographiée ; depuis l'issue #211, l'OP
-redirige le refus de tout request object fédéré vers la `redirect_uri` du request
-object (validée contre la trust chain) : la suite reçoit l'erreur par redirection
-et conclut le module **sans** placeholder de capture. Seul le module au
-`client_id` d'Entity Identifier inconnu tombe sur la page 400 `invalid_client`
-(trust chain injoignable, RFC 6749 §4.1.2.1) : sa capture est rejouée de façon
-**autonome** par `capture_screenshots.py` (issue #212), sans request object ni
-clé privée du RP de la suite. Un mini-stub hébergeant la trust chain pour
+Le plan `federation` n'attend **plus aucune** capture. Ses 12 modules
+`…-invalid-*` exigeaient jadis la page d'erreur photographiée ; depuis
+l'issue #211, l'OP redirige le refus de tout request object fédéré vers la
+`redirect_uri` du request object (validée contre la trust chain) : la suite
+reçoit l'erreur par redirection et conclut le module **sans** placeholder de
+capture. Le dernier d'entre eux, `invalid-client-id-in-request-object`
+(`client_id` d'Entity Identifier inconnu), tombait sur la page 400
+`invalid_client` (trust chain du `client_id` injoignable, RFC 6749 §4.1.2.1)
+et restait en REVIEW avec sa capture autonome (issue #212) : depuis l'issue
+#352, l'OP **retourne** ce refus au RP par la même 302 — le repli lit l'`iss`
+lisible du request object (entité signataire dont la trust chain résout) et
+valide la `redirect_uri` demandée contre ses `redirect_uris` publiés. Le
+scénario de capture dédié (`_capture_federation_scenarios`) a été supprimé de
+`capture_screenshots.py`. Un mini-stub hébergeant la trust chain pour
 rejouer les 13 scénarios (`federation_capture_stub.py`, ancre seconde de
-l'OP) a donc été retiré — inutile tant que les modules tournent en SUCCESS.
+l'OP) avait déjà été retiré — inutile tant que les modules tournent en SUCCESS.
 Une régression en REVIEW se verrait en échec strict (le dossier des captures
 reste fourni à chaque plan dans `certification.yml`).
 
