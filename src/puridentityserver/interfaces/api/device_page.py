@@ -18,60 +18,27 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from puridentityserver.application.device_authorize import DeviceAuthorizationUseCase
 from puridentityserver.identity.config import CurrentUserOptional
-
-_PAGE_TEMPLATE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — autoriser l'appareil</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 24rem; }}
-    label {{ display: block; margin: 0.6rem 0 0.2rem; }}
-    input {{ width: 100%; padding: 0.4rem; box-sizing: border-box; }}
-    button {{ margin-top: 1rem; padding: 0.5rem 1.2rem; margin-right: 0.5rem; }}
-    .hint {{ color: #666; font-size: 0.9rem; }}
-    .action {{ color: #b00020; }}
-  </style>
-</head>
-<body>
-  <h1>Autoriser cet appareil</h1>
-  <p class="hint">Saisissez le code à 8 caractères affiché par votre
-  appareil (ex. <code>WDJB-MJHT</code>).</p>
-  {notice}<form method="post" action="/device">
-    <label>Code de l'appareil
-      <input name="user_code" value="{user_code}" required autofocus>
-    </label>
-    <button type="submit" name="action" value="authorize">Autoriser</button>
-    <button type="submit" name="action" value="deny" class="action">Refuser</button>
-  </form>
-  <p class="hint">{login_hint}</p>
-</body>
-</html>
-"""
-
-_DECISION_TEMPLATE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — appareil</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 24rem; }}
-    .ok {{ color: #0a7d33; }}
-    .ko {{ color: #b00020; }}
-  </style>
-</head>
-<body>
-  <h1 class="{css}">{title}</h1>
-  <p>{message}</p>
-  <p><a href="/device">Autoriser un autre appareil</a></p>
-</body>
-</html>
-"""
+from puridentityserver.templating import Renderer, default_renderer
 
 
-def device_page_router(usecase: DeviceAuthorizationUseCase) -> APIRouter:
-    """Construit le routeur FastAPI exposant la page de vérification ``/device``."""
+def _login_hint(user_code: str) -> str:
+    """Lien HTML vers /login, avec ``user_code`` préservé dans ``next``."""
+    url = f"/login?next=/device?user_code={quote(html.escape(user_code))}"
+    return f'Vous devez être connecté pour autoriser l\'appareil : <a href="{url}">se connecter</a>'
+
+
+def device_page_router(
+    usecase: DeviceAuthorizationUseCase,
+    *,
+    renderer: Renderer | None = None,
+) -> APIRouter:
+    """Construit le routeur FastAPI exposant la page de vérification ``/device``.
+
+    ``renderer`` rend les pages via ``device.html`` / ``device_decision.html``
+    (marque blanche) ; défaut : ``default_renderer()``.
+    """
     router = APIRouter(tags=["device-authorization"])
+    rendered = renderer if renderer is not None else default_renderer()
 
     @router.get(
         "/device",
@@ -81,12 +48,14 @@ def device_page_router(usecase: DeviceAuthorizationUseCase) -> APIRouter:
     async def device_prompt(
         user_code: Annotated[str, Query()] = "",
     ) -> str:
-        escaped_code = html.escape(user_code)
-        return _PAGE_TEMPLATE.format(
-            user_code=escaped_code,
-            notice="",
-            login_hint="Vous devez être connecté pour autoriser l'appareil : "
-            f'<a href="/login?next=/device?user_code={quote(escaped_code)}">se connecter</a>',
+        return rendered.render(
+            "device.html",
+            {
+                "title_label": "autoriser l'appareil",
+                "user_code": html.escape(user_code),
+                "notice": "",
+                "login_hint": _login_hint(user_code),
+            },
         )
 
     @router.post(
@@ -109,8 +78,14 @@ def device_page_router(usecase: DeviceAuthorizationUseCase) -> APIRouter:
             decision = await usecase.approve(user_code, str(user.id))
         css = "ok" if decision.accepted else "ko"
         title = "Appareil " + ("autorisé" if decision.accepted else "non validé")
-        return _DECISION_TEMPLATE.format(
-            css=css, title=title, message=html.escape(decision.message)
+        return rendered.render(
+            "device_decision.html",
+            {
+                "title_label": "appareil",
+                "css": css,
+                "heading": title,
+                "message": decision.message,
+            },
         )
 
     return router

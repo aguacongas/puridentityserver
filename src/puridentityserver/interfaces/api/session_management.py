@@ -23,69 +23,22 @@ from puridentityserver.application.session_management import (
 )
 from puridentityserver.identity.config import session_sid
 from puridentityserver.interfaces.repositories.readers import ClientReader
-
-_CHECK_SESSION_IFRAME_PAGE = """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer - session state</title>
-</head>
-<body>
-<script>
-(function () {
-  "use strict";
-  function reply(source, origin, message) {
-    try {
-      source.postMessage(message, origin);
-    } catch (error) {}
-  }
-  window.addEventListener("message", function (event) {
-    var message = typeof event.data === "string" ? event.data : "";
-    var separator = message.lastIndexOf(" ");
-    if (separator <= 0) {
-      reply(event.source, event.origin, "error");
-      return;
-    }
-    var client_id = message.substring(0, separator);
-    var session_state = message.substring(separator + 1);
-    if (!client_id || !session_state || session_state.indexOf(" ") !== -1) {
-      reply(event.source, event.origin, "error");
-      return;
-    }
-    var request = new XMLHttpRequest();
-    request.open(
-      "GET",
-      "/check_session?client_id=" + encodeURIComponent(client_id) +
-        "&session_state=" + encodeURIComponent(session_state) +
-        "&origin=" + encodeURIComponent(event.origin),
-      true
-    );
-    request.onload = function () {
-      if (request.status === 200) {
-        reply(event.source, event.origin,
-          request.responseText === "ok" ? "unchanged" : "changed");
-      } else {
-        reply(event.source, event.origin, "error");
-      }
-    };
-    request.onerror = function () {
-      reply(event.source, event.origin, "error");
-    };
-    request.send();
-  });
-})();
-</script>
-</body>
-</html>
-"""
+from puridentityserver.templating import Renderer, default_renderer
 
 
 def session_management_router(
     usecase: SessionManagementUseCase,
     client_repository: ClientReader,
+    *,
+    renderer: Renderer | None = None,
 ) -> APIRouter:
-    """Construit le routeur du Session Management (iframe + endpoint de statut)."""
+    """Construit le routeur du Session Management (iframe + endpoint de statut).
+
+    ``renderer`` rend la page via ``session_management.html`` (marque blanche) ;
+    défaut : ``default_renderer()``.
+    """
     router = APIRouter(tags=["session-management"])
+    rendered = renderer if renderer is not None else default_renderer()
 
     @router.get(
         "/session_state",
@@ -94,7 +47,7 @@ def session_management_router(
     )
     async def check_session_iframe() -> str:
         """Page HTML à embarquer en iframe cachée côté RP."""
-        return _CHECK_SESSION_IFRAME_PAGE
+        return rendered.render("session_management.html", {"title_label": "session state"})
 
     @router.get(
         "/check_session",

@@ -1,0 +1,14 @@
+{% extends "_base.html" %}
+{% block body_class %} class="landing"{% endblock %}
+{% block content %}
+  <h1>{{ service_name }}</h1>
+  <p>Serveur <strong>OpenID Connect</strong> (OIDC) conforme aux specs OIDC / OAuth 2.0 :
+     flows Authorization Code + PKCE, découverte, JWKS, sessions de navigateur.</p>
+  <ul>
+    <li><a href="/.well-known/openid-configuration">Discovery (RFC 8414)</a></li>
+    <li><a href="/.well-known/jwks.json">JWKS (RFC 7517)</a></li>
+    <li><a href="/sitemap.xml">Sitemap</a></li>
+  </ul>
+  <p><small>Comptes démo : <code>alice@example.com</code> / <code>password</code> (admin)
+    &nbsp;—&nbsp; <code>bob@example.com</code> / <code>password</code> (user)</small></p>
+{% endblock %}

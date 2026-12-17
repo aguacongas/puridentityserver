@@ -1,0 +1,115 @@
+/* Feuille de style de base des pages HTML de l'OP.
+   La couleur primaire est un custom property : la marque (branding) la
+   redéfinit dans /branding.css (--primary-color), cette valeur n'est qu'un
+   défaut de repli. */
+
+:root {
+    --primary-color: #1d4ed8;
+}
+
+body {
+    font-family: sans-serif;
+    margin: 2rem;
+    max-width: 28rem;
+}
+
+h1 {
+    font-size: 1.3rem;
+    margin-bottom: 0.5rem;
+}
+
+ul {
+    padding-left: 1.2rem;
+}
+
+li {
+    margin: 0.3rem 0;
+}
+
+.hint {
+    color: #666;
+    font-size: 0.9rem;
+}
+
+.error {
+    color: #b00020;
+}
+
+.ok {
+    color: #0a7d33;
+}
+
+.ko {
+    color: #b00020;
+}
+
+.action {
+    color: #b00020;
+}
+
+.branding-logo {
+    margin-bottom: 1rem;
+}
+
+.branding-logo svg {
+    max-height: 3rem;
+}
+
+.branding-footer {
+    margin-top: 2rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid #e5e7eb;
+    color: #666;
+    font-size: 0.85rem;
+}
+
+label {
+    display: block;
+    margin: 0.6rem 0 0.2rem;
+}
+
+input {
+    width: 100%;
+    padding: 0.4rem;
+    box-sizing: border-box;
+}
+
+button {
+    margin-top: 1rem;
+    padding: 0.5rem 1.2rem;
+    margin-right: 0.5rem;
+    background: var(--primary-color);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+button.action {
+    background: transparent;
+    color: #b00020;
+    border: 1px solid #b00020;
+}
+
+button:focus-visible,
+a:focus-visible {
+    outline: 2px solid var(--primary-color);
+}
+
+/* iframes front-channel (logout) - invisibles au navigateur */
+iframe.secret {
+    display: none;
+}
+
+/* page d'accueil : plus large, titre accentué */
+body.landing {
+    max-width: 44rem;
+}
+
+body.landing h1 {
+    font-size: 1.6rem;
+}
+
+body.landing ul {
+    padding-left: 1.4rem;
+}

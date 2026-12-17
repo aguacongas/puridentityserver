@@ -1,16 +1,16 @@
-"""Smoke test du sample ``landing-client`` (pages publiques de l'OP).
+"""Smoke test du sample ``landing-client`` (pages publiques + marque blanche).
 
-Lance **un** serveur PurIdentityServer (port 8131) et vérifie que les pages
-publiques servies par l'app FastAPI répondent :
+Lance **deux** serveurs PurIdentityServer et vérifie que les pages publiques
+servies par l'app FastAPI répondent selon la configuration :
 
-1. ``GET /`` sert la page d'accueil HTML (surface publique, comptes démo) ;
-2. ``GET /robots.txt`` rend ``User-agent: *`` / ``Allow: /`` / ``Sitemap:`` ;
-3. ``GET /sitemap.xml`` rend un XML valide listant la racine ;
-4. ``GET /favicon.svg`` sert l'icône SVG ; ``GET /favicon.ico`` rend 204 ;
-5. ``GET /`` est accessible sans connexion et décrit les liens de la surface
-   publique (discovery, JWKS, sitemap) ;
-6. ``GET /login`` n'expose **plus** les comptes de démo (déplacés sur ``/``) ;
-7. ``GET /openapi.json`` ne liste **pas** les pages publiques.
+1. **Scénario par défaut** (port 8131) : landing, robots.txt (deny-by-default),
+   sitemap, favicon, surface API exclue — comportement identique à l'existant,
+   sauf robots.txt (``Disallow: /`` servi sans ``Allow:``) ;
+2. **Scénario marque blanche** (port 8132) : landing + robots configurés via
+   ``branding_*`` / ``robots_*`` (nom de service, couleur primaire, logo SVG,
+   pied de page, CSS personnalisé, politique robots personnalisée) ;
+3. **Fail-fast** : un réglage de marque invalide lève une ``ValueError``
+   claire (jamais une 500 à l'exécution).
 
 Usage (depuis n'importe où dans le dépôt) :
 
@@ -32,12 +32,34 @@ from smoke_common import HOST, run_server, watchdog
 SERVER_PORT = 8131
 SERVER_URL = f"http://{HOST}:{SERVER_PORT}"
 
+CUSTOM_SERVER_PORT = 8132
+CUSTOM_SERVER_URL = f"http://{HOST}:{CUSTOM_SERVER_PORT}"
+
 _HTTP_TIMEOUT = 10
 _DEADLINE = 60
 
+# Marque blanche + robots configurés pour le scénario 2.
+CUSTOM_BRANDING = {
+    "branding_service_name": "Acme Identity",
+    "branding_page_title": "",
+    "branding_primary_color": "#0ea5e9",
+    "branding_custom_css": "body { font-family: Georgia, serif; }",
+    "branding_logo_svg": (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+        '<circle cx="5" cy="5" r="4"/></svg>'
+    ),
+    "branding_footer": "© 2026 Acme Identity",
+}
+CUSTOM_ROBOTS = {
+    "robots_user_agent": "AcmeBot",
+    "robots_allow": ("/public", "/blog"),
+    "robots_disallow": ("/internal",),
+    "robots_include_sitemap": True,
+}
 
-def _run_scenario() -> None:
-    """Vérifie les pages publiques de l'OP servies par l'app FastAPI."""
+
+def _check_default_scenario() -> None:
+    """Vérifie les pages publiques du serveur par défaut (comportement inchangé)."""
     with httpx.Client(timeout=_HTTP_TIMEOUT) as http:
         landing = http.get(f"{SERVER_URL}/")
         assert landing.status_code == 200, landing.text
@@ -55,9 +77,10 @@ def _run_scenario() -> None:
         robots = http.get(f"{SERVER_URL}/robots.txt")
         assert robots.status_code == 200, robots.text
         assert "User-agent: *" in robots.text
-        assert "Allow: /" in robots.text
+        assert "Disallow: /" in robots.text
+        assert "Allow: /" not in robots.text
         assert f"Sitemap: {SERVER_URL}/sitemap.xml" in robots.text
-        print("  [2/7] /robots.txt : User-agent/Allow/Sitemap OK")
+        print("  [2/7] /robots.txt : deny-by-default (Disallow: /, Sitemap)")
 
         sitemap = http.get(f"{SERVER_URL}/sitemap.xml")
         assert sitemap.status_code == 200, sitemap.text
@@ -88,18 +111,89 @@ def _run_scenario() -> None:
         for path in ("/", "/robots.txt", "/sitemap.xml", "/favicon.svg", "/favicon.ico"):
             assert path not in schema["paths"], f"{path} doit être hors du schéma"
         print("  [7/7] /openapi.json : pages publiques exclues de la surface API")
-    print()
+
+
+def _check_custom_branding_scenario() -> None:
+    """Vérifie la marque blanche et robots.txt configurés."""
+    with httpx.Client(timeout=_HTTP_TIMEOUT) as http:
+        landing = http.get(f"{CUSTOM_SERVER_URL}/")
+        assert landing.status_code == 200, landing.text
+        assert "Acme Identity" in landing.text
+        assert "© 2026 Acme Identity" in landing.text
+        assert "<circle" in landing.text
+        assert "PurIdentityServer" not in landing.text
+        assert "<style" not in landing.text
+        print("  [1/4] / : marque blanche affichée (nom, footer, logo, servie)")
+
+        branding_css = http.get(f"{CUSTOM_SERVER_URL}/branding.css")
+        assert branding_css.status_code == 200, branding_css.text
+        assert branding_css.headers["content-type"].startswith("text/css")
+        assert "--primary-color: #0ea5e9;" in branding_css.text
+        assert "font-family: Georgia, serif;" in branding_css.text
+        print("  [2/4] /branding.css : couleur primaire + CSS personnalisé")
+
+        robots = http.get(f"{CUSTOM_SERVER_URL}/robots.txt")
+        assert robots.status_code == 200, robots.text
+        assert "User-agent: AcmeBot" in robots.text
+        assert "Disallow: /internal" in robots.text
+        assert "Allow: /public" in robots.text
+        assert "Allow: /blog" in robots.text
+        assert f"Sitemap: {CUSTOM_SERVER_URL}/sitemap.xml" in robots.text
+        print("  [3/4] /robots.txt : politique configurée (AcmeBot, Allow/Disallow)")
+
+        base_css = http.get(f"{CUSTOM_SERVER_URL}/static/css/base.css")
+        assert base_css.status_code == 200, base_css.text
+        assert "--primary-color" in base_css.text
+        print("  [4/4] /static/css/base.css : feuille statique servie")
+
+
+def _check_fail_fast() -> None:
+    """Vérifie que un réglage de marque invalide lève ValueError (fail-fast)."""
+    from puridentityserver.infrastructure.settings import Settings
+    from puridentityserver.templating import Branding, RobotsPolicy
+
+    for bad_settings, label in [
+        (Settings(branding_primary_color="not-a-color"), "couleur primaire malformée"),
+        (Settings(branding_custom_css="</style><script>evil()</script>"), "CSS invalide"),
+        (Settings(branding_logo_svg="<html></html>"), "SVG non-SVG"),
+    ]:
+        try:
+            Branding.from_settings(bad_settings)
+        except ValueError:
+            continue
+        raise AssertionError(f"Le réglage invalide attendu fail-fast : {label}")
+
+    try:
+        RobotsPolicy.from_settings(Settings(robots_disallow=("internal",)))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Le réglage invalide attendu fail-fast : chemin robots non absolu")
+
+    print("  [fail-fast] réglages de marque invalides -> ValueError claire")
 
 
 def main() -> None:
-    """Lance le serveur puis le scénario des pages publiques."""
+    """Lance les serveurs puis les scénarios."""
     started_at = time.monotonic()
     with (
         watchdog(_DEADLINE),
         run_server(port=SERVER_PORT, clients=()) as _url,
+        run_server(
+            port=CUSTOM_SERVER_PORT,
+            clients=(),
+            extra_settings={**CUSTOM_BRANDING, **CUSTOM_ROBOTS},
+        ) as _custom_url,
     ):
-        print(f"\nScénario Pages publiques (deadline={_DEADLINE}s)...")
-        _run_scenario()
+        print(f"\nScénario défaut (port {SERVER_PORT})...")
+        _check_default_scenario()
+        print()
+        print(f"Scénario marque blanche configurée (port {CUSTOM_SERVER_PORT})...")
+        _check_custom_branding_scenario()
+        print()
+        print("Scénario fail-fast (in-process)...")
+        _check_fail_fast()
+        print()
         print(f"=== SCÉNARIO OK en {time.monotonic() - started_at:.1f}s ===")
 
 

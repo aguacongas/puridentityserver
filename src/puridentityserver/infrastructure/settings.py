@@ -828,6 +828,26 @@ class Settings(BaseSettings):
     # PURIDENTITYSERVER_PASSWORD_POLICY accepte le même objet en JSON.
     password_policy: Annotated[PasswordPolicy, NoDecode] = PasswordPolicy()
 
+    # Marque blanche des pages HTML (landing, login, consentement, device,
+    # logout, session management, OID4VP, erreurs). Valeurs par défaut
+    # (PurIdentityServer) : aucun réglage obligatoire ; une valeur invalide
+    # lève une erreur claire au démarrage (voir puridentityserver.templating).
+    branding_service_name: str = "PurIdentityServer"
+    branding_page_title: str = ""
+    branding_primary_color: str = "#1d4ed8"
+    branding_custom_css: str = ""
+    branding_logo_svg: str = ""
+    branding_footer: str = ""
+
+    # Politique robots.txt servie sur /robots.txt. Défaut : deny-by-default
+    # (Disallow: /) — un site d'authentification n'a pas besoin d'être indexé.
+    # robots_allow / robots_disallow : chemins absolus séparés par des virgules
+    # (ex. PURIDENTITYSERVER_ROBOTS_ALLOW="/public,/blog").
+    robots_user_agent: str = "*"
+    robots_allow: Annotated[tuple[str, ...], NoDecode] = ()
+    robots_disallow: Annotated[tuple[str, ...], NoDecode] = ("/",)
+    robots_include_sitemap: bool = True
+
     @field_validator("jwks_algorithms", mode="before")
     @classmethod
     def _split_algorithms(cls, value: object) -> object:
@@ -856,6 +876,14 @@ class Settings(BaseSettings):
     @classmethod
     def _split_protected_resource_expected_audiences(cls, value: object) -> object:
         """Transforme ``PURIDENTITYSERVER_PROTECTED_RESOURCE_EXPECTED_AUDIENCES="a,b"`` en tuple."""
+        if isinstance(value, str):
+            return tuple(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+    @field_validator("robots_allow", "robots_disallow", mode="before")
+    @classmethod
+    def _split_robots_paths(cls, value: object) -> object:
+        """Transforme `PURIDENTITYSERVER_ROBOTS_ALLOW="/public,/blog"` en tuple."""
         if isinstance(value, str):
             return tuple(part.strip() for part in value.split(",") if part.strip())
         return value

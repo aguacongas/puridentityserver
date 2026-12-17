@@ -6,15 +6,25 @@ la racine (``/``) : sans page 200, il n'explore pas la surface réelle. Elles
 rendent la surface publique de l'OP visible et navigable — discovery, JWKS,
 sitemap — et portent le paragraphe de comptes de démonstration (déplacé de la
 page de connexion, issue #367).
+
+La feuille de style statique (``static/css/base.css``) et la feuille de style
+de marque générée (``/branding.css`` : couleur primaire + CSS personnalisé)
+sont également servies ici : elles sont publiques et cachables.
 """
 
 from __future__ import annotations
 
 from html import escape
+from pathlib import Path
 
 from fastapi import APIRouter, Response
 
+from puridentityserver.templating import Renderer, RobotsPolicy, default_renderer
+
 _CACHE_CONTROL = "public, max-age=60"
+
+_STATIC_CSS_DIR = Path(__file__).resolve().parent.parent.parent / "static" / "css"
+_BASE_CSS_SOURCE = _STATIC_CSS_DIR / "base.css"
 
 # Icône de l'OP en SVG inline : aucune dépendance d'image (Pillow, ...),
 # servie en quelques octets, sans paquet binaire à committer.
@@ -27,35 +37,6 @@ _FAVICON_SVG = (
     "</svg>"
 )
 
-# Aucune interpolation : la base_url n'est pas utilisée dans la page (liens
-# relatifs), seuls robots.txt / sitemap.xml embarquent l'URL absolue.
-_LANDING_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PurIdentityServer</title>
-  <style>
-    body { font-family: sans-serif; margin: 2rem; max-width: 44rem; }
-    h1 { font-size: 1.6rem; margin-bottom: 0.5rem; }
-    ul { padding-left: 1.4rem; }
-  </style>
-</head>
-<body>
-  <h1>PurIdentityServer</h1>
-  <p>Serveur <strong>OpenID Connect</strong> (OIDC) conforme aux specs OIDC / OAuth 2.0 :
-     flows Authorization Code + PKCE, découverte, JWKS, sessions de navigateur.</p>
-  <ul>
-    <li><a href="/.well-known/openid-configuration">Discovery (RFC 8414)</a></li>
-    <li><a href="/.well-known/jwks.json">JWKS (RFC 7517)</a></li>
-    <li><a href="/sitemap.xml">Sitemap</a></li>
-  </ul>
-  <p><small>Comptes démo : <code>alice@example.com</code> / <code>password</code> (admin)
-    &nbsp;·&nbsp; <code>bob@example.com</code> / <code>password</code> (user)</small></p>
-</body>
-</html>
-"""
-
 
 def _cacheable(content: str, media_type: str) -> Response:
     """Réponse publique idempotente, cacheable 60 s (lue par les CDNs et ZAP)."""
@@ -66,9 +47,12 @@ def _cacheable(content: str, media_type: str) -> Response:
     )
 
 
-def _robots_txt(base_url: str) -> str:
-    """Rend la politique d'exploration (robots.txt)."""
-    return f"User-agent: *\nAllow: /\n\nSitemap: {escape(base_url)}/sitemap.xml\n"
+def _load_base_css() -> str:
+    """Lit la feuille statique (fail-fast au démarrage, jamais à l'exécution)."""
+    try:
+        return _BASE_CSS_SOURCE.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"Feuille de style introuvable : {_BASE_CSS_SOURCE}") from exc
 
 
 def _sitemap_xml(base_url: str) -> str:
@@ -82,23 +66,44 @@ def _sitemap_xml(base_url: str) -> str:
     )
 
 
-def landing_router(base_url: str) -> APIRouter:
+def landing_router(
+    base_url: str,
+    *,
+    renderer: Renderer | None = None,
+    robots: RobotsPolicy | None = None,
+) -> APIRouter:
     """Construit le routeur des pages publiques (landing, robots, sitemap, favicon).
 
     ``base_url`` est l'URL publique de l'OP (base des URLs absolues des
     robots.txt / sitemap.xml) — à passer en ``settings.base_url or settings.issuer``.
+    ``renderer`` porte la marque blanche (landing) ; ``robots`` la politique
+    robots.txt. Les deux sont optionnels et retombent sur la marque/politique
+    par défaut pour préserver le comportement d'origine.
     """
+    renderer = renderer if renderer is not None else default_renderer()
+    robots = robots if robots is not None else RobotsPolicy()
+    base_css = _load_base_css()
     router = APIRouter(tags=["public"])
 
     @router.get("/", include_in_schema=False)
     async def landing() -> Response:
         """Sert la page d'accueil : surface publique + comptes de démonstration."""
-        return _cacheable(_LANDING_PAGE, "text/html; charset=utf-8")
+        return _cacheable(renderer.render("landing.html"), "text/html; charset=utf-8")
+
+    @router.get("/static/css/base.css", include_in_schema=False)
+    async def base_css_route() -> Response:
+        """Sert la feuille de style statique des pages HTML."""
+        return _cacheable(base_css, "text/css; charset=utf-8")
+
+    @router.get("/branding.css", include_in_schema=False)
+    async def branding_css() -> Response:
+        """Sert la feuille de style de marque (couleur primaire + CSS personnalisé)."""
+        return _cacheable(renderer.branding.css(), "text/css; charset=utf-8")
 
     @router.get("/robots.txt", include_in_schema=False)
-    async def robots() -> Response:
-        """Sert robots.txt : tout autorisé, sitemap déclaré."""
-        return _cacheable(_robots_txt(base_url), "text/plain; charset=utf-8")
+    async def robots_txt() -> Response:
+        """Sert robots.txt selon la politique configurée."""
+        return _cacheable(robots.render(base_url), "text/plain; charset=utf-8")
 
     @router.get("/sitemap.xml", include_in_schema=False)
     async def sitemap() -> Response:

@@ -588,3 +588,45 @@ la contrainte habituelle d'authentification client forte. Le polling sur
 
 
 Note CIBA (issue #175) : en mode push, la notification envoyee au client_notification_endpoint est desormais un JWT signe par l OP (CIBA 1.0 §7.1.1), portant auth_req_id et les jetons emis.
+## Marque blanche et robots.txt (issue #368)
+
+Les pages HTML de l'OP (landing, login, signup, consentement, device, logout,
+session management, OID4VP et erreurs) sont servies via des gabarits Jinja2
+versionnés (`src/puridentityserver/templates/`), avec autoescape activé et
+`StrictUndefined`. Le CSS vit exclusivement dans deux feuilles — aucun inline
+style ni balise `<style>` n'est servi :
+
+- `/static/css/base.css` — feuille statique (layout, typographie, composants) ;
+- `/branding.css` — feuille dynamique générée par l'OP : couleur primaire
+  (`:root { --primary-color: <hex>; }`) et CSS personnalisé.
+
+### Réglages
+
+| Clé | Défaut | Description |
+| --- | --- | --- |
+| `branding_service_name` | `PurIdentityServer` | Nom affiché sur les pages (landing, titres, pied de page) |
+| `branding_page_title` | `""` (vide) | Titre complet de la page ; vide = `<service_name> - <page>` |
+| `branding_primary_color` | `#1d4ed8` | Couleur primaire (hex `#rrggbb`), servie via `/branding.css` |
+| `branding_custom_css` | `""` (vide) | CSS additionnel servi via `/branding.css` |
+| `branding_logo_svg` | `""` (vide) | SVG inline affiché dans le header de la page |
+| `branding_footer` | `""` (vide) | Texte de pied de page ; vide = aucun |
+| `robots_user_agent` | `*` | User-agent du bloc robots.txt |
+| `robots_allow` | `()` (vide) | Chemins absolus autorisés, séparés par des virgules |
+| `robots_disallow` | `("/",)` | Chemins absolus interdits ; défaut : deny-by-default |
+| `robots_include_sitemap` | `true` | Insère la ligne `Sitemap:` dans robots.txt |
+
+Les réglages sont surchargeables via `PURIDENTITYSERVER_BRANDING_*` et
+`PURIDENTITYSERVER_ROBOTS_*` (liste séparée par des virgules, ex.
+`PURIDENTITYSERVER_ROBOTS_ALLOW="/public,/blog"`).
+
+### Validation fail-fast
+
+Un gabarit introuvable ou un réglage invalide (couleur malformée, CSS invalide,
+SVG non-SVG, chemins robots non absolus, …) lève une `ValueError` claire au
+démarrage — jamais une 500 à l'exécution.
+
+### Comportement par défaut
+
+Identique à l'existant, sauf `/robots.txt` qui passe en deny-by-default :
+`Disallow: /` servi sans `Allow:` (avant, `Allow: /` était servi). Le sitemap
+reste inséré par défaut.

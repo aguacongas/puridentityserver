@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import time
 from dataclasses import dataclass
 from typing import Annotated, Protocol
@@ -45,6 +44,7 @@ from puridentityserver.interfaces.api.authorize_error import error_redirect, err
 from puridentityserver.interfaces.api.consent import consent_url
 from puridentityserver.interfaces.api.form_post import authorization_response
 from puridentityserver.interfaces.repositories.readers import ClientReader
+from puridentityserver.templating import Renderer, default_renderer
 
 
 @dataclass
@@ -128,6 +128,7 @@ def authorize_router(
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
+    renderer: Renderer | None = None,
 ) -> APIRouter:
     """Construit le routeur FastAPI exposant ``GET /authorize``.
 
@@ -154,8 +155,11 @@ def authorize_router(
     ``issuer`` porte l'identifiant d'émetteur publié par discovery, réfléchi
     en ``iss`` dans les erreurs soumises en ``response_mode=form_post``
     (RFC 9207 §2, Form Post Response Mode 1.0 §4) — ignoré hors ``form_post``.
+    ``renderer`` rend les pages HTML via les gabarits (marque blanche) ;
+    défaut : ``default_renderer()``.
     """
     router = APIRouter(tags=["authorize"])
+    rendered = renderer if renderer is not None else default_renderer()
 
     @router.get(
         "/authorize",
@@ -173,7 +177,12 @@ def authorize_router(
         context: Annotated[_AuthorizeContext, Depends(_authorize_context)],
         query: Annotated[AuthorizeQueryParams, Query()],
     ) -> RedirectResponse | HTMLResponse | Response:
-        return await _handle_authorize(context.request, _query_params(query), context.user)
+        return await _handle_authorize(
+            context.request,
+            _query_params(query),
+            context.user,
+            renderer=rendered,
+        )
 
     @router.post(
         "/authorize",
@@ -199,12 +208,14 @@ def authorize_router(
         # arrive sur /authorize nu et la suite de certification ne voit jamais
         # le callback (warning `ensure-post-request-succeeds`).
         request.state.form_query = urlencode(params)
-        return await _handle_authorize(request, params, user)
+        return await _handle_authorize(request, params, user, renderer=rendered)
 
     async def _handle_authorize(
         request: Request,
         params: dict[str, str],
         user: CurrentUserOptional,
+        *,
+        renderer: Renderer | None = None,
     ) -> RedirectResponse | HTMLResponse | Response:
         auth_request, pushed_reference = await _authorize_entry(
             params,
@@ -216,6 +227,7 @@ def authorize_router(
             jarm_signer=jarm_signer,
             issuer=issuer,
             federated_redirect_resolver=federated_redirect_resolver,
+            renderer=renderer,
         )
         if isinstance(auth_request, Response):
             return auth_request
@@ -230,6 +242,7 @@ def authorize_router(
             issuer=issuer,
             register_marker=params.get("register", ""),
             federated_redirect_resolver=federated_redirect_resolver,
+            renderer=renderer,
         )
         if pre is not None:
             return pre
@@ -243,8 +256,8 @@ def authorize_router(
             return consent_redirect
         result = await usecase.execute(auth_request)
         if isinstance(result, AuthorizeRedirect):
-            return await _success_redirect(result, par_usecase, pushed_reference)
-        return await error_response(result, jarm_signer, issuer=issuer)
+            return await _success_redirect(result, par_usecase, pushed_reference, renderer=renderer)
+        return await error_response(result, jarm_signer, issuer=issuer, renderer=renderer)
 
     return router
 
@@ -253,6 +266,8 @@ async def _success_redirect(
     result: AuthorizeRedirect,
     par_usecase: PushedAuthorizationUseCase | None,
     pushed_reference: str,
+    *,
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse:
     """Redirection de succès ; consomme la référence poussée le cas échéant.
 
@@ -265,7 +280,7 @@ async def _success_redirect(
     """
     if par_usecase is not None and pushed_reference:
         await par_usecase.complete(pushed_reference)
-    return authorization_response(result)
+    return authorization_response(result, renderer=renderer)
 
 
 async def _direct_authorize_request(
@@ -278,6 +293,7 @@ async def _direct_authorize_request(
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
+    renderer: Renderer | None = None,
 ) -> AuthorizeRequest | RedirectResponse | HTMLResponse:
     """Construit la demande d'une requête **non poussée** (RFC 6749 §3.1).
 
@@ -312,6 +328,7 @@ async def _direct_authorize_request(
             jarm_signer,
             issuer=issuer,
             trust_chain_resolver=federated_redirect_resolver,
+            renderer=renderer,
         )
     params = resolved
     scope_value = params.get("scope", "")
@@ -328,12 +345,19 @@ async def _direct_authorize_request(
     if not scope_value and not authorization_details_value:
         missing.append("scope")
     if missing:
-        refused = await _form_post_missing_response_type(params, missing, client_repository, issuer)
+        refused = await _form_post_missing_response_type(
+            params, missing, client_repository, issuer, renderer=renderer
+        )
         if refused is not None:
             return refused
-        return _missing_parameters_page(missing)
+        return _missing_parameters_page(missing, renderer=renderer)
     enforced = await _enforce_par_requirement(
-        params, client_repository, par_required, jarm_signer=jarm_signer, issuer=issuer
+        params,
+        client_repository,
+        par_required,
+        jarm_signer=jarm_signer,
+        issuer=issuer,
+        renderer=renderer,
     )
     if enforced is not None:
         return enforced
@@ -375,23 +399,21 @@ def _query_params(query: AuthorizeQueryParams) -> dict[str, str]:
     return {name: str(value) for name, value in raw.items()}
 
 
-def _missing_parameters_page(missing: list[str]) -> HTMLResponse:
+def _missing_parameters_page(
+    missing: list[str],
+    *,
+    renderer: Renderer | None = None,
+) -> HTMLResponse:
     """Page d'erreur 400 listant les paramètres requis absents (RFC 6749 §3.1.1)."""
+    rendered = renderer if renderer is not None else default_renderer()
     return HTMLResponse(
         status_code=400,
-        content=(
-            '<!doctype html><html lang="fr"><head>'
-            '<meta charset="utf-8"><title>Erreur de la demande '
-            "d'autorisation</title><style>body{font-family:"
-            "sans-serif;margin:2rem;max-width:28rem}h1{font-size:"
-            "1.3rem}.hint{color:#666;font-size:0.9rem}</style>"
-            "</head><body><h1>Requête d'autorisation invalide</h1>"
-            '<p class="hint">Paramètres requis manquants : '
-            + ", ".join(html.escape(name) for name in missing)
-            + ". Conformément à la RFC 6749 §3.1.1, la demande ne "
-            "peut pas être traitée car un paramètre obligatoire "
-            "(dont <code>response_type</code>) est absent.</p>"
-            "</body></html>"
+        content=rendered.render(
+            "missing_parameters.html",
+            {
+                "title_label": "erreur de la demande d'autorisation",
+                "missing": missing,
+            },
         ),
     )
 
@@ -401,6 +423,8 @@ async def _form_post_missing_response_type(
     missing: list[str],
     client_repository: ClientReader | None,
     issuer: str,
+    *,
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse | None:
     """Refus ``form_post`` d'une demande dont ``response_type`` est absent (issue #165).
 
@@ -436,29 +460,32 @@ async def _form_post_missing_response_type(
             client_id=client.client_id,
         ),
         issuer=issuer,
+        renderer=renderer,
     )
 
 
-def _request_object_error_page(error: RequestObjectError) -> HTMLResponse:
+def _request_object_error_page(
+    error: RequestObjectError,
+    *,
+    renderer: Renderer | None = None,
+) -> HTMLResponse:
     """Page d'erreur 400 d'un request object refusé sans callback sûr (RFC 9101 §6, §7).
 
     Repli de :func:`_request_object_error_response` (issue #178) : sans
     ``redirect_uri`` de la query exactement enregistrée pour le client —
     la RFC 6749 §4.1.2.1 interdit alors de rediriger.
     """
+    rendered = renderer if renderer is not None else default_renderer()
     return HTMLResponse(
         status_code=400,
-        content=(
-            '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
-            "<title>Erreur de la demande d'autorisation</title><style>body{"
-            "font-family:sans-serif;margin:2rem;max-width:28rem}h1{font-size:"
-            "1.3rem}.hint{color:#666;font-size:0.9rem}</style></head><body>"
-            "<h1>Requête d'autorisation invalide</h1>"
-            '<p class="hint"><code>'
-            + html.escape(error.error)
-            + "</code> — "
-            + html.escape(error.error_description)
-            + "</p></body></html>"
+        content=rendered.render(
+            "auth_error.html",
+            {
+                "title_label": "erreur de la demande d'autorisation",
+                "error": error.error,
+                "description": error.error_description,
+                "footnote": "",
+            },
         ),
     )
 
@@ -515,6 +542,7 @@ async def _request_object_error_response(
     *,
     issuer: str = "",
     trust_chain_resolver: _TrustChainRedirectResolver | None = None,
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse:
     """Transporte un refus de request object (RFC 6749 §4.1.2.1, issue #178).
 
@@ -548,15 +576,15 @@ async def _request_object_error_response(
     lui-même quand il est lisible (RFC 9101 §6.3), de la query à défaut.
     """
     if client_repository is None:
-        return _request_object_error_page(error)
+        return _request_object_error_page(error, renderer=renderer)
     client_id = params.get("client_id", "")
     client = await client_repository.find_by_id(client_id)
     if client is None and not _is_entity_identifier(client_id):
-        return _request_object_error_page(error)
+        return _request_object_error_page(error, renderer=renderer)
     allowed = await _federated_error_redirect_uris(params, client, client_id, trust_chain_resolver)
     redirect_uri = _pick_error_redirect_uri(params, allowed)
     if not redirect_uri:
-        return _request_object_error_page(error)
+        return _request_object_error_page(error, renderer=renderer)
     if client is None:
         # Client fédéré non résolu : confidentiel supposé, pas de JARM sans
         # algorithme publié — le transport du ``response_type`` fait foi.
@@ -571,6 +599,7 @@ async def _request_object_error_response(
             ),
             jarm_signer,
             issuer=issuer,
+            renderer=renderer,
         )
     has_tokens = bool({"token", "id_token"} & set(params.get("response_type", "").split()))
     return await error_redirect(
@@ -586,6 +615,7 @@ async def _request_object_error_response(
         ),
         jarm_signer,
         issuer=issuer,
+        renderer=renderer,
     )
 
 
@@ -665,6 +695,7 @@ async def _pre_execution_response(
     issuer: str = "",
     register_marker: str = "",
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse | None:
     """Réponses possibles **avant** émission : page d'erreur, reconnexion, ``prompt``.
 
@@ -676,7 +707,10 @@ async def _pre_execution_response(
     #166). ``None`` : la demande peut être exécutée.
     """
     error_page = await _non_redirectable_error(
-        auth_request, client_repository, federated_redirect_resolver=federated_redirect_resolver
+        auth_request,
+        client_repository,
+        federated_redirect_resolver=federated_redirect_resolver,
+        renderer=renderer,
     )
     if error_page is not None:
         return error_page
@@ -690,6 +724,7 @@ async def _pre_execution_response(
         jarm_signer=jarm_signer,
         issuer=issuer,
         register_marker=register_marker,
+        renderer=renderer,
     )
 
 
@@ -724,6 +759,7 @@ async def _non_redirectable_error(
     client_repository: ClientReader | None,
     *,
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse | None:
     """Affiche la page d'erreur pour les erreurs qui interdisent la redirection.
 
@@ -739,11 +775,11 @@ async def _non_redirectable_error(
     validated = await validate_authorization_request(auth_request, client_repository)
     if isinstance(validated, AuthorizeError) and not validated.redirectable:
         federated = await _federated_error_redirect(
-            auth_request, validated, federated_redirect_resolver
+            auth_request, validated, federated_redirect_resolver, renderer=renderer
         )
         if federated is not None:
             return federated
-        return await error_response(validated)
+        return await error_response(validated, renderer=renderer)
     return None
 
 
@@ -751,6 +787,8 @@ async def _federated_error_redirect(
     auth_request: AuthorizeRequest,
     validated: AuthorizeError,
     resolver: _TrustChainRedirectResolver | None,
+    *,
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse | None:
     """Redirige un refus fédéré vers la ``redirect_uri`` demandée si elle est admise.
 
@@ -779,7 +817,8 @@ async def _federated_error_redirect(
             state=validated.state or auth_request.state,
             response_mode=validated.response_mode,
             client_id=auth_request.client_id,
-        )
+        ),
+        renderer=renderer,
     )
 
 
@@ -794,6 +833,7 @@ async def _authentication_gate(
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
     register_marker: str = "",
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse | None:
     """Contrôle d'accès avant émission : reconnexion, ``prompt``, ``max_age``.
 
@@ -824,6 +864,7 @@ async def _authentication_gate(
             register_marker,
             jarm_signer=jarm_signer,
             issuer=issuer,
+            renderer=renderer,
         )
     if (
         user is not None
@@ -838,6 +879,7 @@ async def _authentication_gate(
             jarm_signer=jarm_signer,
             issuer=issuer,
             error_code="unmet_authentication_requirements",
+            renderer=renderer,
         )
     if user is not None and await _reauthentication_required(auth_request, request, base_url):
         if "none" in auth_request.prompt.split():
@@ -859,6 +901,7 @@ async def _authentication_gate(
             base_url,
             jarm_signer=jarm_signer,
             issuer=issuer,
+            renderer=renderer,
         )
     return None
 
@@ -969,6 +1012,7 @@ async def _login_or_error(
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
     error_code: str = "login_required",
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse:
     """Gère une demande ``/authorize`` non réauthentifiée (``prompt``/``require_login``).
 
@@ -1000,7 +1044,7 @@ async def _login_or_error(
             else None
         )
         if isinstance(validated, AuthorizeError):
-            return await error_response(validated, jarm_signer, issuer=issuer)
+            return await error_response(validated, jarm_signer, issuer=issuer, renderer=renderer)
         error = AuthorizeError(
             error=error_code,
             error_description=_AUTHENTICATION_ERROR_DESCRIPTIONS.get(
@@ -1011,7 +1055,7 @@ async def _login_or_error(
             response_mode=validated.response_mode if validated is not None else ResponseMode.QUERY,
             client_id=auth_request.client_id,
         )
-        return await error_response(error, jarm_signer, issuer=issuer)
+        return await error_response(error, jarm_signer, issuer=issuer, renderer=renderer)
     return _login_redirect(http_request, base_url)
 
 
@@ -1025,6 +1069,7 @@ async def _registration_gate(
     *,
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse | None:
     """Traite ``prompt=create`` (Initiating User Registration via OIDC 1.0, issue #166).
 
@@ -1065,6 +1110,7 @@ async def _registration_gate(
             description,
             jarm_signer=jarm_signer,
             issuer=issuer,
+            renderer=renderer,
         )
     if user is not None:
         session_hash = await session_reauth(request)
@@ -1080,6 +1126,7 @@ async def _registration_refused(
     *,
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse:
     """Émet ``access_denied`` pour une inscription annulée ou refusée (issue #166).
 
@@ -1095,7 +1142,7 @@ async def _registration_refused(
         else None
     )
     if isinstance(validated, AuthorizeError):
-        return await error_response(validated, jarm_signer, issuer=issuer)
+        return await error_response(validated, jarm_signer, issuer=issuer, renderer=renderer)
     error = AuthorizeError(
         error="access_denied",
         error_description=description,
@@ -1104,7 +1151,7 @@ async def _registration_refused(
         response_mode=validated.response_mode if validated is not None else ResponseMode.QUERY,
         client_id=auth_request.client_id,
     )
-    return await error_response(error, jarm_signer, issuer=issuer)
+    return await error_response(error, jarm_signer, issuer=issuer, renderer=renderer)
 
 
 def _signup_redirect(request: Request, base_url: str) -> RedirectResponse:
@@ -1145,6 +1192,7 @@ async def _authorize_entry(
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
+    renderer: Renderer | None = None,
 ) -> tuple[AuthorizeRequest | Response, str]:
     """Résout l'entrée ``/authorize`` : poussée (``request_uri``) ou directe.
 
@@ -1160,7 +1208,7 @@ async def _authorize_entry(
     request_uri = params.get("request_uri", "")
     if request_uri and is_pushed_request_uri(request_uri):
         resolved = await _resolve_pushed_request(
-            params.get("client_id", ""), request_uri, par_usecase, issuer=issuer
+            params.get("client_id", ""), request_uri, par_usecase, issuer=issuer, renderer=renderer
         )
         return resolved, request_uri
     built = await _direct_authorize_request(
@@ -1172,6 +1220,7 @@ async def _authorize_entry(
         jarm_signer=jarm_signer,
         issuer=issuer,
         federated_redirect_resolver=federated_redirect_resolver,
+        renderer=renderer,
     )
     if isinstance(built, HTMLResponse):
         return built, ""
@@ -1184,6 +1233,7 @@ async def _resolve_pushed_request(
     par_usecase: PushedAuthorizationUseCase | None,
     *,
     issuer: str = "",
+    renderer: Renderer | None = None,
 ) -> AuthorizeRequest | Response:
     """Résout une référence poussée (RFC 9126 §4).
 
@@ -1210,15 +1260,18 @@ async def _resolve_pushed_request(
                 status_code=400,
             ),
             issuer=issuer,
+            renderer=renderer,
         )
 
     resolved = await par_usecase.resolve(request_uri=request_uri, client_id=client_id)
     if isinstance(resolved, PushError):
-        return await _pushed_param_response(resolved, issuer=issuer)
+        return await _pushed_param_response(resolved, issuer=issuer, renderer=renderer)
     return resolved
 
 
-async def _pushed_param_response(error: PushError, *, issuer: str = "") -> Response:
+async def _pushed_param_response(
+    error: PushError, *, issuer: str = "", renderer: Renderer | None = None
+) -> Response:
     """Transporte une erreur de résolution poussée (RFC 6749 §4.1.2.1, issue #160).
 
     Une ``redirect_uri`` poussée encore connue (référence expirée, déjà
@@ -1235,7 +1288,7 @@ async def _pushed_param_response(error: PushError, *, issuer: str = "") -> Respo
     dans le ``POST`` auto-soumis avec ``iss`` (issue #165, RFC 9207 §2).
     """
     if not error.redirect_uri:
-        return _pushed_error_page(error)
+        return _pushed_error_page(error, renderer=renderer)
     return await error_redirect(
         AuthorizeError(
             error=error.error,
@@ -1246,24 +1299,27 @@ async def _pushed_param_response(error: PushError, *, issuer: str = "") -> Respo
             redirectable=True,
         ),
         issuer=issuer,
+        renderer=renderer,
     )
 
 
-def _pushed_error_page(error: PushError) -> HTMLResponse:
+def _pushed_error_page(
+    error: PushError,
+    *,
+    renderer: Renderer | None = None,
+) -> HTMLResponse:
     """Page d'erreur 400 d'une résolution poussée sans callback sûr (issue #160)."""
+    rendered = renderer if renderer is not None else default_renderer()
     return HTMLResponse(
         status_code=400,
-        content=(
-            '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
-            "<title>Erreur de la demande d'autorisation</title><style>body{"
-            "font-family:sans-serif;margin:2rem;max-width:28rem}h1{font-size:"
-            "1.3rem}.hint{color:#666;font-size:0.9rem}</style></head><body>"
-            "<h1>Requête d'autorisation invalide</h1>"
-            '<p class="hint"><code>'
-            + html.escape(error.error)
-            + "</code> — "
-            + html.escape(error.error_description)
-            + "</p></body></html>"
+        content=rendered.render(
+            "auth_error.html",
+            {
+                "title_label": "erreur de la demande d'autorisation",
+                "error": error.error,
+                "description": error.error_description,
+                "footnote": "",
+            },
         ),
     )
 
@@ -1275,6 +1331,7 @@ async def _enforce_par_requirement(
     *,
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse | None:
     """Refuse une demande directe à /authorize si PAR est exigé (RFC 9126 §6.1).
 
@@ -1317,8 +1374,12 @@ async def _enforce_par_requirement(
             ),
             jarm_signer,
             issuer=issuer,
+            renderer=renderer,
         )
-    return _pushed_error_page(PushError(error="invalid_request", error_description=description))
+    return _pushed_error_page(
+        PushError(error="invalid_request", error_description=description),
+        renderer=renderer,
+    )
 
 
 async def _consent_redirect_if_required(

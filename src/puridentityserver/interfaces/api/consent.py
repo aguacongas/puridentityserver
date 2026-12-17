@@ -43,6 +43,7 @@ from puridentityserver.identity.config import CurrentUserOptional
 from puridentityserver.interfaces.api.authorize_error import error_response
 from puridentityserver.interfaces.api.form_post import authorization_response
 from puridentityserver.interfaces.repositories.readers import ClientReader
+from puridentityserver.templating import Renderer, default_renderer
 
 _SCOPE_LABELS = {
     Scope.OPENID: "S'identifier (OpenID)",
@@ -52,38 +53,6 @@ _SCOPE_LABELS = {
     Scope.PHONE: "Consulter votre numéro de téléphone",
     Scope.OFFLINE_ACCESS: "Rester connecté hors ligne (refresh token)",
 }
-
-_PAGE_TEMPLATE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — autoriser une application</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 28rem; }}
-    h1 {{ font-size: 1.3rem; }}
-    ul {{ padding-left: 1.2rem; }}
-    li {{ margin: 0.3rem 0; }}
-    button {{ margin-top: 1rem; padding: 0.5rem 1.2rem; margin-right: 0.5rem; }}
-    .hint {{ color: #666; font-size: 0.9rem; }}
-    .action {{ color: #b00020; }}
-  </style>
-</head>
-<body>
-  <h1>Autoriser <em>{client_id}</em>&nbsp;?</h1>
-  <p class="hint">L'application <strong>{client_id}</strong> souhaite
-  {scope_list} de votre part :</p>
-  <ul>{scopes}</ul>
-  <p class="hint">Après votre accord, elle recevra la réponse sur
-  <code>{redirect_uri}</code>. Vous pouvez aussi
-  <a href="{logout_url}">vous déconnecter</a> avant de décider.</p>
-  <form method="post" action="/consent">
-    {hidden}
-    <button type="submit" name="action" value="authorize">Autoriser</button>
-    <button type="submit" name="action" value="deny" class="action">Refuser</button>
-  </form>
-</body>
-</html>
-"""
 
 
 def _consent_params(request: AuthorizeRequest, pushed_reference: str = "") -> dict[str, str]:
@@ -239,6 +208,7 @@ def consent_router(
     *,
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
+    renderer: Renderer | None = None,
 ) -> APIRouter:
     """Construit le routeur FastAPI exposant la page de consentement ``/consent``.
 
@@ -250,9 +220,12 @@ def consent_router(
     (JARM Final 1.0 §3) ; sans injection, ils restent en query/fragment.
     ``issuer`` porte l'identifiant d'émetteur publié par discovery, réfléchi
     en ``iss`` dans les erreurs soumises en ``response_mode=form_post``
-    (RFC 9207 §2) ; ignoré hors ``form_post``.
+    (RFC 9207 §2) ; ignoré hors ``form_post``. ``renderer`` rend la page via
+    le gabarit ``consent.html`` (marque blanche) ; défaut :
+    ``default_renderer()``.
     """
     router = APIRouter(tags=["consent"])
+    rendered = renderer if renderer is not None else default_renderer()
 
     @router.get(
         "/consent",
@@ -283,6 +256,7 @@ def consent_router(
             par_usecase=par_usecase,
             jarm_signer=jarm_signer,
             issuer=issuer,
+            renderer=rendered,
         )
 
     @router.post(
@@ -366,6 +340,7 @@ async def _handle_consent(
     par_usecase: PushedAuthorizationUseCase | None = None,
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse | str:
     """Affiche la page ou court-circuite quand le consentement est déjà couvert.
 
@@ -419,7 +394,7 @@ async def _handle_consent(
             jarm_signer=jarm_signer,
             issuer=issuer,
         )
-    return _render_page(request, pushed_reference)
+    return _render_page(request, pushed_reference, renderer=renderer)
 
 
 def _requested_scopes(request: AuthorizeRequest) -> frozenset[Scope]:
@@ -427,26 +402,35 @@ def _requested_scopes(request: AuthorizeRequest) -> frozenset[Scope]:
     return Scope.from_space_separated(request.scope)
 
 
-def _render_page(request: AuthorizeRequest, pushed_reference: str = "") -> str:
+def _render_page(
+    request: AuthorizeRequest,
+    pushed_reference: str = "",
+    *,
+    renderer: Renderer | None = None,
+) -> str:
     """Rend l'écran de consentement (client, scopes et destination)."""
-    label = html.escape(request.client_id)
+    rendered = renderer if renderer is not None else default_renderer()
     scopes = [
         f"<li>{html.escape(_SCOPE_LABELS.get(scope, scope.value))} "
         f"<code>{html.escape(scope.value)}</code></li>"
         for scope in sorted(_requested_scopes(request), key=lambda s: s.value)
     ]
     hidden = "\n".join(
-        f'<input type="hidden" name="{name}" value="{html.escape(value)}">'
+        f'<input type="hidden" name="{name}" value="{html.escape(value, quote=True)}">'
         for name, value in _consent_params(request, pushed_reference).items()
     )
     redirect_host = urlsplit(request.redirect_uri).netloc
-    return _PAGE_TEMPLATE.format(
-        client_id=label,
-        scope_list="une liste de droits" if scopes else "aucun droit",
-        scopes="".join(scopes) or "<li>Aucun scope demandé</li>",
-        redirect_uri=html.escape(redirect_host),
-        logout_url=f"/logout?next={quote(request.client_id, safe='')}",
-        hidden=hidden,
+    return rendered.render(
+        "consent.html",
+        {
+            "title_label": "autoriser une application",
+            "client_id": request.client_id,
+            "scope_list": "une liste de droits" if scopes else "aucun droit",
+            "scopes": "".join(scopes) or "<li>Aucun scope demandé</li>",
+            "redirect_uri": redirect_host,
+            "logout_url": f"/logout?next={quote(request.client_id, safe='')}",
+            "hidden": hidden,
+        },
     )
 
 

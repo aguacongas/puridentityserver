@@ -25,55 +25,24 @@ from puridentityserver.application.logout import (
     LogoutUseCase,
 )
 from puridentityserver.identity.config import CurrentUserOptional, cookie_backend, session_sid
-
-_END_SESSION_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — déconnexion</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 24rem; }}
-    .ok {{ color: #116d8e; }}
-    iframe.secret {{ display: none; }}
-  </style>
-  {redirect_meta}
-</head>
-<body>
-  <h1>Vous êtes déconnecté</h1>
-  <p class="ok">La session au serveur PurIdentityServer a été terminée.</p>
-  <p>Les applications que vous utilisiez sont averties de la déconnexion.</p>
-  <p><a href="{home}">Revenir à l'accueil</a></p>
-  {iframes}
-</body>
-</html>
-"""
-
-_END_SESSION_ERROR_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — déconnexion</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 24rem; }}
-    .error {{ color: #b00020; }}
-  </style>
-</head>
-<body>
-  <h1>Demande de déconnexion invalide</h1>
-  <p class="error">{error}</p>
-  <p><small>{description}</small></p>
-  <p><a href="/">Accueil</a></p>
-</body>
-</html>
-"""
+from puridentityserver.templating import Renderer, default_renderer
 
 _FRONT_CHANNEL_IFRAME = '<iframe class="secret" src="{uri}"></iframe>'
 _FRONT_CHANNEL_REDIRECT_META = '<meta http-equiv="refresh" content="0.5; url={target}">'
 
 
-def logout_router(usecase: LogoutUseCase) -> APIRouter:
-    """Construit le routeur FastAPI exposant ``GET /end_session``."""
+def logout_router(
+    usecase: LogoutUseCase,
+    *,
+    renderer: Renderer | None = None,
+) -> APIRouter:
+    """Construit le routeur FastAPI exposant ``GET /end_session``.
+
+    ``renderer`` rend les pages via ``logout_success.html`` /
+    ``logout_error.html`` (marque blanche) ; défaut : ``default_renderer()``.
+    """
     router = APIRouter(tags=["logout"])
+    rendered = renderer if renderer is not None else default_renderer()
 
     @router.get(
         "/end_session",
@@ -111,7 +80,7 @@ def logout_router(usecase: LogoutUseCase) -> APIRouter:
 
         cleared_cookie = await _logout_cookie()
         if isinstance(result, LogoutError):
-            return _error_page(result)
+            return _error_page(result, renderer=rendered)
 
         subject = str(user.id) if user is not None else ""
         if not subject:
@@ -127,7 +96,8 @@ def logout_router(usecase: LogoutUseCase) -> APIRouter:
             response: RedirectResponse | HTMLResponse = RedirectResponse(target, status_code=302)
         else:
             response = HTMLResponse(
-                _logout_page(iframes=frontchannel, target=target), status_code=200
+                _logout_page(iframes=frontchannel, target=target, renderer=rendered),
+                status_code=200,
             )
         if cleared_cookie:
             response.headers["set-cookie"] = cleared_cookie
@@ -136,23 +106,33 @@ def logout_router(usecase: LogoutUseCase) -> APIRouter:
     return router
 
 
-def _logout_page(*, iframes: Sequence[str], target: str) -> str:
+def _logout_page(
+    *,
+    iframes: Sequence[str],
+    target: str,
+    renderer: Renderer | None = None,
+) -> str:
     """Page de confirmation : notifications front-channel puis redirection.
 
     Les iframes (front-channel logout) sont chargés dans une zone non
     visible ; si une ``post_logout_redirect_uri`` validée existe, un
     ``<meta refresh>`` court renvoie ensuite le navigateur vers elle.
     """
+    rendered = renderer if renderer is not None else default_renderer()
     injected = "\n".join(
         _FRONT_CHANNEL_IFRAME.format(uri=html.escape(uri, quote=True)) for uri in iframes
     )
     redirect_meta = ""
     if target:
         redirect_meta = _FRONT_CHANNEL_REDIRECT_META.format(target=html.escape(target, quote=True))
-    return _END_SESSION_PAGE.format(
-        home=html.escape(target or "/"),
-        redirect_meta=redirect_meta,
-        iframes=injected,
+    return rendered.render(
+        "logout_success.html",
+        {
+            "title_label": "déconnexion",
+            "home": target or "/",
+            "redirect_meta": redirect_meta,
+            "iframes": injected,
+        },
     )
 
 
@@ -162,12 +142,17 @@ async def _logout_cookie() -> str:
     return cleared.headers.get("set-cookie", "")
 
 
-def _error_page(error: LogoutError) -> HTMLResponse:
+def _error_page(error: LogoutError, *, renderer: Renderer | None = None) -> HTMLResponse:
     """Page d'erreur HTML (400) pour une demande de logout rejetée."""
+    rendered = renderer if renderer is not None else default_renderer()
     return HTMLResponse(
-        _END_SESSION_ERROR_PAGE.format(
-            error=html.escape(error.error_description or error.error),
-            description=html.escape(error.error),
+        rendered.render(
+            "logout_error.html",
+            {
+                "title_label": "déconnexion",
+                "error": error.error_description or error.error,
+                "description": error.error,
+            },
         ),
         status_code=400,
     )

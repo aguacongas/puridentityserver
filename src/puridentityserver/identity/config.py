@@ -58,6 +58,7 @@ from puridentityserver.identity.rotating_signer import RotatingTokenSigner
 from puridentityserver.identity.session_strategy import SessionJWTStrategy
 from puridentityserver.identity.user import Base, User
 from puridentityserver.interfaces.domain.jwks import KeyManager
+from puridentityserver.templating import Renderer, default_renderer
 
 # ── configuration d'exécution (injectée par ``configure_identity``) ─────────
 # Valeurs de repli de démonstration : la composition root (``server.py``)
@@ -566,32 +567,6 @@ async def seed_users(seed: Mapping[str, Mapping[str, str]]) -> dict[str, User]:
     return result
 
 
-_LOGIN_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — connexion</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 24rem; }}
-    label {{ display: block; margin: 0.6rem 0 0.2rem; }}
-    input {{ width: 100%; padding: 0.4rem; box-sizing: border-box; }}
-    button {{ margin-top: 1rem; padding: 0.5rem 1.2rem; }}
-    .error {{ color: #b00020; }}
-  </style>
-</head>
-<body>
-  <h1>Connexion à PurIdentityServer</h1>
-  {error}<form method="post" action="/login">
-    <input type="hidden" name="next" value="{next}">
-    {client_hidden}<label>Email <input type="email" name="username" required autofocus></label>
-    <label>Mot de passe <input type="password" name="password" required></label>
-    <button type="submit">Se connecter</button>
-  </form>
-</body>
-</html>
-"""
-
-
 def _client_id_from_next(next_url: str) -> str:
     """Extrait ``client_id`` de la query de l'URL de retour (RFC 6749 §4.1.1)."""
     query = urlparse(next_url).query
@@ -661,6 +636,8 @@ async def _resolve_cookie_lifetime(
 
 def login_router(
     resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None,
+    *,
+    renderer: Renderer | None = None,
 ) -> APIRouter:
     """Construit le routeur ``/login`` (formulaire HTML de démonstration).
 
@@ -668,8 +645,11 @@ def login_router(
     cookie par client (ex. ``session_lifetime_seconds`` du client) : le
     ``client_id`` du flow est transmis dans le champ caché (lorsqu'il est
     présent dans l'URL de retour) et reconduit par le formulaire.
+    ``renderer`` rend la page via le gabarit ``login.html`` (marque blanche
+    et gabarits versionnés) ; défaut : ``default_renderer()``.
     """
     router = APIRouter(tags=["identity"])
+    rendered = renderer if renderer is not None else default_renderer()
 
     @router.get("/login", response_class=HTMLResponse)
     async def login_page(
@@ -688,8 +668,14 @@ def login_router(
             if client_id
             else ""
         )
-        return _LOGIN_PAGE.format(
-            error=_error_block(error), next=html.escape(next_url, quote=True), client_hidden=hidden
+        return rendered.render(
+            "login.html",
+            {
+                "title_label": "connexion",
+                "error": _error_block(error),
+                "next": html.escape(next_url, quote=True),
+                "client_hidden": hidden,
+            },
         )
 
     @router.post("/login")
@@ -746,38 +732,6 @@ def login_router(
     return router
 
 
-_REGISTER_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — inscription</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 24rem; }}
-    label {{ display: block; margin: 0.6rem 0 0.2rem; }}
-    input {{ width: 100%; padding: 0.4rem; box-sizing: border-box; }}
-    button {{ margin-top: 1rem; padding: 0.5rem 1.2rem; }}
-    .error {{ color: #b00020; }}
-    .hint {{ color: #555; }}
-  </style>
-</head>
-<body>
-  <h1>Création d'un compte PurIdentityServer</h1>
-  {error}<form method="post" action="/signup">
-    <input type="hidden" name="next" value="{next}">
-    {client_hidden}<label>Adresse email <input type="email" name="email" required autofocus></label>
-    <label>Mot de passe
-      <input type="password" name="password" required
-             minlength="{min_length}" maxlength="{max_length}">
-      <small class="hint">Exigences : {requirements}</small>
-    </label>
-    <button type="submit">Créer le compte</button>
-  </form>
-  <p><a href="{cancel_url}">Refuser l'inscription</a></p>
-</body>
-</html>
-"""
-
-
 def _register_marker_url(next_url: str, value: str) -> str:
     """Ajoute le marqueur ``register=<value>`` à l'URL de retour d'un flow ``prompt=create``.
 
@@ -830,6 +784,7 @@ def signup_router(
     *,
     resolve_password_policy: Callable[[str], Awaitable[PasswordPolicy]] | None = None,
     default_password_policy: PasswordPolicy = _DEFAULT_PASSWORD_POLICY,
+    renderer: Renderer | None = None,
 ) -> APIRouter:
     """Construit le routeur ``/signup`` (formulaire d'inscription HTML).
 
@@ -851,9 +806,12 @@ def signup_router(
     de ``clients_seed``) ; sans client ou sans surcharge,
     ``default_password_policy`` (politique serveur) s'applique.
     ``resolve_session_lifetime`` s'applique comme sur ``/login`` (durée de
-    session cookie par client du flow).
+    session cookie par client du flow). ``renderer`` rend la page via le
+    gabarit ``signup.html`` (marque blanche et gabarits versionnés) ;
+    défaut : ``default_renderer()``.
     """
     router = APIRouter(tags=["identity"])
+    rendered = renderer if renderer is not None else default_renderer()
 
     @router.get("/signup", response_class=HTMLResponse)
     async def signup_page(
@@ -875,14 +833,18 @@ def signup_router(
         policy = await _resolve_signup_policy(
             client_id, resolve_password_policy, default_password_policy
         )
-        return _REGISTER_PAGE.format(
-            error=_error_block(error),
-            next=html.escape(next_url, quote=True),
-            client_hidden=hidden,
-            min_length=policy.min_length,
-            max_length=policy.max_length,
-            requirements=html.escape(policy.describe()),
-            cancel_url=html.escape(_register_marker_url(next_url, "cancelled"), quote=True),
+        return rendered.render(
+            "signup.html",
+            {
+                "title_label": "inscription",
+                "error": _error_block(error),
+                "next": html.escape(next_url, quote=True),
+                "client_hidden": hidden,
+                "min_length": policy.min_length,
+                "max_length": policy.max_length,
+                "requirements": policy.describe(),
+                "cancel_url": html.escape(_register_marker_url(next_url, "cancelled"), quote=True),
+            },
         )
 
     @router.post("/signup")

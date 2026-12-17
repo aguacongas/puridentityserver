@@ -22,7 +22,6 @@ Deux formats coexistent selon que l'erreur est **redirigeable** ou non :
 
 from __future__ import annotations
 
-import html
 from urllib.parse import quote
 
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -32,6 +31,7 @@ from puridentityserver.application.jarm import JarmSigner
 from puridentityserver.domain.authorization import ResponseMode
 from puridentityserver.interfaces.api.error_description import ascii_error_description
 from puridentityserver.interfaces.api.form_post import form_post_page
+from puridentityserver.templating import Renderer, default_renderer
 
 _DEFAULT_DESCRIPTIONS = {
     "invalid_redirect_uri": "La redirection demandée n'est pas enregistrée",
@@ -90,7 +90,11 @@ def _clear_error_params(result: AuthorizeError, issuer: str) -> str:
 
 
 async def error_redirect(
-    result: AuthorizeError, signer: JarmSigner | None = None, *, issuer: str = ""
+    result: AuthorizeError,
+    signer: JarmSigner | None = None,
+    *,
+    issuer: str = "",
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse:
     """Construit le redirect d'erreur vers ``redirect_uri``.
 
@@ -114,7 +118,11 @@ async def error_redirect(
     émetteur n'est configuré.
     """
     if result.response_mode is ResponseMode.FORM_POST:
-        return form_post_page(result.redirect_uri, _form_post_error_params(result, issuer))
+        return form_post_page(
+            result.redirect_uri,
+            _form_post_error_params(result, issuer),
+            renderer=renderer,
+        )
     if result.response_mode is ResponseMode.JWT:
         envelope = (
             await signer.sign_by_client_id(result.client_id, _jarm_error_params(result))
@@ -135,39 +143,46 @@ async def error_redirect(
     return RedirectResponse(location, status_code=302)
 
 
-def error_page(result: AuthorizeError) -> HTMLResponse:
+def error_page(
+    result: AuthorizeError,
+    *,
+    renderer: Renderer | None = None,
+) -> HTMLResponse:
     """Page HTML d'erreur (HTTP 400) à afficher au lieu d'une redirection.
 
     Le code d'erreur OAuth y figure en clair pour que l'utilisateur (et la
     suite de certification, qui capture la page) puisse lire le motif du
-    refus.
+    refus. ``renderer`` rend la page via le gabarit ``auth_error.html``
+    (marque blanche) ; défaut : ``default_renderer()``.
     """
+    rendered = renderer if renderer is not None else default_renderer()
     description = result.error_description or _DEFAULT_DESCRIPTIONS.get(
         result.error, "La demande d'autorisation a été refusée."
     )
     return HTMLResponse(
         status_code=400,
-        content=(
-            '<!doctype html><html lang="fr"><head>'
-            '<meta charset="utf-8"><title>Erreur de la demande '
-            "</title><style>body{font-family:"
-            "sans-serif;margin:2rem;max-width:28rem}h1{font-size:"
-            "1.3rem}.hint{color:#666;font-size:0.9rem}code{font-size:0.95rem}</style>"
-            "</head><body><h1>Requête d'autorisation invalide</h1>"
-            f'<p class="hint"><code>{html.escape(result.error)}</code> — '
-            + html.escape(ascii_error_description(description))
-            + ". La redirection vers l'URI fournie est interdite : elle n'est "
-            "pas enregistrée pour ce client ou le client est inconnu "
-            "(RFC 6749 §4.1.2.1).</p>"
-            "</body></html>"
+        content=rendered.render(
+            "auth_error.html",
+            {
+                "title_label": "erreur de la demande d'autorisation",
+                "error": result.error,
+                "description": ascii_error_description(description),
+                "footnote": "La redirection vers l'URI fournie est interdite : "
+                "elle n'est pas enregistrée pour ce client ou le client est inconnu "
+                "(RFC 6749 §4.1.2.1)",
+            },
         ),
     )
 
 
 async def error_response(
-    result: AuthorizeError, signer: JarmSigner | None = None, *, issuer: str = ""
+    result: AuthorizeError,
+    signer: JarmSigner | None = None,
+    *,
+    issuer: str = "",
+    renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse:
     """Redirige vers ``redirect_uri`` si l'erreur l'autorise, sinon page d'erreur."""
     if not result.redirectable:
-        return error_page(result)
-    return await error_redirect(result, signer, issuer=issuer)
+        return error_page(result, renderer=renderer)
+    return await error_redirect(result, signer, issuer=issuer, renderer=renderer)

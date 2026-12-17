@@ -1,0 +1,5 @@
+{% extends "_base.html" %}
+{% block content %}
+  <h1>Requête d'autorisation invalide</h1>
+  <p class="hint">Paramètres requis manquants : {% for name in missing %}{% if not loop.first %}, {% endif %}{{ name }}{% endfor %}. Conformément à la RFC 6749 §3.1.1, la demande ne peut pas être traitée car un paramètre obligatoire (dont <code>response_type</code>) est absent.</p>
+{% endblock %}

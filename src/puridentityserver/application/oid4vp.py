@@ -62,6 +62,7 @@ from puridentityserver.infrastructure.oid4vp_pki import (
     generate_verifier_pki,
 )
 from puridentityserver.infrastructure.status_list import StatusListFetcher
+from puridentityserver.templating import Renderer, default_renderer
 
 #: Media type du request object servi au ``request_uri`` (RFC 9101 §4.4).
 REQUEST_OBJECT_MEDIA_TYPE = "application/oauth-authz-req+jwt"
@@ -222,6 +223,7 @@ class OID4VPVerifierUseCase:
         credential_jwks: tuple[dict[str, Any], ...] = (),
         credential_trust_anchor_pem: str = "",
         status_list_fetcher: StatusListFetcher | None = None,
+        renderer: Renderer | None = None,
     ) -> None:
         """Initialise le verifier.
 
@@ -238,6 +240,8 @@ class OID4VPVerifierUseCase:
             status_list_fetcher: fetcher de la status list référencée par un
                 credential (OTSL) ; ``None`` = tout credential portant le claim
                 ``status`` est rejeté (échec de contrôle de révocation).
+            renderer: rendu des pages HTML (résultat de présentation) ;
+                ``None`` = renderer par défaut (marque vide).
 
         Raises:
             ValueError: si l'ancre de confiance n'est pas un certificat PEM
@@ -249,6 +253,7 @@ class OID4VPVerifierUseCase:
         self._trust_anchor = _load_trust_anchor(credential_trust_anchor_pem)
         self._anchor_aki = _authority_key_identifier(self._trust_anchor)
         self._status_list_fetcher = status_list_fetcher
+        self._renderer = renderer if renderer is not None else default_renderer()
         self._pki_cache: VerifierPKI | None = None
         self._pending: OrderedDict[str, _PendingRequest] = OrderedDict()
 
@@ -424,25 +429,26 @@ class OID4VPVerifierUseCase:
             )
         if pending.outcome is None or not pending.outcome.accepted:
             reason = pending.outcome.reason if pending.outcome else "réponse non reçue"
-            title, detail = "Presentation refusee", reason
+            heading, detail = "Presentation refusee", reason
             claims_html = ""
         else:
-            title, detail = "Presentation acceptee", "La credential a ete verifiee avec succes."
+            heading = "Presentation acceptee"
+            detail = "La credential a ete verifiee avec succes."
             claims_html = _claims_html(pending.outcome.claims)
-        # Échappement HTML de toute valeur portée par la requête (request_id),
-        # par le wallet (motif de rejet) ou par l'émetteur (claims) : la page
-        # de résultat est servie telle quelle par le navigateur (anti-XSS,
-        # règle Sonar S5131).
-        safe_title = html.escape(title)
-        safe_detail = html.escape(detail)
-        safe_request_id = html.escape(request_id)
-        return (
-            '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'
-            f"<title>{safe_title}</title></head><body>"
-            f"<h1>{safe_title}</h1><p>{safe_detail}</p>"
-            f"{claims_html}"
-            f"<p>Demande : {safe_request_id}</p>"
-            "</body></html>"
+        # Les valeurs portent la requête (request_id), le wallet (motif de
+        # rejet) ou l'émetteur (claims) : le template autoescape heading,
+        # detail et request_id (règle Sonar S5131) ; le claims_html pré-construit
+        # est injecté tel quel — il échappe déjà chaque clé et valeur via
+        # html.escape.
+        return self._renderer.render(
+            "oid4vp_result.html",
+            {
+                "title_label": "résultat",
+                "heading": heading,
+                "detail": detail,
+                "claims_html": claims_html,
+                "request_id": request_id,
+            },
         )
 
     def _pki(self) -> VerifierPKI:
