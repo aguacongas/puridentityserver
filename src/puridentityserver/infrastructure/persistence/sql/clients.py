@@ -118,6 +118,7 @@ class ClientRow(PersistenceBase):
     par_required: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     pkce_required: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
     require_consent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    require_mfa: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     require_dpop: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     fapi_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     fapi2_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
@@ -241,6 +242,7 @@ def _to_row(client: Client) -> ClientRow:
         par_required=client.par_required,
         pkce_required=client.pkce_required,
         require_consent=client.require_consent,
+        require_mfa=client.require_mfa,
         require_dpop=client.require_dpop,
         fapi_enabled=client.fapi_enabled,
         fapi2_enabled=client.fapi2_enabled,
@@ -352,6 +354,7 @@ def _from_row(row: ClientRow) -> Client:
         par_required=row.par_required,
         pkce_required=row.pkce_required,
         require_consent=row.require_consent,
+        require_mfa=row.require_mfa,
         require_dpop=row.require_dpop,
         fapi_enabled=row.fapi_enabled,
         fapi2_enabled=row.fapi2_enabled,

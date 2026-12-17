@@ -1,15 +1,17 @@
-# Test manuel : authentification forte MFA (TOTP + codes de secours)
+# Test manuel : authentification forte MFA (TOTP + codes de secours + step-up ACR)
 
 Script de démonstration de l'**authentification forte** de
-PurIdentityServer (issue #286, étape 1/4 : enrollment). Il lance un
+PurIdentityServer (issue #286 + étape #373 : step-up ACR). Il lance un
 serveur en sous-processus avec une configuration **spécifique à ce
 test** (générée par `smoke_common.py` : port `8132`, `mfa_enabled =
-true`, compte seed `alice@example.com`) puis joue le cycle de vie
-complet du second facteur. Le code TOTP est calculé par le script
-lui-même (`puridentityserver.identity.totp`, RFC 6238) exactement comme
-le ferait une application d'authentification tierce. Un second serveur
+true`, compte seed `alice@example.com`, client `mfa-stepup`) puis joue
+le cycle de vie complet du second facteur, puis le parcours **step-up
+`loa1` → `loa2`**. Le code TOTP est calculé par le script lui-même
+(`puridentityserver.identity.totp`, RFC 6238) exactement comme le
+ferait une application d'authentification tierce. Un second serveur
 (port `8133`, configuration par défaut) prouve que `mfa_enabled` éteint
-n'expose **aucune** route `/mfa`.
+n'expose **aucune** route `/mfa` et ne publie **aucun** `loa2` en
+discovery.
 
 Le scénario vérifie :
 
@@ -27,7 +29,17 @@ Le scénario vérifie :
    les autres codes restent valides (usage unique) ;
 7. `action=regenerate` avec un code de secours valide → 10 nouveaux
    codes, sans recouvrement avec les précédents ;
-8. serveur par défaut (`mfa_enabled` absent) → `GET /mfa` **404**.
+8. reconnexion (la session repasse `loa1`) puis demande
+   `acr_values=urn:openid:eap:loa2` → **302** `/mfa?next=<URL
+   d'autorisation>` (step-up) — discovery publie `loa2` tant que
+   `mfa_enabled` est actif ;
+9. vérification MFA avec `next` = la demande → **302** de retour sur
+   `/authorize`, cookie réécrit au niveau `loa2` ;
+10. rejeu de la demande → `code` → échange `/token` →
+    **`id_token.acr = urn:openid:eap:loa2`** (le niveau revendiqué n'est
+    jamais supérieur à la preuve obtenue) ;
+11. serveur par défaut (`mfa_enabled` absent) → `GET /mfa` **404** et
+    `urn:openid:eap:loa2` absent de `acr_values_supported`.
 
 ## Lancement
 
@@ -35,7 +47,7 @@ Le scénario vérifie :
 uv run python samples/mfa-client/smoke_test.py
 ```
 
-Résultat attendu : les 8 étapes s'affichent avec `OK`, puis
+Résultat attendu : les 11 étapes s'affichent avec `OK`, puis
 `=== SCÉNARIO OK en <n>s ===`.
 
 ## Essai manuel avec une vraie application d'authentification
@@ -63,6 +75,33 @@ Résultat attendu : les 8 étapes s'affichent avec `OK`, puis
 4. revenez sur `/mfa` : la page demande un code — l'application ou un
    code de secours conviennent (un code déjà utilisé est refusé).
 
+### Parcours step-up `loa1` → `loa2` (issue #373)
+
+Toujours avec `mfa_enabled = true` :
+
+1. connectez-vous (mot de passe seul : la session est au niveau `loa1`) ;
+2. demandez une autorisation exigeant le second facteur, par exemple :
+
+   ```
+   http://127.0.0.1:8000/authorize?response_type=code&client_id=sample-pkce-client
+     &redirect_uri=<redirect_uri enregistré>&scope=openid+profile
+     &acr_values=urn:openid:eap:loa2&state=stepup
+     &code_challenge=<S256>&code_challenge_method=S256
+   ```
+
+3. l'OP **redirige vers `/mfa?next=<URL d'autorisation>`** plutôt que
+   d'émettre un code ; saisissez un code (TOTP ou de secours) : le
+   retour se fait **directement sur `/authorize`**, qui émet alors le
+   code — l'`id_token` échangé porte `acr = urn:openid:eap:loa2` ;
+4. variante politique par client : posez `require_mfa = true` dans le
+   bloc `[[settings.clients_seed]]` du client — toute demande de ce
+   client impose alors l'étape MFA, sans même avoir à passer
+   `acr_values` ;
+5. avec `prompt=none` et un niveau `loa2` non atteint, l'OP renvoie
+   `error=unmet_authentication_requirements` (RFC 9470 §2) ; le lien
+   « Annuler » de la page (`mfa=cancelled`) renvoie
+   `error=access_denied` — jamais une boucle de redirection `/mfa`.
+
 Sans `mfa_enabled = true`, `/mfa` répond `404` : le serveur est
 strictement inchangé par défaut.
 
@@ -70,8 +109,9 @@ strictement inchangé par défaut.
 
 | Réglage | Défaut | Rôle |
 | --- | --- | --- |
-| `PURIDENTITYSERVER_MFA_ENABLED` | `false` | Monte les routes `/mfa` et le store `mfa_credential` (aucune table créée sinon). |
+| `PURIDENTITYSERVER_MFA_ENABLED` | `false` | Monte les routes `/mfa` et le store `mfa_credential` (aucune table créée sinon). Publication de `urn:openid:eap:loa2` en discovery uniquement alors. |
 | `PURIDENTITYSERVER_MFA_FACTORS` | `totp` | Facteurs admis ; liste vide → page « indisponible » (aucune erreur serveur). |
+| `require_mfa` (seed client) | `false` | Politique MFA par client : toute demande d'autorisation de ce client impose l'étape `/mfa` (ignoré si `mfa_enabled` est éteint). |
 
 ## Ce que la MFA protège ici
 
@@ -85,5 +125,7 @@ strictement inchangé par défaut.
   la vérification (throttle partagé avec `/login`) ;
 - **affichage unique** des codes de secours (`cache-control: no-store`).
 
-L'étape suivante (issue #373) branche `/mfa` sur le login pour exiger
-le second facteur quand la demande porte `acr_values=…loa2` (step-up).
+Le step-up (issue #373) branche `/mfa` sur `/authorize` : le niveau
+revendiqué dans `acr` n'est **jamais supérieur à la preuve obtenue** —
+`loa2` n'est publié en discovery que si la MFA est active, et le claim
+reste plafonné au niveau de la session (aucun `loa3` à ce stade).

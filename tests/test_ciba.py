@@ -465,6 +465,30 @@ class TestBackchannelAuthorizeUseCase:
         assert stored.subject == _USER_SUBJECT
         assert stored.delivery_mode == "poll"
 
+    def test_acr_values_persists_first_supported_value(self) -> None:
+        """La demande conserve la première valeur ACR publiée (alignée ``/authorize``).
+
+        La publication est rétablie explicitement puisque ``create_app`` réécrit
+        la globale ``SUPPORTED_ACR_VALUES`` à chaque appel (issue #373).
+        """
+        import puridentityserver.application.authorize as authorize_module
+
+        published = authorize_module.SUPPORTED_ACR_VALUES
+        authorize_module.SUPPORTED_ACR_VALUES = (*published, "urn:openid:eap:loa2")
+        try:
+            uc, requests, *_ = _make_usecase()
+            result = run(
+                uc.execute(
+                    _params(login_hint=_USER_EMAIL, acr_values="urn:inconnu:x urn:openid:eap:loa2")
+                )
+            )
+            assert isinstance(result, AuthenticationAck)
+            stored = run(requests.find_by_auth_req_id_hash(token_hash(result.auth_req_id)))
+            assert stored is not None
+            assert stored.acr == "urn:openid:eap:loa2"
+        finally:
+            authorize_module.SUPPORTED_ACR_VALUES = published
+
     def test_accepts_login_hint_subject(self) -> None:
         uc, *_ = _make_usecase()
         result = run(uc.execute(_params(login_hint=_USER_SUBJECT)))

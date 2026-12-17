@@ -206,6 +206,7 @@ def _parse_client(raw: dict[str, object], pkce_required_default: bool = True) ->
         fapi_enabled=fapi_enabled,
         fapi2_enabled=fapi2_enabled,
         require_consent=bool(raw.get("require_consent")),
+        require_mfa=bool(raw.get("require_mfa")),
         require_dpop=bool(raw.get("require_dpop")),
         subject_type=subject_type,
         sector_identifier_uri=sector_identifier_uri,

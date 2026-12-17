@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
 from typing import Any
 
+from puridentityserver.application.authorize import first_supported_acr
 from puridentityserver.application.client_auth import (
     CLIENT_UNKNOWN_ERROR,
     authenticate_client,
@@ -398,7 +399,11 @@ class BackchannelAuthenticationUseCase:
                 client_notification_token=notification_token,
                 client_notification_endpoint=client.backchannel_client_notification_endpoint,
                 binding_message=params.binding_message,
-                acr=params.acr_values.split()[0] if params.acr_values.split() else "",
+                # Premier ``acr_values`` supporté, comme ``/authorize`` :
+                # jamais de valeur étrangère revendiquée (issue #373). Aucun
+                # step-up CIBA dans ce périmètre — la vérification MFA du
+                # subject reste hors scope (tracé sur l'issue #286).
+                acr=first_supported_acr(params.acr_values),
                 user_code=generated_user_code,
                 interval=self._config.interval_seconds,
                 expires_at=now + timedelta(seconds=ttl),

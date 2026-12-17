@@ -81,7 +81,7 @@ from puridentityserver.application.ssf import SsfConfig, SsfTransmitterUseCase
 from puridentityserver.application.ssf_receiver import SsfReceiverConfig, SsfReceiverUseCase
 from puridentityserver.application.token import TokenConfig, TokenDependencies, TokenUseCase
 from puridentityserver.application.userinfo import UserInfoConfig, UserInfoUseCase
-from puridentityserver.domain.authorization import Scope, TokenEndpointAuthMethod
+from puridentityserver.domain.authorization import URN_LOA2, Scope, TokenEndpointAuthMethod
 from puridentityserver.domain.jwks import SYMMETRIC_ALGORITHMS, JWTAlgorithm, KeyUse
 from puridentityserver.domain.password_policy import PasswordPolicy
 from puridentityserver.domain.ssf import SCOPE_SSF_MANAGE, SCOPE_SSF_READ
@@ -329,12 +329,18 @@ def _discovery_config(
     """
     import puridentityserver.application.authorize as _authorize
 
-    _authorize.SUPPORTED_ACR_VALUES = settings.acr_values_supported
+    acr_values = settings.acr_values_supported
+    if settings.mfa_enabled and URN_LOA2 not in acr_values:
+        # EAP ACR Values 1.0 : loa2 n'est atteignable qu'avec l'authentification
+        # forte active (issue #373) — publié uniquement alors, sinon le control
+        # `unmet_authentication_requirements` et le claim `acr` seraient trompeurs.
+        acr_values = (*acr_values, URN_LOA2)
+    _authorize.SUPPORTED_ACR_VALUES = acr_values
     client_attestation_algs = _client_attestation_algs(settings)
     return DiscoveryConfig(
         issuer=settings.issuer,
         base_url=settings.base_url,
-        acr_values_supported=settings.acr_values_supported,
+        acr_values_supported=acr_values,
         registration_enabled=settings.registration_enabled,
         par_enabled=settings.par_enabled,
         par_required=settings.par_required,
@@ -437,6 +443,7 @@ def _mount_authorization_routers(
     consent_usecase: ConsentUseCase,
     request_object_resolver: RequestObjectResolver,
     require_login: bool,
+    mfa_enabled: bool,
     base_url: str,
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
@@ -446,6 +453,7 @@ def _mount_authorization_routers(
 
     ``issuer`` (identifiant d'émetteur publié par discovery) est réfléchi en
     ``iss`` dans les erreurs ``response_mode=form_post`` (RFC 9207 §2).
+    ``mfa_enabled`` active le step-up ACR ``loa2`` (issue #373).
     """
     app.include_router(
         authorize_router(
@@ -456,6 +464,7 @@ def _mount_authorization_routers(
             request_object_resolver=request_object_resolver,
             par_required=par.required,
             require_login=require_login,
+            mfa_enabled=mfa_enabled,
             base_url=base_url,
             jarm_signer=jarm_signer,
             issuer=issuer,
@@ -1114,6 +1123,7 @@ class ProtocolDependencies:
                     secret_cipher=self.secret_cipher,
                     factors=self.settings.mfa_factors,
                     issuer=self.settings.issuer,
+                    resolve_session_lifetime=self.resolve_session_lifetime,
                 )
             )
         app.include_router(
@@ -1164,6 +1174,7 @@ class ProtocolDependencies:
             consent_usecase=self.consent_usecase,
             request_object_resolver=self.request_object_resolver,
             require_login=self.settings.require_login,
+            mfa_enabled=self.settings.mfa_enabled,
             base_url=self.settings.base_url or self.settings.issuer,
             jarm_signer=self.jarm_signer,
             issuer=self.settings.issuer,
