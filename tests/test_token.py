@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 from collections.abc import Awaitable
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TypeVar
@@ -191,6 +192,53 @@ class TestTokenUseCaseErrors:
         assert result.error == "invalid_grant"
         assert "PKCE" in result.error_description
         assert not hasattr(result, "id_token")
+
+    def test_public_client_code_without_challenge_rejected(self) -> None:
+        """Défaut strict (issue #349) : un code public sans challenge est refusé."""
+        uc, codes, _, _ = _make_usecase(_PUBLIC_CLIENT)
+        code = AuthorizationCode(
+            code="plain-code",
+            client_id="spa",
+            redirect_uri="https://spa.example/cb",
+            scopes=frozenset({Scope.OPENID}),
+            expires_at=_future_expiry(),
+        )
+        run(codes.save(code))
+
+        req = TokenRequest(
+            grant_type="authorization_code",
+            code="plain-code",
+            redirect_uri="https://spa.example/cb",
+            client_id="spa",
+        )
+        result = run(uc.execute(req))
+
+        assert result.error == "invalid_grant"
+        assert "PKCE" in result.error_description
+
+    def test_public_client_pkce_not_required_exchanges_plain_code(self) -> None:
+        """``pkce_required = False`` (issue #349) lève l'exigence à l'échange."""
+        relaxed = replace(_PUBLIC_CLIENT, pkce_required=False)
+        uc, codes, _, _ = _make_usecase(relaxed)
+        code = AuthorizationCode(
+            code="relaxed-code",
+            client_id="spa",
+            redirect_uri="https://spa.example/cb",
+            scopes=frozenset({Scope.OPENID}),
+            expires_at=_future_expiry(),
+        )
+        run(codes.save(code))
+
+        req = TokenRequest(
+            grant_type="authorization_code",
+            code="relaxed-code",
+            redirect_uri="https://spa.example/cb",
+            client_id="spa",
+        )
+        result = run(uc.execute(req))
+
+        assert result.id_token
+        assert result.access_token
 
     def test_sid_from_code_is_carried_into_id_token(self) -> None:
         uc, codes, _, _ = _make_usecase()

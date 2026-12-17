@@ -527,7 +527,11 @@ class TokenUseCase:
             return authenticated
         if auth_code.client_id != client.client_id:
             return self._error("invalid_grant", "Code d'autorisation émis pour un autre client")
-        if client.client_type == ClientType.PUBLIC and not auth_code.code_challenge:
+        if (
+            client.client_type == ClientType.PUBLIC
+            and client.pkce_required
+            and not auth_code.code_challenge
+        ):
             return self._error("invalid_grant", "Les clients publics doivent utiliser PKCE")
         if auth_code.code_challenge and not self._verify_pkce(auth_code, request.code_verifier):
             return self._error("invalid_grant", "Échec de la vérification PKCE")

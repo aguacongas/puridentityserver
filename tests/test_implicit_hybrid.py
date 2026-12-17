@@ -46,6 +46,7 @@ _CLIENT = Client(
     redirect_uris=frozenset({_REDIRECT_URI}),
     scopes=frozenset({Scope.OPENID}),
     client_type=ClientType.PUBLIC,
+    pkce_required=False,
 )
 
 _CLIENT_JSON = {
@@ -53,6 +54,7 @@ _CLIENT_JSON = {
     "redirect_uris": [_REDIRECT_URI],
     "scopes": "openid",
     "client_type": "public",
+    "pkce_required": False,
 }
 
 

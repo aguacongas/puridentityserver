@@ -1,6 +1,6 @@
 """Conteneur des stores partagés et cycle de vie des stockages.
 
-``Stores`` regroupe les seize repositories de persistance du serveur,
+``Stores`` regroupe les dix-sept repositories de persistance du serveur,
 construits une seule fois par ``build_stores`` depuis les ``Settings``.
 Le serveur ``full`` partage ces instances entre l'administration et le
 protocole ; les serveurs ``admin`` et ``protocol`` isolés les construisent
@@ -31,6 +31,7 @@ from puridentityserver.infrastructure.persistence.factory import (
     build_dpop_replay_repository,
     build_identity_resource_repository,
     build_key_pair_repository,
+    build_mfa_repository,
     build_openid20_identifier_repository,
     build_pushed_authorization_repository,
     build_refresh_token_repository,
@@ -63,6 +64,7 @@ from puridentityserver.interfaces.repositories.identity_resource_repository impo
     IdentityResourceRepository,
 )
 from puridentityserver.interfaces.repositories.key_pair_repository import KeyPairRepository
+from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
 from puridentityserver.interfaces.repositories.openid20_identifier_repository import (
     OpenID20IdentifierRepository,
 )
@@ -101,10 +103,11 @@ class Stores:
     dpop_replay: DpopReplayRepository
     openid20_identifier: OpenID20IdentifierRepository
     ssf_stream: SsfStreamRepository
+    mfa: MfaRepository
 
 
 def build_stores(settings: Settings) -> Stores:
-    """Construit les seize repositories selon ``STORAGE_TYPE``/``STORAGE_DSN``."""
+    """Construit les dix-sept repositories selon ``STORAGE_TYPE``/``STORAGE_DSN``."""
     return Stores(
         key_pair=build_key_pair_repository(settings),
         client=build_client_repository(settings),
@@ -122,6 +125,7 @@ def build_stores(settings: Settings) -> Stores:
         dpop_replay=build_dpop_replay_repository(settings),
         openid20_identifier=build_openid20_identifier_repository(settings),
         ssf_stream=build_ssf_stream_repository(settings),
+        mfa=build_mfa_repository(settings),
     )
 
 
@@ -158,6 +162,10 @@ async def initialise_protocol_stores(stores: Stores, settings: Settings) -> None
     await stores.dpop_replay.initialise()
     await stores.openid20_identifier.initialise()
     await stores.ssf_stream.initialise()
+    if settings.mfa_enabled:
+        # Authentification forte (issue #286) : le store MFA n'est ouvert
+        # que si la feature est activée — flag off = aucune table créée.
+        await stores.mfa.initialise()
     for client in settings.seed_clients:
         await stores.client.save(client)
 
@@ -184,3 +192,4 @@ async def close_protocol_stores(stores: Stores) -> None:
     await stores.dpop_replay.close()
     await stores.openid20_identifier.close()
     await stores.ssf_stream.close()
+    await stores.mfa.close()

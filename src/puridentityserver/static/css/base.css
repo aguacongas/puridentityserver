@@ -113,3 +113,22 @@ body.landing h1 {
 body.landing ul {
     padding-left: 1.4rem;
 }
+
+/* pages MFA (enrollment, vérification, codes de secours) : QR, clé manuelle, codes */
+.qr {
+    display: block;
+    margin: 1rem 0;
+    width: 180px;
+    height: 180px;
+}
+
+.secret {
+    font-family: monospace;
+    word-break: break-all;
+}
+
+pre {
+    background: #f4f4f4;
+    padding: 0.8rem;
+    white-space: pre-wrap;
+}

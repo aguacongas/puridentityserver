@@ -16,6 +16,7 @@ from puridentityserver.application.authorize import (
     AuthorizeRedirect,
     AuthorizeRequest,
     AuthorizeUseCase,
+    acr_tier,
     first_acr_value,
     parse_max_age,
     validate_authorization_request,
@@ -31,11 +32,12 @@ from puridentityserver.application.request_object import (
     unverified_redirect_uri,
 )
 from puridentityserver.application.resource_indicators import encode_resource_parameter
-from puridentityserver.domain.authorization import Client, ResponseMode, Scope
+from puridentityserver.domain.authorization import URN_LOA2, Client, ResponseMode, Scope
 from puridentityserver.identity.config import (
     CurrentUser,
     CurrentUserOptional,
     reauth_context,
+    session_acr,
     session_auth_time,
     session_reauth,
     session_sid,
@@ -101,6 +103,10 @@ class AuthorizeQueryParams(BaseModel):
     # ``access_denied`` redirigeable. Sans effet hors ``prompt=create``.
     # Alias requis : ``register`` écraserait un attribut de ``BaseModel``.
     register_marker: str = Field("", alias="register")
+    # Marqueur OP du step-up MFA (issue #373) : ``cancelled`` (annulation
+    # sur /mfa) → ``access_denied`` redirigeable, uniquement si l'exigence
+    # ``loa2`` est encore non satisfaite (anti-boucle).
+    mfa_marker: str = Field("", alias="mfa")
 
 
 class _FederatedClientRedirectView(Protocol):
@@ -124,6 +130,7 @@ def authorize_router(
     request_object_resolver: RequestObjectResolver,
     par_required: bool = False,
     require_login: bool = False,
+    mfa_enabled: bool = False,
     base_url: str = "",
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
@@ -146,6 +153,11 @@ def authorize_router(
     couverts par un consentement mémorisé. ``require_login`` : la demande non
     authentifiée est redirigée vers ``/login`` (OIDC Core 1.0 §3.1.2.1), ou
     renvoyée en erreur ``login_required`` quand ``prompt=none`` (§3.1.2.6).
+    ``mfa_enabled`` (authentification forte, issue #373) active le step-up
+    ACR : une session encore au niveau ``loa1`` face à une exigence
+    ``loa2`` (demande ``acr_values`` ou client ``require_mfa``) est
+    conduite à l'étape ``/mfa`` avant émission — sans le flag, aucun
+    contrôle MFA n'est appliqué (comportement historique).
     ``prompt=create`` redirige vers la page d'inscription ``/signup``
     (Initiating User Registration via OIDC 1.0, issue #166) : ``create`` +
     ``none`` renvoie ``login_required``, l'annulation ou un refus de création
@@ -241,8 +253,11 @@ def authorize_router(
             jarm_signer=jarm_signer,
             issuer=issuer,
             register_marker=params.get("register", ""),
+            mfa_marker=params.get("mfa", ""),
+            mfa_enabled=mfa_enabled,
             federated_redirect_resolver=federated_redirect_resolver,
             renderer=renderer,
+            request_jwt=params.get("request", ""),
         )
         if pre is not None:
             return pre
@@ -396,6 +411,8 @@ def _query_params(query: AuthorizeQueryParams) -> dict[str, str]:
     raw["resource"] = encode_resource_parameter([str(value) for value in values])
     # Le champ aliasé `register` est lu sous son nom de query par le handler.
     raw["register"] = raw.pop("register_marker", "")
+    # Idem pour le marqueur d'annulation du step-up MFA.
+    raw["mfa"] = raw.pop("mfa_marker", "")
     return {name: str(value) for name, value in raw.items()}
 
 
@@ -694,23 +711,32 @@ async def _pre_execution_response(
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
     register_marker: str = "",
+    mfa_marker: str = "",
+    mfa_enabled: bool = False,
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
     renderer: Renderer | None = None,
+    request_jwt: str = "",
 ) -> RedirectResponse | HTMLResponse | None:
     """Réponses possibles **avant** émission : page d'erreur, reconnexion, ``prompt``.
 
     Regroupe ``_non_redirectable_error`` (la ``redirect_uri`` doit être
     vérifiée avant toute redirection sortante) puis ``_authentication_gate``
     (reconnexion exigée par ``prompt=login`` / ``max_age``, page
-    d'inscription pour ``prompt=create``). ``register_marker`` porte le
+    d'inscription pour ``prompt=create``, step-up MFA pour ``mfa_enabled``,
+    issue #373). ``register_marker`` porte le
     marqueur ``register=`` de l'URL (annulation/refus d'inscription, issue
-    #166). ``None`` : la demande peut être exécutée.
+    #166), ``mfa_marker`` le marqueur ``mfa=cancelled`` de l'étape
+    ``/mfa`` (annulation du step-up). ``request_jwt`` porte le request object brut de la demande
+    (query/corps), lu comme ancrage ``iss`` par le repli fédéré de
+    ``_non_redirectable_error`` (issue #352). ``None`` : la demande peut
+    être exécutée.
     """
     error_page = await _non_redirectable_error(
         auth_request,
         client_repository,
         federated_redirect_resolver=federated_redirect_resolver,
         renderer=renderer,
+        request_jwt=request_jwt,
     )
     if error_page is not None:
         return error_page
@@ -725,6 +751,8 @@ async def _pre_execution_response(
         issuer=issuer,
         register_marker=register_marker,
         renderer=renderer,
+        mfa_marker=mfa_marker,
+        mfa_enabled=mfa_enabled,
     )
 
 
@@ -747,6 +775,7 @@ async def _with_authenticated_subject(
         max_age=auth_request.max_age,
         session_id=await session_sid(request),
         auth_time=await session_auth_time(request),
+        session_acr=await session_acr(request),
         acr_values=auth_request.acr_values,
         claims=auth_request.claims,
         dpop_jkt=auth_request.dpop_jkt,
@@ -760,6 +789,7 @@ async def _non_redirectable_error(
     *,
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
     renderer: Renderer | None = None,
+    request_jwt: str = "",
 ) -> RedirectResponse | HTMLResponse | None:
     """Affiche la page d'erreur pour les erreurs qui interdisent la redirection.
 
@@ -768,19 +798,49 @@ async def _non_redirectable_error(
     menée **avant** toute redirection vers ``/login`` ou ``/consent`` pour
     que l'utilisateur voie immédiatement la page d'erreur. ``None`` quand
     rien n'empêche de poursuivre (demande valide ou erreur redirigeable,
-    traitée plus loin après l'éventuelle reconnexion).
+    traitée plus loin après l'éventuelle reconnexion). ``request_jwt`` est
+    transmis au repli fédéré (issue #352).
     """
     if client_repository is None:
         return None
     validated = await validate_authorization_request(auth_request, client_repository)
     if isinstance(validated, AuthorizeError) and not validated.redirectable:
         federated = await _federated_error_redirect(
-            auth_request, validated, federated_redirect_resolver, renderer=renderer
+            auth_request,
+            validated,
+            federated_redirect_resolver,
+            client_repository=client_repository,
+            request_jwt=request_jwt,
+            renderer=renderer,
         )
         if federated is not None:
             return federated
         return await error_response(validated, renderer=renderer)
     return None
+
+
+async def _issuer_fallback_redirect_uris(
+    issuer_id: str,
+    client_repository: ClientReader | None,
+    resolver: _TrustChainRedirectResolver | None,
+) -> set[str]:
+    """``redirect_uris`` admises pour le repli sur l'``iss`` du request object.
+
+    L'``iss`` lisible (non vérifié, RFC 9101 §6.1) nomme l'entité signataire
+    du request object : son **client enregistré**, quand il existe, fait foi
+    (même autorité que dans :func:`_request_object_error_response`), sinon sa
+    trust chain — même ordre d'arbitrage que le chemin du refus de request
+    object. Seuls les Entity Identifier https sont retenus ; sans entité
+    résoluble, ``set()`` : échec fermé, jamais de cible arbitraire
+    (issue #352).
+    """
+    if not _is_entity_identifier(issuer_id):
+        return set()
+    if client_repository is not None:
+        issuer_client = await client_repository.find_by_id(issuer_id)
+        if issuer_client is not None:
+            return set(issuer_client.redirect_uris)
+    return await _resolve_federated_allowed_redirect_uris(issuer_id, resolver) or set()
 
 
 async def _federated_error_redirect(
@@ -789,6 +849,8 @@ async def _federated_error_redirect(
     resolver: _TrustChainRedirectResolver | None,
     *,
     renderer: Renderer | None = None,
+    client_repository: ClientReader | None = None,
+    request_jwt: str = "",
 ) -> RedirectResponse | HTMLResponse | None:
     """Redirige un refus fédéré vers la ``redirect_uri`` demandée si elle est admise.
 
@@ -798,12 +860,24 @@ async def _federated_error_redirect(
     cible que le RP a demandée et qui figure sur cette liste ; hors liste ou
     absente, ``None`` pour servir la page d'erreur — jamais une cible choisie
     arbitrairement dans la configuration (issue #211).
+
+    Quand la trust chain du ``client_id`` est elle-même injoignable (entity
+    que la fédération ne connaît pas, ex. ``<entity>/INVALID`` — module
+    ``…invalid-client-id-in-request-object``, issue #352), le repli lit
+    l'``iss`` lisible du request object ``request_jwt`` et arbitre ses
+    ``redirect_uris`` via :func:`_issuer_fallback_redirect_uris` (registre,
+    puis trust chain). Sans ``iss`` lisible ou entité résoluble, échec
+    fermé : page d'erreur.
     """
     if not _is_entity_identifier(auth_request.client_id):
         return None
     if validated.error not in {"invalid_client", "invalid_request"}:
         return None
     allowed = await _resolve_federated_allowed_redirect_uris(auth_request.client_id, resolver)
+    if not allowed and request_jwt:
+        allowed = await _issuer_fallback_redirect_uris(
+            unverified_issuer(request_jwt), client_repository, resolver
+        )
     redirect_uri = _pick_error_redirect_uri(
         {"redirect_uri": auth_request.redirect_uri}, allowed or set()
     )
@@ -834,8 +908,10 @@ async def _authentication_gate(
     issuer: str = "",
     register_marker: str = "",
     renderer: Renderer | None = None,
+    mfa_marker: str = "",
+    mfa_enabled: bool = False,
 ) -> RedirectResponse | HTMLResponse | None:
-    """Contrôle d'accès avant émission : reconnexion, ``prompt``, ``max_age``.
+    """Contrôle d'accès avant émission : reconnexion, ``prompt``, ``max_age``, step-up.
 
     - ``prompt=login`` ou ``max_age`` expiré impose une authentification plus
       récente que la demande (OIDC Core 1.0 §3.1.2.1) : l'utilisateur connecté
@@ -847,6 +923,15 @@ async def _authentication_gate(
     - ``prompt=none`` + session + ``acr_values`` hors ``acr_values_supported``
       → ``unmet_authentication_requirements`` (RFC 9470 §2) : une valeur
       étrangère est inassumable quel que soit le relogin ;
+    - step-up MFA (issue #373, ``mfa_enabled``) : session encore ``loa1``
+      face à une exigence ``loa2`` (demande ``acr_values=…loa2`` ou client
+      ``require_mfa``) → ``/mfa?next=<URL d'autorisation>`` ; ``prompt=none``
+      renvoie ``unmet_authentication_requirements`` (RFC 9470 §2) et le
+      marqueur ``mfa=cancelled`` de l'annulation produit ``access_denied`` —
+      dans les deux cas, **aucune** re-redirection ``/mfa`` (anti-boucle) ;
+      le contrôle vient après ``prompt=login`` / ``max_age`` pour n'imposer
+      qu'une seule passe de vérification (un login réinitialise le niveau
+      ``loa1``) ;
     - non connecté : ``prompt=login`` ou ``require_login`` déclenchent le
       formulaire de connexion, ``prompt=none`` renvoie ``login_required``
       — jamais le code RFC 9470, aucune session n'est authentifiée (§3) ;
@@ -891,8 +976,23 @@ async def _authentication_gate(
                 jarm_signer=jarm_signer,
                 issuer=issuer,
                 error_code=await _reauthentication_error_code(auth_request, request, base_url),
+                renderer=renderer,
             )
         return _login_redirect(request, base_url)
+    if user is not None:
+        step_up = await _mfa_step_up_gate(
+            auth_request,
+            request,
+            client_repository,
+            base_url,
+            mfa_enabled=mfa_enabled,
+            mfa_marker=mfa_marker,
+            jarm_signer=jarm_signer,
+            issuer=issuer,
+            renderer=renderer,
+        )
+        if step_up is not None:
+            return step_up
     if user is None and (require_login or "login" in auth_request.prompt.split()):
         return await _login_or_error(
             auth_request,
@@ -983,6 +1083,88 @@ def _unsupported_acr(auth_request: AuthorizeRequest) -> bool:
     import puridentityserver.application.authorize as _authorize
 
     return bool(acr) and acr not in _authorize.SUPPORTED_ACR_VALUES
+
+
+async def _step_up_required(
+    auth_request: AuthorizeRequest,
+    request: Request,
+    client_repository: ClientReader | None,
+    mfa_enabled: bool,
+) -> bool:
+    """Indique si la session doit s'élever au niveau ``loa2`` avant émission.
+
+    Exigence satisfaite si ``mfa_enabled`` (interrupteur maître, issue
+    #373) **et** que le niveau de la session (claim ``acr``, ``loa1`` par
+    défaut) est en dessous de ``loa2``, pour l'une des deux raisons : la
+    demande porte ``urn:openid:eap:loa2`` dans ``acr_values``, ou le
+    client résolu est marqué ``require_mfa`` (politique par client).
+    """
+    if not mfa_enabled:
+        return False
+    if acr_tier(await session_acr(request)) >= 2:
+        return False
+    if URN_LOA2 in auth_request.acr_values.split():
+        return True
+    if client_repository is None:
+        return False
+    client = await client_repository.find_by_id(auth_request.client_id)
+    return client is not None and client.require_mfa
+
+
+def _mfa_redirect(request: Request, base_url: str) -> RedirectResponse:
+    """Redirige vers ``/mfa`` en portant l'URL d'autorisation complète en ``next``."""
+    return RedirectResponse(
+        f"/mfa?next={quote(_authorize_url_from_base(base_url, request), safe='')}",
+        status_code=302,
+    )
+
+
+async def _mfa_step_up_gate(
+    auth_request: AuthorizeRequest,
+    request: Request,
+    client_repository: ClientReader | None,
+    base_url: str,
+    *,
+    mfa_enabled: bool,
+    mfa_marker: str,
+    jarm_signer: JarmSigner | None = None,
+    issuer: str = "",
+    renderer: Renderer | None = None,
+) -> RedirectResponse | HTMLResponse | None:
+    """Applique l'exigence ``loa2`` (step-up MFA, issue #373) si elle est non satisfaite.
+
+    ``None`` : rien à faire (feature éteinte, niveau ``loa2`` déjà atteint
+    ou aucune exigence). Sinon, selon ``prompt`` : ``prompt=none`` renvoie
+    ``unmet_authentication_requirements`` redirigé au client (RFC 9470 §2,
+    la session active ne peut pas satisfaire la demande) et le marqueur
+    ``mfa=cancelled`` de l'annulation de l'étape produit ``access_denied``
+    (jamais une re-redirection ``/mfa`` : anti-boucle). Interactif :
+    ``/mfa?next=<URL d'autorisation>`` — le ``reauth`` de la session est
+    conservé à la vérification, ``prompt=login`` reste satisfait ensuite.
+    """
+    if not await _step_up_required(auth_request, request, client_repository, mfa_enabled):
+        return None
+    if mfa_marker == "cancelled":
+        return await _access_denied_response(
+            auth_request,
+            client_repository,
+            "Authentification forte refusée (annulation de l'étape MFA)",
+            jarm_signer=jarm_signer,
+            issuer=issuer,
+            renderer=renderer,
+        )
+    if "none" in auth_request.prompt.split():
+        return await _login_or_error(
+            auth_request,
+            request,
+            client_repository,
+            base_url,
+            jarm_signer=jarm_signer,
+            issuer=issuer,
+            error_code="unmet_authentication_requirements",
+            renderer=renderer,
+        )
+    return _mfa_redirect(request, base_url)
 
 
 def _login_redirect(request: Request, base_url: str) -> RedirectResponse:
@@ -1097,6 +1279,7 @@ async def _registration_gate(
             base_url,
             jarm_signer=jarm_signer,
             issuer=issuer,
+            renderer=renderer,
         )
     if register_marker in {"cancelled", "refused"}:
         description = (
@@ -1104,7 +1287,7 @@ async def _registration_gate(
             if register_marker == "cancelled"
             else "Création du compte refusée (prompt=create)"
         )
-        return await _registration_refused(
+        return await _access_denied_response(
             auth_request,
             client_repository,
             description,
@@ -1119,7 +1302,7 @@ async def _registration_gate(
     return _signup_redirect(request, base_url)
 
 
-async def _registration_refused(
+async def _access_denied_response(
     auth_request: AuthorizeRequest,
     client_repository: ClientReader | None,
     description: str,
@@ -1128,13 +1311,15 @@ async def _registration_refused(
     issuer: str = "",
     renderer: Renderer | None = None,
 ) -> RedirectResponse | HTMLResponse:
-    """Émet ``access_denied`` pour une inscription annulée ou refusée (issue #166).
+    """Émet ``access_denied`` pour une interaction annulée ou refusée (issues #166, #373).
 
     Même discipline que ``_login_or_error`` pour ``prompt=none`` : la
     ``redirect_uri`` a déjà été validée par ``_non_redirectable_error`` —
     l'erreur part en ``response_mode`` résolu de la demande (JARM signé pour
     un client signable, ``form_post`` avec ``iss`` RFC 9207 §2, query/fragment
-    sinon). ``state`` toujours réfléchi (RFC 6749 §4.1.2.1).
+    sinon). ``state`` toujours réfléchi (RFC 6749 §4.1.2.1). S'applique
+    quelle que soit la valeur de ``prompt`` : l'annulation est un refus
+    explicite de l'utilisateur, pas une exigence d'authentification.
     """
     validated = (
         await validate_authorization_request(auth_request, client_repository)

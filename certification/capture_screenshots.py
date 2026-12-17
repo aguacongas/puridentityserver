@@ -30,8 +30,8 @@ une capture authentique de la page servie par l'OP — 18 PNG au total :
    seedé par ``certification/config.render.toml`` (l'enregistrement
    dynamique ne crée pas de client ``fapi_enabled``) ;
 4. le scénario fédéré ``invalid-client-id-in-request-object`` (issue #212) :
-   client_id d'Entity Identifier inconnu → trust chain injoignable → page
-   400 ``invalid_client`` (RFC 6749 §4.1.2.1), rejouée sans request object ;
+   supprimé depuis l'issue #352 : l'OP retourne désormais l'erreur au RP
+   (302 ``invalid_client``) et le module n'attend plus aucune capture ;
 5. les 5 scénarios positifs du plan oid4vp (issue #224) : le wallet de
    capture rejoue le round-trip complet (création de la demande, credential
    SD-JWT signé, réponse ``direct_post.jwt`` chiffrée ECDH-ES) puis capture
@@ -153,18 +153,6 @@ _FAPI1_PAGE_SCENARIOS: tuple[tuple[str, str, str], ...] = (
         "invalid_redirect_uri",
     ),
 )
-
-#: Module fédéré du plan federation laissé en REVIEW (issue #211) : le
-#: ``client_id`` d'Entity Identifier du request object est invalide ; sans
-#: trust chain résolue, l'OP refuse en page HTML 400 portant ``invalid_client``
-#: (RFC 6749 §4.1.2.1) au lieu de rediriger — capture de cette page.
-_FEDERATION_PAGE_TEST_NAME = (
-    "openid-federation-automatic-client-registration-invalid-client-id-in-request-object"
-)
-
-#: Alias du RP fédéré de la suite (.../test/a/<alias>), dont le chemin
-#: ``/INVALID`` est le client_id hors entité envoyé par le module.
-_FEDERATION_SUITE_PATH = "/test/a/puridentityserver-federation"
 
 #: Modules positifs du plan oid4vp laissés en REVIEW par la suite (issue
 #: #224) : après avoir accepté la présentation, le verifier attend une
@@ -714,33 +702,6 @@ def _capture_core_scenarios(
         _unregister_client(context_request, base_url, client)
 
 
-def _capture_federation_scenarios(page: Page, base_url: str, suite_base: str, out: Path) -> None:
-    """Rejoue le module fédéré « client_id invalide dans le request object » (issue #211).
-
-    La requête de la suite porte un ``client_id`` d'Entity Identifier invalide ;
-    sans trust chain résolue, l'OP sert la page d'erreur HTTP 400 portant
-    ``invalid_client`` (RFC 6749 §4.1.2.1) au lieu de rediriger. La requête
-    rejouée ici n'emporte pas de request object — le job captures ne détient
-    pas la clé privée du RP de la suite pour le signer — mais sans JAR le OP
-    suit le même chemin de validation pour le même ``client_id`` (vérifié sur
-    l'app de test). La ``redirect_uri`` est requise pour atteindre ce
-    contrôle : sans elle, l'OP sert la page « paramètres requis manquants »
-    (RFC 6749 §3.1.1) à la place.
-    """
-    client_id = f"{suite_base.rstrip('/')}{_FEDERATION_SUITE_PATH}/INVALID"
-    url = _authorize_url(
-        base_url,
-        client_id,
-        extra={"scope": "openid", "state": None, "nonce": None},
-    )
-    _capture_error_page(
-        page,
-        url,
-        "invalid_client",
-        out / f"{_FEDERATION_PAGE_TEST_NAME}.png",
-    )
-
-
 def _capture_dynamic_scenarios(
     page: Page,
     context_request: APIRequestContext,
@@ -922,14 +883,13 @@ def capture_all(
     *,
     plans_dir: Path,
     fapi1_redirect: str,
-    suite_base: str,
 ) -> list[Path]:
     """Rejoue les scénarios et écrit les PNG nommés ``<testName>.png``.
 
-    Les familles Core, FAPI1, fédération, oid4vp et dynamic sont
-    indépendantes : l'échec d'une famille est logué sans interrompre les
-    autres (la certification retombe sur le PNG de secours pour les
-    fichiers manquants).
+    Les familles Core, FAPI1, oid4vp et dynamic sont indépendantes :
+    l'échec d'une famille est logué sans interrompre les autres (la
+    certification retombe sur le PNG de secours pour les fichiers
+    manquants).
     """
     out.mkdir(parents=True, exist_ok=True)
     browser = playwright.chromium.launch()
@@ -949,10 +909,6 @@ def capture_all(
             _capture_fapi1_scenarios(page, base_url, issuer, plans_dir, out, fapi1_redirect)
         except Exception as error:
             _LOGGER.error("Captures fapi1 impossibles : %s", error)
-        try:
-            _capture_federation_scenarios(page, base_url, suite_base, out)
-        except Exception as error:
-            _LOGGER.error("Captures fédération impossibles : %s", error)
         try:
             _capture_oid4vp_scenarios(page, context.request, base_url, out, plans_dir)
         except Exception as error:
@@ -1001,7 +957,6 @@ def main(argv: list[str] | None = None) -> int:
     expected = {f"{name}.png" for name in _CORE_TEST_NAMES}
     expected |= {f"{name}.png" for name in _DYNAMIC_TEST_NAMES}
     expected |= {f"{name}.png" for name, _mode, _error in _FAPI1_PAGE_SCENARIOS}
-    expected |= {f"{_FEDERATION_PAGE_TEST_NAME}.png"}
     expected |= {f"{name}.png" for name in _OID4VP_TEST_NAMES}
     try:
         with sync_playwright() as playwright:
@@ -1013,7 +968,6 @@ def main(argv: list[str] | None = None) -> int:
                 args.password,
                 plans_dir=Path(args.plans_dir),
                 fapi1_redirect=fapi1_redirect,
-                suite_base=suite_base,
             )
     except Exception as error:
         _LOGGER.error("Capture impossible : %s", error)

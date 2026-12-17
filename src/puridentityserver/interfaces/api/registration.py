@@ -153,6 +153,7 @@ def _registration_json(result: ClientRegistration) -> str:
             result.require_pushed_authorization_requests,
         ),
         ("require_consent", result.require_consent),
+        ("require_mfa", result.require_mfa),
         (
             "tls_client_certificate_bound_access_tokens",
             result.tls_client_certificate_bound_access_tokens,

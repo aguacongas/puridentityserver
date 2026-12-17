@@ -73,6 +73,15 @@ Scope.ADDRESS = Scope("address")
 Scope.PHONE = Scope("phone")
 Scope.OFFLINE_ACCESS = Scope("offline_access")
 
+#: Niveaux EAP ACR Values 1.0 atteignables par l'OP (issue #373) : le
+#: niveau de preuve porté par la session de navigation et revendiqué dans
+#: le claim ``acr`` des ``id_token``. ``loa1`` est le niveau par défaut
+#: d'une session authentifiée par mot de passe seul ; ``loa2`` n'est
+#: atteint qu'après vérification MFA (step-up) — jamais supérieur à la
+#: preuve réellement obtenue.
+URN_LOA1 = "urn:openid:eap:loa1"
+URN_LOA2 = "urn:openid:eap:loa2"
+
 
 class ResponseMode(str, Enum):
     """Mode de réponse de l'endpoint d'autorisation (OIDC Core 1.0 §3.1.2.1).
@@ -192,7 +201,21 @@ class Client:
     exclusifs. ``require_consent`` (OAuth 2.0
     Consent, OIDC Core 1.0 §3.1.2.2) exige la confirmation de
     l'utilisateur connecté — mémorisée dans le store ``consents`` — avant
-    d'émettre le moindre code ou jeton. ``federated`` (OpenID Federation
+    d'émettre le moindre code ou jeton. ``require_mfa`` (authentification
+    forte, issue #373) impose le second facteur à ce client : toute
+    session encore au niveau mot de passe (``loa1``) est conduite à
+    l'étape ``/mfa`` avant émission, ``prompt=login`` / ``max_age``
+    exigent la vérification MFA en plus du mot de passe, et une
+    ``prompt=none`` non satisfaite renvoie
+    ``unmet_authentication_requirements`` (RFC 9470 §2). Sans effet tant
+    que ``Settings.mfa_enabled`` est éteint (interrupteur maître).
+    ``pkce_required`` (RFC 7636 §4.4,
+    issue #349) exige que ce client fournit un ``code_challenge`` à
+    ``/authorize`` pour tout code flow : la demande sans challenge est
+    refusée ``invalid_request`` et l'échange du code au token endpoint
+    est refusé ``invalid_grant``. Défaut strict ``true`` ; le seed d'un
+    client peut le poser à ``false`` pour déroger au réglage global
+    ``pkce_required_for_public_clients``. ``federated`` (OpenID Federation
     1.1 §12.1) marque un client dérivé d'une fédération par
     ``derive_client`` : jamais persisté, il est résolu à la demande et son
     request object est soumis aux exigences du profil fédéré — ``exp`` et
@@ -310,6 +333,13 @@ class Client:
     fapi2_enabled: bool = False
     federated: bool = False
     require_consent: bool = False
+    #: MFA imposé à ce client (issue #373) : cf. docstring. Sans effet
+    #: tant que ``Settings.mfa_enabled`` est éteint.
+    require_mfa: bool = False
+    #: PKCE exigé pour ce client (RFC 7636 §4.4, issue #349) : le seed
+    #: peut le poser à ``false`` pour déroger au réglage global
+    #: ``pkce_required_for_public_clients``.
+    pkce_required: bool = True
     require_dpop: bool = False
     token_endpoint_auth_method: TokenEndpointAuthMethod | None = None
     client_secret_ciphertext: str = ""

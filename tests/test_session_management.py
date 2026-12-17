@@ -45,6 +45,7 @@ _HTTP_CLIENT_JSON = {
     "redirect_uris": ["http://127.0.0.1:5177/callback"],
     "scopes": "openid profile",
     "client_type": "public",
+    "pkce_required": False,
 }
 
 

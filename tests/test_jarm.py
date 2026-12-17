@@ -55,6 +55,7 @@ _JARM_CLIENT_JSON: dict[str, object] = {
     "redirect_uris": [_REDIRECT_URI],
     "scopes": "openid profile",
     "client_type": "public",
+    "pkce_required": False,
     "authorization_signed_response_alg": "RS256",
 }
 
@@ -63,6 +64,7 @@ _PLAIN_CLIENT_JSON: dict[str, object] = {
     "redirect_uris": [_REDIRECT_URI],
     "scopes": "openid profile",
     "client_type": "public",
+    "pkce_required": False,
 }
 
 _CONSENT_JARM_CLIENT_JSON: dict[str, object] = {
@@ -183,6 +185,7 @@ def _jarm_client(alg: str = "RS256") -> Client:
         redirect_uris=frozenset({_REDIRECT_URI}),
         scopes=frozenset({Scope.OPENID, Scope.PROFILE}),
         authorization_signed_response_alg=alg,
+        pkce_required=False,
     )
 
 

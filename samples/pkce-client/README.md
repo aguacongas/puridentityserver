@@ -62,7 +62,8 @@ Prérequis : `uv` et une version récente de Python.
 ## Smoke test
 
 Un test de bout en bout lance le serveur + ce client, joue le flow complet
-et vérifie chaque étape (redirection, émission du code, échange, vérification
+et vérifie chaque étape (**refus `invalid_request` d'un `/authorize` sans
+`code_challenge`**, redirection, émission du code, échange, vérification
 de l'`id_token`, rejet du rejeu) **puis le RP-Initiated Logout** (session du
 serveur effacée, redirection vers `/post-logout`, `state` rejoué, session
 locale purgée). Les sous-processus sont nettoyés à la fin, avec un garde-fou
@@ -92,6 +93,35 @@ Le serveur durcit l'authentification que ce parcours utilise :
   donc `cookie_secure = false`) ;
 - **Politique de mots de passe** : `POST /auth/register` applique la
   même `PasswordPolicy` que le parcours `prompt=create`.
+
+## PKCE exigé des clients publics (issue #349)
+
+`sample-pkce-client` est un client **public** : l'OP exige son
+`code_challenge` (RFC 7636 §4.4) sur tout code flow. C'est le défaut
+strict, réglable globalement par `pkce_required_for_public_clients`
+(défaut `true`) et par client avec la clé `pkce_required = false` du seed
+(voir [`docs/configuration.md`](../../docs/configuration.md)).
+
+**Exercice du refus** (aucune configuration requise) :
+
+1. Démarrer le serveur depuis la racine du dépôt ;
+2. ouvrir dans le navigateur une demande `response_type=code` **sans**
+   `code_challenge` :
+
+   ```text
+   http://127.0.0.1:8000/authorize?client_id=sample-pkce-client&response_type=code&scope=openid&redirect_uri=http://127.0.0.1:5173/callback&state=demo
+   ```
+
+3. constater la redirection vers la callback enregistrée avec
+   `error=invalid_request` et
+   `error_description=code_challenge requis pour les clients publics
+   (RFC 7636 §4.4)` : aucun code n'est émis. Le même refus vaut à
+   l'échange — un code élu sans challenge (client `pkce_required = false`)
+   repris sur un client exigeant le PKCE est rejeté `invalid_grant` sur
+   `/token`.
+
+Le smoke test (`smoke_test.py`) exerce le parcours conforme : ajouter un
+`code_challenge` S256 (comme fait `app.py`) lève le refus.
 
 ## Configuration
 

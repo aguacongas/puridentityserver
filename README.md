@@ -87,7 +87,8 @@ les politiques de sécurité** — le glue entre la spec et la lib crypto.
 - [Fédération (OpenID Federation 1.1)](docs/federation.md) — entity statement de l'OP, chaîne de confiance, clés dédiées ; **désactivé par défaut** (`federation_enabled`)
 - [Shared Signals Framework (SSF / CAEP / RISC)](docs/ssf.md) - transmitter d'événements, streams, transport RFC 8935/8936, receiver de SET poussés (`POST /sse/events` → révocation locale des sujets), échantillons [samples/ssf-transmitter-client](samples/ssf-transmitter-client/README.md) et [samples/ssf-receiver-client](samples/ssf-receiver-client/README.md) ; **désactivé par défaut** (`ssf_enabled`)
 - [API d'autorisation (AuthZEN 1.0)](docs/authzen.md) - PDP `POST /access/v1/evaluation`, métadonnées `/.well-known/authzen-configuration`, politique en règles ordonnées (`[[settings.authzen_rules]]`), authentification du PEP en `Basic` ; **désactivée par défaut** (`authzen_enabled`) - échantillon [samples/authzen-pep](samples/authzen-pep/README.md)
-- Marque blanche et robots.txt — réglages `branding_*` / `robots_*` dans [Configuration](docs/configuration.md#marque-blanche-et-robotstxt-issue-368)
+- [Authentification forte (MFA)](docs/configuration.md#authentification-forte--mfa-issue-286) - enrollment TOTP (RFC 6238) + codes de secours à usage unique sur la page `/mfa`, secret chiffré au repos, anti force brute ; **désactivée par défaut** (`mfa_enabled`) - échantillon [samples/mfa-client](samples/mfa-client/README.md)
+- Marque blanche et robots.txt - réglages `branding_*` / `robots_*` dans [Configuration](docs/configuration.md#marque-blanche-et-robotstxt-issue-368)
 
 ## Structure (Clean Architecture)
 

@@ -52,6 +52,10 @@ KNOWN_TEMPLATES: tuple[str, ...] = (
     "auth_error.html",
     "missing_parameters.html",
     "status_page.html",
+    "mfa_enroll.html",
+    "mfa_verify.html",
+    "mfa_codes.html",
+    "mfa_unavailable.html",
 )
 
 _PRIMARY_COLOR_RE = re.compile(r"(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|[a-zA-Z]{2,20})")

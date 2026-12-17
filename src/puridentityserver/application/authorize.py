@@ -70,8 +70,11 @@ from puridentityserver.application.session_management import (
     origin_of_url,
 )
 from puridentityserver.domain.authorization import (
+    URN_LOA1,
+    URN_LOA2,
     AuthorizationCode,
     Client,
+    ClientType,
     ResponseMode,
     Scope,
     resolve_lifetime_seconds,
@@ -139,6 +142,11 @@ class AuthorizeRequest:
     session_id: str = ""
     auth_time: int = 0
     acr_values: str = ""  # valeurs ACR demandées, séparées par des espaces (§3.1.2.1)
+    #: Niveau de preuve de la session (claim ``acr`` du cookie, cf.
+    #: ``identity.config.session_acr``) : le claim ``acr`` émis est
+    #: plafonné à ce niveau — jamais supérieur à la preuve obtenue
+    #: (issue #373).
+    session_acr: str = ""
     claims: str = ""  # paramètre claims brut (OIDC Core 1.0 §5.5)
     openid2_realm: str = ""  # openid.realm demandé (spec de migration OpenID 2.0 §2)
     dpop_jkt: str = ""  # empreinte de la clé DPoP liant le code (RFC 9449 §4.2)
@@ -407,6 +415,35 @@ async def validate_authorization_request(
     )
 
 
+def _pkce_error(
+    request: AuthorizeRequest,
+    client: Client,
+    response_mode: ResponseMode,
+) -> AuthorizeError | None:
+    """Exige le PKCE d'un client public sur un code flow (RFC 7636 §4.4).
+
+    Issue #349 : sans ``code_challenge``, le porteur final du code n'est
+    pas lié à la demande, le code ne peut donc pas être émis. La clé
+    ``pkce_required`` posée à ``false`` sur le client déroge au défaut
+    strict. ``None`` : la demande peut poursuivre son exécution.
+    """
+    if (
+        client.client_type is ClientType.PUBLIC
+        and client.pkce_required
+        and "code" in request.response_type.split()
+        and not request.code_challenge
+    ):
+        # L'erreur part par la redirect_uri, déjà validée par
+        # _client_request_error (RFC 6749 §4.1.2.1).
+        return _authorize_error(
+            "invalid_request",
+            request,
+            description="code_challenge requis pour les clients publics (RFC 7636 §4.4)",
+            response_mode=response_mode,
+        )
+    return None
+
+
 async def _scope_profile_error(
     scopes: frozenset[Scope],
     scope_registry: ScopeRegistry | None,
@@ -440,7 +477,7 @@ def _client_request_error(
     scopes: frozenset[Scope],
     response_mode: ResponseMode,
 ) -> AuthorizeError | None:
-    """Vérifie la ``redirect_uri`` enregistrée et le realm OpenID 2.0.
+    """Vérifie ``redirect_uri``, realm OpenID 2.0 et exigence PKCE (issue #349).
 
     La redirection doit pointer vers une URI enregistrée du client
     (RFC 6749 §3.1.2.3) ; le ``openid2_realm`` doit, s'il est fourni,
@@ -453,7 +490,10 @@ def _client_request_error(
             response_mode=response_mode,
             redirectable=False,
         )
-    return _openid20_realm_error(request, client, scopes, response_mode)
+    realm_error = _openid20_realm_error(request, client, scopes, response_mode)
+    if realm_error is not None:
+        return realm_error
+    return _pkce_error(request, client, response_mode)
 
 
 def _openid20_realm_error(
@@ -777,7 +817,7 @@ class AuthorizeUseCase:
             code_challenge_method=request.code_challenge_method,
             nonce=request.nonce,
             auth_time=request.auth_time,
-            acr=first_supported_acr(request.acr_values),
+            acr=effective_acr(request.acr_values, request.session_acr),
             claims=request.claims,
             openid2_realm=request.openid2_realm,
             dpop_jkt=request.dpop_jkt,
@@ -908,7 +948,9 @@ class AuthorizeUseCase:
         """Claims complémentaires de l'id_token émis par ``/authorize``.
 
         Porte d'abord le claim ``acr`` (première valeur ``acr_values``
-        demandée, OIDC Core 1.0 §2) quand elle est non vide, puis fusionne
+        demandée et supportée, plafonnée au niveau de preuve de la
+        session — OIDC Core 1.0 §2, issue #373) quand elle est non vide,
+        puis fusionne
         les claims du member ``id_token`` du paramètre ``claims``
         (OIDC Core 1.0 §5.5.1) avec, pour un ``response_type=id_token``
         **seul** — ni code ni access_token, donc sans UserInfo possible —,
@@ -916,7 +958,7 @@ class AuthorizeUseCase:
         rien n'est à ajouter, pour ne pas altérer le payload standard.
         """
         additional: dict[str, object] = {}
-        acr = first_supported_acr(request.acr_values)
+        acr = effective_acr(request.acr_values, request.session_acr)
         if acr:
             additional["acr"] = acr
         if claims_request is not None:
@@ -1224,8 +1266,46 @@ def first_acr_value(acr_values: str) -> str:
 
 
 def first_supported_acr(acr_values: str) -> str:
-    """Premiere valeur ACRA ATT ?"""
+    """Première valeur ``acr_values`` supportée par l'OP, ou ``""``.
+
+    Parcourt la liste demandée (valeurs séparées par des espaces) et
+    retourne la première présente dans ``SUPPORTED_ACR_VALUES`` — celles
+    de ``acr_values_supported`` publiées par discovery. ``""`` si aucune
+    valeur n'est atteignable : aucun claim ``acr`` n'est alors émis.
+    """
     for value in acr_values.split():
         if value in SUPPORTED_ACR_VALUES:
             return value
     return ""
+
+
+def acr_tier(acr: str) -> int:
+    """Niveau numérique d'une valeur ACR (EAP ACR Values 1.0, issue #373).
+
+    ``2`` pour ``urn:openid:eap:loa2`` (second facteur), ``1`` pour les
+    valeurs de niveau mot de passe (``urn:openid:eap:loa1`` et le niveau
+    applicatif ``puridentityserver:pwd``), ``0`` pour une valeur inconnue.
+    """
+    if acr == URN_LOA2:
+        return 2
+    if acr in (URN_LOA1, "puridentityserver:pwd"):
+        return 1
+    return 0
+
+
+def effective_acr(acr_values: str, session_acr: str) -> str:
+    """Claim ``acr`` à émettre : première valeur supportée demandée, plafonnée à la session.
+
+    Le niveau revendiqué n'est jamais supérieur à la preuve obtenue
+    (critère d'acceptation de l'issue #286, étape #373) : une valeur
+    demandée dont le dépasse le niveau de session (``session_acr``, cf.
+    ``identity.config.session_acr``) est remplacée par le canonique du
+    niveau atteint. Sans ``acr_values`` : ``""`` (aucun claim, comportement
+    historique). La session sans claim vaut ``loa1``.
+    """
+    requested = first_supported_acr(acr_values)
+    if not requested:
+        return ""
+    if acr_tier(requested) <= acr_tier(session_acr or URN_LOA1):
+        return requested
+    return URN_LOA1

@@ -253,6 +253,41 @@ class TestRegister:
         assert isinstance(result, RegistrationError)
         assert result.error == "invalid_client_metadata"
 
+    def test_register_echoes_require_mfa(self) -> None:
+        """La politique MFA par client est échoée et persistée (issue #373)."""
+        usecase = _usecase()
+
+        result = run(
+            usecase.register(
+                RegisterRequest(
+                    {**_REGISTRATION, "require_mfa": True},
+                    initial_access_token=_INITIAL_TOKEN,
+                )
+            )
+        )
+
+        assert isinstance(result, ClientRegistration)
+        assert result.require_mfa is True
+        stored = run(usecase._clients.find_by_id(result.client_id))
+        assert stored is not None
+        assert stored.require_mfa is True
+
+    def test_rejects_non_boolean_require_mfa(self) -> None:
+        """``require_mfa`` non booléen → ``invalid_client_metadata`` (RFC 7591 §3.2)."""
+        usecase = _usecase()
+
+        result = run(
+            usecase.register(
+                RegisterRequest(
+                    {**_REGISTRATION, "require_mfa": "yes"},
+                    initial_access_token=_INITIAL_TOKEN,
+                )
+            )
+        )
+
+        assert isinstance(result, RegistrationError)
+        assert result.error == "invalid_client_metadata"
+
     def test_register_echoes_logout_channel_uris(self) -> None:
         usecase = _usecase()
 
@@ -890,6 +925,18 @@ class TestRegistrationEndpoint:
 
         assert response.status_code == 201, response.text
         assert response.json()["userinfo_signed_response_alg"] == "RS256"
+
+    def test_registration_echoes_require_mfa(self) -> None:
+        """POST /register échoe ``require_mfa`` (métadonnée d'extension, issue #373)."""
+        with TestClient(self._app()) as client:
+            response = client.post(
+                "/register",
+                json={**_REGISTRATION, "require_mfa": True},
+                headers={"authorization": f"Bearer {_INITIAL_TOKEN}"},
+            )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["require_mfa"] is True
 
     def test_attest_method_rejected_without_attester(self) -> None:
         """POST /register refuse attest_jwt_client_auth sans attester configuré (issue #304)."""

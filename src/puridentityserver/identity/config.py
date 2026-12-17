@@ -7,6 +7,8 @@ Fournit l'identité utilisateur du serveur OIDC :
 - ``login_router``           : page ``/login`` (formulaire HTML, spike navigateur)
 - ``signup_router``          : page ``/signup`` (inscription, ``prompt=create`` — issue #166,
   politique de mots de passe ``PasswordPolicy`` configurable par client)
+- ``mfa_router``             : page ``/mfa`` (authentification forte : enrollment TOTP +
+  codes de secours, vérification — issue #286, montée si ``mfa_enabled``)
 - ``CurrentUser``            : dependency d'utilisateur authentifié (requis)
 - ``CurrentUserOptional``    : dependency d'utilisateur authentifié (facultatif)
 - ``apply_schema``           : initialise le backend identité (dict mémoire ou table ``user``)
@@ -28,6 +30,7 @@ un magasin durable (DSN dédié ou ``STORAGE_DSN``) pourra le remplacer.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
 import uuid
@@ -37,7 +40,7 @@ from typing import Annotated
 from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
 from fastapi import APIRouter, Depends, Form, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi_users import BaseUserManager, FastAPIUsers, exceptions
 from fastapi_users.authentication import AuthenticationBackend, CookieTransport
@@ -51,13 +54,27 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from puridentityserver.domain.authorization import URN_LOA1, URN_LOA2
+from puridentityserver.domain.mfa import MfaCredential
 from puridentityserver.domain.password_policy import PasswordPolicy
+from puridentityserver.identity.backup_codes import (
+    generate_backup_codes,
+    hash_backup_code,
+    match_backup_code,
+)
 from puridentityserver.identity.login_throttle import LoginThrottle
 from puridentityserver.identity.memory_db import InMemoryUserDatabase
 from puridentityserver.identity.rotating_signer import RotatingTokenSigner
 from puridentityserver.identity.session_strategy import SessionJWTStrategy
+from puridentityserver.identity.totp import (
+    build_otpauth_uri,
+    generate_totp_secret,
+    verify_totp,
+)
 from puridentityserver.identity.user import Base, User
 from puridentityserver.interfaces.domain.jwks import KeyManager
+from puridentityserver.interfaces.domain.secrets import SecretCipher
+from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
 from puridentityserver.templating import Renderer, default_renderer
 
 # ── configuration d'exécution (injectée par ``configure_identity``) ─────────
@@ -495,6 +512,28 @@ async def session_reauth(request: Request) -> str:
     return reauth if isinstance(reauth, str) else ""
 
 
+async def session_acr(request: Request) -> str:
+    """Retourne le niveau de preuve de la session (claim ``acr``), ``loa1`` par défaut.
+
+    Le claim est posé au login (``loa1``) puis réécrit en ``loa2`` après
+    vérification MFA (step-up, issue #373) : c'est lui que ``/authorize``
+    compare à l'ACR demandé pour déclencher l'étape ``/mfa`` et pour
+    émettre un ``acr`` d'``id_token`` fidèle à la preuve obtenue. Un cookie
+    antérieur à la feature (sans claim) vaut ``loa1`` ; ``""`` si le
+    signataire n'est pas initialisé ou le cookie absent/invalide.
+    """
+    if _session_signer is None:
+        return ""
+    token = request.cookies.get(_SESSION_COOKIE_NAME)
+    if not token:
+        return ""
+    data = await _session_signer.read(token)
+    if data is None:
+        return ""
+    acr = data.get("acr")
+    return acr if isinstance(acr, str) and acr else URN_LOA1
+
+
 def init_users_db(storage_type: str | None = None) -> None:
     """Initialise le backend identité du mode ``storage_type``.
 
@@ -718,7 +757,11 @@ def login_router(
 
             strategy = _session_strategy(lifetime_seconds=lifetime)
             token = await strategy.write_token(
-                user, sid=uuid.uuid4().hex, reauth=reauth_context(next_url)
+                user,
+                sid=uuid.uuid4().hex,
+                reauth=reauth_context(next_url),
+                acr=URN_LOA1,
+                amr=("pwd",),
             )
             login_response = await _SessionCookieTransport(
                 cookie_max_age=lifetime
@@ -889,7 +932,11 @@ def signup_router(
 
         strategy = _session_strategy(lifetime_seconds=lifetime)
         token = await strategy.write_token(
-            user, sid=uuid.uuid4().hex, reauth=reauth_context(next_url)
+            user,
+            sid=uuid.uuid4().hex,
+            reauth=reauth_context(next_url),
+            acr=URN_LOA1,
+            amr=("pwd",),
         )
         transport = _SessionCookieTransport(cookie_max_age=lifetime)
         login_response = await transport.get_login_response(token)
@@ -898,5 +945,412 @@ def signup_router(
         if cookie:
             redirect.headers["set-cookie"] = cookie
         return redirect
+
+    return router
+
+
+# ── authentification forte (MFA, issue #286) ─────────────────────────────────
+
+# Message d'erreur inline quand un code soumis est refusé (TOTP ou secours) :
+# littéral unique partagé par enrollment, vérification et régénération.
+_MFA_INVALID_CODE = "code invalide"
+
+
+def _mfa_cancel_url(next_url: str) -> str:
+    """Lien d'annulation : retour à ``next`` avec le marqueur ``mfa=cancelled``.
+
+    Marqueur OP ignoré comme inconnu par la validation de la demande
+    (motif ``register=`` du ``prompt=create``) : ``/authorize`` en fera
+    le commentaire d'annulation au transport résolu (étape step-up,
+    issue #373).
+    """
+    separator = "&" if "?" in next_url else "?"
+    return f"{next_url}{separator}mfa=cancelled"
+
+
+def _mfa_login_redirect(next_url: str) -> RedirectResponse:
+    """Conduit au formulaire de connexion avec retour ``/mfa`` reconduit.
+
+    ``next`` de la page MFA est ré-encodé dans le ``next`` de ``/login``
+    pour survivre à l'aller-retour (jamais de page MFA hors session).
+    """
+    target = f"/mfa?next={quote(next_url, safe='')}"
+    return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
+
+
+def _mfa_error_redirect(next_url: str, message: str) -> RedirectResponse:
+    """Retour sur ``/mfa`` avec un message (erreur inline, motif ``/login``)."""
+    return RedirectResponse(
+        f"/mfa?next={quote(next_url, safe='')}&error={quote(message)}",
+        status_code=302,
+    )
+
+
+def _mfa_issuer_label(issuer: str) -> str:
+    """Libellé ``issuer`` de l'URI otpauth (hôte de l'issuer, sinon la valeur brute)."""
+    return urlsplit(issuer).netloc or issuer
+
+
+def _mfa_qr_data_uri(uri: str) -> str:
+    """Rend le QR code de l'URI otpauth en data URI SVG (import paresseux).
+
+    ``qrcode`` n'est chargé que lors d'un affichage d'enrollment — le
+    démarrage du serveur reste indépendant de la bibliothèque (et le SVG
+    évite la dépendance ``pillow``).
+    """
+    import qrcode  # type: ignore[import-untyped]
+    from qrcode.image.svg import SvgPathImage  # type: ignore[import-untyped]
+
+    qr_code = qrcode.QRCode(image_factory=SvgPathImage)
+    qr_code.add_data(uri)
+    qr_code.make(fit=True)
+    svg = qr_code.make_image().to_string()
+    return "data:image/svg+xml;base64," + base64.b64encode(svg).decode("ascii")
+
+
+def _mfa_codes_response(
+    codes: Sequence[str], next_url: str, *, renderer: Renderer | None = None
+) -> HTMLResponse:
+    """Page unique des codes de secours (affichée une seule fois, sans cache)."""
+    rendered = renderer if renderer is not None else default_renderer()
+    response = HTMLResponse(
+        rendered.render(
+            "mfa_codes.html",
+            {
+                "title_label": "codes de secours",
+                "codes": "\n".join(codes),
+                "continue_url": html.escape(next_url or "/", quote=True),
+            },
+        )
+    )
+    response.headers["cache-control"] = "no-store"
+    return response
+
+
+def _consume_mfa_code(credential: MfaCredential, secret: str, code: str) -> bool:
+    """Tente la consommation d'un code saisi sur ``credential`` (muté en place).
+
+    TOTP d'abord (le pas consommé interdit tout rejeu, ``last_totp_step``),
+    code de secours ensuite (l'empreinte correspondante est retirée). Le
+    credential n'est persisté qu'après succès par l'appelant.
+    """
+    step = verify_totp(secret, code, last_step=credential.last_totp_step)
+    if step is not None:
+        credential.last_totp_step = step
+        return True
+    matched = match_backup_code(code, credential.backup_code_hashes)
+    if matched is None:
+        return False
+    credential.backup_code_hashes = tuple(
+        item for item in credential.backup_code_hashes if item != matched
+    )
+    return True
+
+
+class _MfaFlow:
+    """Logique des pages ``/mfa`` : enrollment, vérification, codes (issue #286).
+
+    Extrait du routeur pour que chaque méthode reste sous le seuil de
+    complexité cognitive (règle S3776 du dépôt) et se teste hors FastAPI.
+    """
+
+    def __init__(
+        self,
+        mfa_repository: MfaRepository,
+        secret_cipher: SecretCipher,
+        *,
+        factors: Sequence[str],
+        issuer_label: str,
+        renderer: Renderer | None = None,
+    ) -> None:
+        """Réunit le store MFA, le chiffreur de secrets et la politique de facteurs."""
+        self._mfa_repository = mfa_repository
+        self._secret_cipher = secret_cipher
+        self._factors = tuple(factors)
+        self._issuer_label = issuer_label
+        self._rendered = renderer if renderer is not None else default_renderer()
+
+    async def render(self, *, user_id: str, email: str, next_url: str, error: str) -> HTMLResponse:
+        """Rend la page adaptée : vérification, enrollment ou indisponibilité."""
+        credential = await self._mfa_repository.get(user_id)
+        if credential is not None and credential.activated:
+            return HTMLResponse(
+                self._rendered.render(
+                    "mfa_verify.html",
+                    {
+                        "title_label": "vérification",
+                        "error": _error_block(error),
+                        "next": html.escape(next_url, quote=True),
+                        "remaining": len(credential.backup_code_hashes),
+                        "cancel_url": html.escape(_mfa_cancel_url(next_url), quote=True),
+                    },
+                )
+            )
+        if "totp" not in self._factors:
+            return HTMLResponse(
+                self._rendered.render(
+                    "mfa_unavailable.html",
+                    {
+                        "title_label": "authentification forte indisponible",
+                        "cancel_url": html.escape(_mfa_cancel_url(next_url), quote=True),
+                    },
+                )
+            )
+        return await self._render_enrollment(
+            credential, user_id=user_id, email=email, next_url=next_url, error=error
+        )
+
+    async def submit(
+        self, *, action: str, user_id: str, code: str, next_url: str, throttle_key: str
+    ) -> tuple[HTMLResponse | RedirectResponse, bool]:
+        """Exécute l'action POST ``enroll`` / ``verify`` / ``regenerate``.
+
+        Toute action manipulant un code passe d'abord par le verrou du
+        throttle (anti force brute sur les 6 chiffres) ; les échecs
+        incrémentent le compteur, les succès le remettent à zéro.
+
+        Le second élément du couple vaut ``True`` quand un code a été
+        **validé** dans cet appel (enrollment confirmé, vérification ou
+        régénération) : le routeur réécrit alors la session au niveau
+        ``loa2`` (step-up, issue #373).
+        """
+        if action not in ("enroll", "verify", "regenerate"):
+            return _mfa_error_redirect(next_url, "action inconnue"), False
+        if await _login_throttle.locked(throttle_key):
+            return (
+                _mfa_error_redirect(
+                    next_url, "trop de tentatives : vérification temporairement bloquée"
+                ),
+                False,
+            )
+        if action == "enroll":
+            return await self._enroll(user_id, code, next_url, throttle_key)
+        if action == "verify":
+            return await self._verify(user_id, code, next_url, throttle_key)
+        return await self._regenerate(user_id, code, next_url, throttle_key)
+
+    async def _render_enrollment(
+        self,
+        credential: MfaCredential | None,
+        *,
+        user_id: str,
+        email: str,
+        next_url: str,
+        error: str,
+    ) -> HTMLResponse:
+        """Affiche le QR otpauth : secret en attente créé (ou réutilisé) au besoin."""
+        if credential is None:
+            credential = MfaCredential(user_id=user_id)
+        if not credential.pending_secret_ciphertext:
+            credential.pending_secret_ciphertext = await self._secret_cipher.encrypt(
+                generate_totp_secret()
+            )
+            await self._mfa_repository.save(credential)
+        pending = await self._secret_cipher.decrypt(credential.pending_secret_ciphertext)
+        uri = build_otpauth_uri(pending, account=email, issuer=self._issuer_label)
+        return HTMLResponse(
+            self._rendered.render(
+                "mfa_enroll.html",
+                {
+                    "title_label": "authentification forte",
+                    "error": _error_block(error),
+                    "next": html.escape(next_url, quote=True),
+                    "qr": _mfa_qr_data_uri(uri),
+                    "secret": pending,
+                    "cancel_url": html.escape(_mfa_cancel_url(next_url), quote=True),
+                },
+            )
+        )
+
+    async def _enroll(
+        self, user_id: str, code: str, next_url: str, throttle_key: str
+    ) -> tuple[HTMLResponse | RedirectResponse, bool]:
+        """Confirme l'enrollment (premier code TOTP) puis émet les codes de secours."""
+        credential = await self._mfa_repository.get(user_id)
+        if credential is None or not credential.pending_secret_ciphertext:
+            return _mfa_error_redirect(next_url, "enrollment non démarré"), False
+        if credential.activated:
+            # Rejeu du formulaire après confirmation : retour à la vérification.
+            return (
+                RedirectResponse(f"/mfa?next={quote(next_url, safe='')}", status_code=302),
+                False,
+            )
+        pending = await self._secret_cipher.decrypt(credential.pending_secret_ciphertext)
+        step = verify_totp(pending, code, last_step=credential.last_totp_step)
+        if step is None:
+            failure = await self._code_failure(next_url, throttle_key, _MFA_INVALID_CODE)
+            return failure, False
+        # L'enrollment ne consomme pas le pas : la confirmation prouve la
+        # maîtrise du secret ; l'anti-rejeu s'établit à la première
+        # vérification (une même valeur reste utilisable de bout en bout).
+        credential.totp_secret_ciphertext = credential.pending_secret_ciphertext
+        credential.pending_secret_ciphertext = ""
+        codes = generate_backup_codes()
+        credential.backup_code_hashes = tuple(hash_backup_code(item) for item in codes)
+        await self._mfa_repository.save(credential)
+        return _mfa_codes_response(codes, next_url, renderer=self._rendered), True
+
+    async def _verify(
+        self, user_id: str, code: str, next_url: str, throttle_key: str
+    ) -> tuple[RedirectResponse, bool]:
+        """Vérifie un code (TOTP ou secours) : succès = retour à ``next``."""
+        credential = await self._mfa_repository.get(user_id)
+        if credential is None or not credential.activated:
+            return (
+                _mfa_error_redirect(next_url, "authentification forte non configurée"),
+                False,
+            )
+        secret = await self._secret_cipher.decrypt(credential.totp_secret_ciphertext)
+        if not _consume_mfa_code(credential, secret, code):
+            failure = await self._code_failure(next_url, throttle_key, _MFA_INVALID_CODE)
+            return failure, False
+        await self._mfa_repository.save(credential)
+        await _login_throttle.reset(throttle_key)
+        return RedirectResponse(next_url or "/", status_code=302), True
+
+    async def _regenerate(
+        self, user_id: str, code: str, next_url: str, throttle_key: str
+    ) -> tuple[HTMLResponse | RedirectResponse, bool]:
+        """Remplace les codes de secours après preuve d'un code valide (TOTP/secours)."""
+        credential = await self._mfa_repository.get(user_id)
+        if credential is None or not credential.activated:
+            return (
+                _mfa_error_redirect(next_url, "authentification forte non configurée"),
+                False,
+            )
+        secret = await self._secret_cipher.decrypt(credential.totp_secret_ciphertext)
+        if not _consume_mfa_code(credential, secret, code):
+            failure = await self._code_failure(next_url, throttle_key, _MFA_INVALID_CODE)
+            return failure, False
+        codes = generate_backup_codes()
+        credential.backup_code_hashes = tuple(hash_backup_code(item) for item in codes)
+        await self._mfa_repository.save(credential)
+        await _login_throttle.reset(throttle_key)
+        return _mfa_codes_response(codes, next_url, renderer=self._rendered), True
+
+    async def _code_failure(
+        self, next_url: str, throttle_key: str, message: str
+    ) -> RedirectResponse:
+        """Enregistre l'échec au throttle (anti force brute) et renvoie l'erreur inline."""
+        if await _login_throttle.record_failure(throttle_key):
+            return _mfa_error_redirect(
+                next_url, "trop de tentatives : vérification temporairement bloquée"
+            )
+        return _mfa_error_redirect(next_url, message)
+
+
+async def _upgrade_mfa_session(
+    request: Request,
+    response: Response,
+    user: User,
+    next_url: str,
+    resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None,
+) -> None:
+    """Réécrit le cookie de session au niveau ``loa2`` après preuve d'un code.
+
+    La preuve MFA élève le niveau de session (step-up, issue #373) : le
+    jeton est resigné avec ``acr=urn:openid:eap:loa2`` et ``amr`` enrichi
+    (``otp``), en conservant ``sid`` et l'empreinte ``reauth`` — sinon
+    ``prompt=login`` bouclerait après l'étape. ``iat`` est rafraîchi : la
+    preuve MFA est postérieure à la connexion et ``auth_time`` reflète la
+    dernière authentification. La durée du cookie suit la même règle que
+    ``/login`` (client du ``next``, sinon défaut serveur).
+    """
+    lifetime = await _resolve_cookie_lifetime(
+        _client_id_from_next(next_url),
+        next_url,
+        resolve_session_lifetime,
+        _cookie_lifetime_seconds,
+    )
+    strategy = _session_strategy(lifetime_seconds=lifetime)
+    token = await strategy.write_token(
+        user,
+        sid=await session_sid(request),
+        reauth=await session_reauth(request),
+        acr=URN_LOA2,
+        amr=("pwd", "otp"),
+    )
+    login_response = await _SessionCookieTransport(cookie_max_age=lifetime).get_login_response(
+        token
+    )
+    cookie = login_response.headers.get("set-cookie")
+    if cookie:
+        response.headers["set-cookie"] = cookie
+
+
+def mfa_router(
+    mfa_repository: MfaRepository,
+    *,
+    secret_cipher: SecretCipher,
+    factors: Sequence[str],
+    issuer: str,
+    resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None,
+    renderer: Renderer | None = None,
+) -> APIRouter:
+    """Construit le routeur ``/mfa`` (authentification forte, issue #286).
+
+    ``GET /mfa`` affiche l'enrollment (QR otpauth + confirmation par le
+    premier code) au premier passage, la page de vérification une fois le
+    facteur actif, ou l'indisponibilité si ``factors`` n'admet aucun
+    mécanisme. ``POST /mfa`` exécute ``enroll`` / ``verify`` /
+    ``regenerate`` (throttle anti force brute sur les codes) ; le lien
+    d'annulation part avec le marqueur ``mfa=cancelled``. Sans session,
+    tout renvoie par ``/login`` avec ``next`` reconduit. Une action
+    validant un code réécrit la session au niveau ``loa2`` (step-up,
+    issue #373), ``resolve_session_lifetime`` appliquant la durée de
+    cookie du client du ``next`` (motif ``login_router``). ``renderer``
+    rend les pages via les gabarits (marque blanche, issue #368) ; défaut :
+    ``default_renderer()``.
+
+    Montée par la composition root seulement si ``Settings.mfa_enabled``
+    (motif ``federation_enabled``) ; ``issuer`` fournit le libellé de
+    l'URI otpauth (hôte de l'issuer).
+    """
+    router = APIRouter(tags=["identity"])
+    flow = _MfaFlow(
+        mfa_repository,
+        secret_cipher,
+        factors=factors,
+        issuer_label=_mfa_issuer_label(issuer),
+        renderer=renderer,
+    )
+
+    @router.get("/mfa", response_class=HTMLResponse)
+    async def mfa_page(
+        user: CurrentUserOptional,
+        next_url: Annotated[str, Query(alias="next")] = "/",
+        error: Annotated[str, Query()] = "",
+    ) -> Response:
+        """Affiche la page MFA adaptée (sans session : retour par ``/login``)."""
+        next_url = _safe_next(next_url)
+        if user is None:
+            return _mfa_login_redirect(next_url)
+        return await flow.render(
+            user_id=str(user.id), email=user.email, next_url=next_url, error=error
+        )
+
+    @router.post("/mfa")
+    async def mfa_submit(
+        request: Request,
+        user: CurrentUserOptional,
+        action: Annotated[str, Form()],
+        code: Annotated[str, Form()] = "",
+        next_url: Annotated[str, Form(alias="next")] = "/",
+    ) -> Response:
+        """Exécute l'action demandée (sans session : retour par ``/login``)."""
+        next_url = _safe_next(next_url)
+        if user is None:
+            return _mfa_login_redirect(next_url)
+        throttle_key = f"{_login_client_key(request)}|mfa:{user.id}"
+        response, proven = await flow.submit(
+            action=action,
+            user_id=str(user.id),
+            code=code,
+            next_url=next_url,
+            throttle_key=throttle_key,
+        )
+        if proven:
+            await _upgrade_mfa_session(request, response, user, next_url, resolve_session_lifetime)
+        return response
 
     return router

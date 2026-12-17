@@ -32,6 +32,16 @@
 #                    en clair) — facultatif pour un client "public" ; un client
 #                    confidentiel sans redirect_uris est adapté au flow
 #                    machine à machine (client_credentials)
+# - pkce_required  : exiger le PKCE (`code_challenge`) pour ce client public
+#                    (RFC 7636 §4.4) — défaut `true` (réglage global
+#                    `pkce_required_for_public_clients`) ; `false` déroge au
+#                    défaut strict : sans challenge, /authorize refuse en
+#                    `invalid_request` et /token refuse l'échange en
+#                    `invalid_grant` (sans effet sur un client confidentiel)
+# - require_mfa    : imposer l'authentification forte (étape /mfa) à chaque
+#                    demande d'autorisation de ce client, indépendamment de
+#                    `acr_values` — défaut `false` ; sans effet si le réglage
+#                    global `mfa_enabled` est éteint (issue #373)
 # Authentification TLS mutuelle (RFC 8705) :
 # - tls_client_certificate_hash : empreinte SHA-256 (base64url) du
 #                    certificat client exigé pour s'authentifier (méthode

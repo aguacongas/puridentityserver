@@ -69,6 +69,19 @@ def _optional_int(raw: dict[str, object], key: str) -> int | None:
     return int(str(value)) if value is not None else None
 
 
+def _optional_bool(raw: dict[str, object], key: str, default: bool) -> bool:
+    """Lit un booléen facultatif de la configuration d'un client seed.
+
+    La clé absente vaut ``default`` ; une valeur non booléenne lève
+    ``ValueError`` au démarrage (détection précoce d'une faute de
+    frappe), à l'image de :func:`_parse_grant_types`.
+    """
+    value = raw.get(key, default)
+    if not isinstance(value, bool):
+        raise ValueError(f"{key} doit être un booléen")
+    return value
+
+
 def _fapi_profile_flags(raw: dict[str, object]) -> tuple[bool, bool]:
     """Résout les drapeaux de profil FAPI1 / FAPI2, mutuellement exclusifs."""
     fapi = bool(raw.get("fapi_enabled"))
@@ -107,8 +120,13 @@ def _resolve_secret(value: str) -> str:
     return os.environ.get(match.group(1), "")
 
 
-def _parse_client(raw: dict[str, object]) -> Client:
-    """Convertit un dictionnaire de configuration en Client domaine."""
+def _parse_client(raw: dict[str, object], pkce_required_default: bool = True) -> Client:
+    """Convertit un dictionnaire de configuration en Client domaine.
+
+    ``pkce_required_default`` (issue #349) porte le réglage global
+    ``pkce_required_for_public_clients`` : il ne sert que de valeur
+    replie pour la clé ``pkce_required`` absente du seed.
+    """
     client_id = str(raw["client_id"])
     secret = _resolve_secret(str(raw.get("client_secret", "")))
     redirect_raw = raw.get("redirect_uris", ())
@@ -184,9 +202,11 @@ def _parse_client(raw: dict[str, object]) -> Client:
         password_policy=_parse_password_policy_patch(raw.get("password_policy")),
         sse_transmitter=parse_sse_transmitter(raw.get("sse_transmitter")),
         par_required=bool(raw.get("par_required")),
+        pkce_required=_optional_bool(raw, "pkce_required", pkce_required_default),
         fapi_enabled=fapi_enabled,
         fapi2_enabled=fapi2_enabled,
         require_consent=bool(raw.get("require_consent")),
+        require_mfa=bool(raw.get("require_mfa")),
         require_dpop=bool(raw.get("require_dpop")),
         subject_type=subject_type,
         sector_identifier_uri=sector_identifier_uri,
@@ -427,6 +447,15 @@ class Settings(BaseSettings):
     access_token_ttl_seconds: int = 3600
     refresh_token_ttl_seconds: int = 2592000
 
+    # PKCE exigé pour les clients publics (RFC 7636 §4.4, issue #349) :
+    # `/authorize` refuse un code flow sans `code_challenge` en
+    # `invalid_request` et `/token` refuse l'échange d'un tel code en
+    # `invalid_grant`. Un seed de `clients_seed` déroge par client avec
+    # la clé `pkce_required = false`. Les seeds suivent ce réglage à
+    # chaque démarrage ; les clients créés dynamiquement (RFC 7591) ou
+    # via l'API admin gardent la valeur posée à leur création.
+    pkce_required_for_public_clients: bool = True
+
     # Device Authorization Grant (RFC 8628) — durée de vie du device code
     # (fenêtre pendant laquelle l'utilisateur peut autoriser l'appareil) et
     # intervalle minimal conseillé entre deux polls du client sur /token.
@@ -458,6 +487,18 @@ class Settings(BaseSettings):
     # et peut resoudre la chaine de confiance d'un RP federe. Desactive par
     # defaut : sans lui, aucune route de federation n'est montee.
     federation_enabled: bool = False
+    # `mfa_enabled` active l'authentification forte (MFA, issue #286) :
+    # les routes `/mfa` (enrollment TOTP RFC 6238 + codes de secours,
+    # vérification) sont montées et le store MFA est ouvert. Désactivé par
+    # défaut : sans lui, aucune route MFA n'est montée et aucune table
+    # n'est créée — comportement inchangé. L'exigence du second facteur au
+    # login et la publication de `loa2` arrivent avec l'étape step-up
+    # (issue #373).
+    mfa_enabled: bool = False
+    # Facteurs d'authentification forte autorisés (enrollment + vérification).
+    # `totp` = TOTP RFC 6238 ; liste vide ou facteur inconnu : la page /mfa
+    # refuse l'enrollment (aucun mécanisme disponible), sans erreur serveur.
+    mfa_factors: Annotated[tuple[str, ...], NoDecode] = ("totp",)
 
     # ACR valeurs atteignables par l'OP (OIDC Discovery 1.0 §2). Default :
     # niveau password + le premier niveau EAP atteignable (EAP ACR Values
@@ -1152,7 +1193,9 @@ class Settings(BaseSettings):
         secteur déductible, ou seed de dérivation ``subject_pairwise_seed``
         absent — la configuration doit être corrigée avant tout service.
         """
-        clients = tuple(_parse_client(raw) for raw in self.clients_seed)
+        clients = tuple(
+            _parse_client(raw, self.pkce_required_for_public_clients) for raw in self.clients_seed
+        )
         for client in clients:
             _validate_client_subject(client)
             if client.subject_type is not SubjectType.PUBLIC and not self.subject_pairwise_seed:

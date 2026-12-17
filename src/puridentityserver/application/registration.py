@@ -184,6 +184,10 @@ class RegistrationConfig:
     dcr_allow_full_grants: bool = False
     subject_seed: str = ""
     client_attestation_enabled: bool = False
+    #: PKCE exigé pour les clients publics (RFC 7636 §4.4, issue #349) :
+    #: valeur figée à la création, RFC 7591 n'exposant pas de champ
+    #: ``pkce_required`` ; l'update RFC 7592 conserve la valeur courante.
+    pkce_required_for_public_clients: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +208,7 @@ class RegistrationMetadata:
     grant_types: frozenset[str] = frozenset({"authorization_code"})
     par_required: bool = False
     require_consent: bool = False
+    require_mfa: bool = False
     id_token_signed_response_alg: str = ""
     userinfo_signed_response_alg: str = ""
     id_token_encrypted_response_alg: str = ""
@@ -289,6 +294,7 @@ class ClientRegistration:
     registration_client_uri: str = ""
     require_pushed_authorization_requests: bool = False
     require_consent: bool = False
+    require_mfa: bool = False
     id_token_signed_response_alg: str = ""
     userinfo_signed_response_alg: str = ""
     id_token_encrypted_response_alg: str = ""
@@ -394,7 +400,9 @@ class RegistrationUseCase:
             tls_client_auth_subject_dn=metadata.tls_client_auth_subject_dn,
             tls_client_certificate_hash=metadata.tls_client_certificate_hash,
             par_required=metadata.par_required,
+            pkce_required=self._config.pkce_required_for_public_clients,
             require_consent=metadata.require_consent,
+            require_mfa=metadata.require_mfa,
             require_dpop=metadata.dpop_bound_access_tokens,
             tls_client_certificate_bound_access_tokens=(
                 metadata.tls_client_certificate_bound_access_tokens
@@ -492,7 +500,9 @@ class RegistrationUseCase:
             device_code_interval_seconds=client.device_code_interval_seconds,
             binding_message_max_length=client.binding_message_max_length,
             par_required=metadata.par_required,
+            pkce_required=client.pkce_required,
             require_consent=metadata.require_consent,
+            require_mfa=metadata.require_mfa,
             require_dpop=metadata.dpop_bound_access_tokens,
             tls_client_certificate_bound_access_tokens=(
                 metadata.tls_client_certificate_bound_access_tokens
@@ -980,6 +990,7 @@ class RegistrationUseCase:
             registration_client_uri=f"{self._base_url()}/register/{client.client_id}",
             require_pushed_authorization_requests=client.par_required,
             require_consent=client.require_consent,
+            require_mfa=client.require_mfa,
             dpop_bound_access_tokens=client.require_dpop,
             tls_client_certificate_bound_access_tokens=(
                 client.tls_client_certificate_bound_access_tokens
@@ -1065,6 +1076,7 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
         requested_secret,
         par_required,
         require_consent,
+        require_mfa,
         jwks_uri,
         jwks,
         tls_subject_dn,
@@ -1107,6 +1119,7 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
         requested_secret=requested_secret,
         par_required=par_required,
         require_consent=require_consent,
+        require_mfa=require_mfa,
         id_token_signed_response_alg=id_token_signing_alg,
         userinfo_signed_response_alg=userinfo_signing_alg,
         id_token_encrypted_response_alg=id_token_encryption_alg,
@@ -1142,6 +1155,7 @@ def _parse_metadata_extras(
         frozenset[Scope],
         str,
         str | None,
+        bool,
         bool,
         bool,
         str,
@@ -1191,6 +1205,7 @@ def _parse_metadata_extras(
         ("requested_secret", lambda raw, _known: _parse_requested_secret(raw)),
         ("par_required", lambda raw, _known: _parse_par_required(raw)),
         ("require_consent", lambda raw, _known: _parse_require_consent(raw)),
+        ("require_mfa", lambda raw, _known: _parse_require_mfa(raw)),
         ("jwks_uri", lambda raw, _known: _parse_jwks_uri(raw)),
         ("jwks", lambda raw, _known: _parse_jwks(raw)),
         ("tls_subject_dn", lambda raw, _known: _parse_tls_subject_dn(raw)),
@@ -1253,6 +1268,7 @@ def _assemble_extras(
     str | None,
     bool,
     bool,
+    bool,
     str,
     str,
     str,
@@ -1277,6 +1293,7 @@ def _assemble_extras(
         cast(str | None, results["requested_secret"]),
         cast(bool, results["par_required"]),
         cast(bool, results["require_consent"]),
+        cast(bool, results["require_mfa"]),
         cast(str, results["jwks_uri"]),
         cast(str, results["jwks"]),
         cast(str, results["tls_subject_dn"]),
@@ -1644,6 +1661,16 @@ def _parse_require_consent(raw: dict[str, object]) -> bool | RegistrationError:
     connecté avant d'émettre le moindre code ou jeton.
     """
     return _parse_bool_flag(raw, "require_consent", default=False)
+
+
+def _parse_require_mfa(raw: dict[str, object]) -> bool | RegistrationError:
+    """Lit ``require_mfa`` (authentification forte, issue #373, par défaut false).
+
+    Drapeau d'extension PurIdentityServer : impose le second facteur à ce
+    client (étape ``/mfa`` avant émission). Sans effet tant que
+    ``Settings.mfa_enabled`` est éteint (interrupteur maître).
+    """
+    return _parse_bool_flag(raw, "require_mfa", default=False)
 
 
 def _parse_dpop_bound(raw: dict[str, object]) -> bool | RegistrationError:
