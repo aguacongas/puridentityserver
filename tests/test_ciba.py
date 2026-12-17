@@ -38,6 +38,7 @@ from puridentityserver.application.token import (
 )
 from puridentityserver.domain.authorization import (
     CIBA_GRANT_TYPE,
+    URN_LOA1,
     BackchannelAuthenticationRequest,
     BackchannelAuthenticationStatus,
     Client,
@@ -393,6 +394,30 @@ class TestBackchannelAuthorizeUseCase:
             uc.execute(_params(login_hint=_USER_EMAIL, client_notification_token="notify-token"))
         )
         assert isinstance(result, AuthenticationAck)
+
+    def test_bare_request_applies_client_default_acr_values(self) -> None:
+        """Demande CIBA sans ``acr_values`` : le défaut du client fait foi (issue #374)."""
+        uc, requests, *_ = _make_usecase(replace(_CIBA_CLIENT, default_acr_values=(URN_LOA1,)))
+
+        result = run(uc.execute(_params(login_hint=_USER_EMAIL)))
+
+        assert isinstance(result, AuthenticationAck)
+        stored = run(requests.find_by_auth_req_id_hash(token_hash(result.auth_req_id)))
+        assert stored is not None
+        assert stored.acr == URN_LOA1
+
+    def test_explicit_acr_values_override_client_default(self) -> None:
+        """La ``acr_values`` explicite prime sur le défaut client (issue #374)."""
+        uc, requests, *_ = _make_usecase(replace(_CIBA_CLIENT, default_acr_values=(URN_LOA1,)))
+
+        result = run(
+            uc.execute(_params(login_hint=_USER_EMAIL, acr_values="puridentityserver:pwd"))
+        )
+
+        assert isinstance(result, AuthenticationAck)
+        stored = run(requests.find_by_auth_req_id_hash(token_hash(result.auth_req_id)))
+        assert stored is not None
+        assert stored.acr == "puridentityserver:pwd"
 
     def test_rejects_missing_scope(self) -> None:
         uc, *_ = _make_usecase()

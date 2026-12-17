@@ -154,6 +154,7 @@ def _registration_json(result: ClientRegistration) -> str:
         ),
         ("require_consent", result.require_consent),
         ("require_mfa", result.require_mfa),
+        ("default_acr_values", result.default_acr_values),
         (
             "tls_client_certificate_bound_access_tokens",
             result.tls_client_certificate_bound_access_tokens,
