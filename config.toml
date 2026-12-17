@@ -38,6 +38,10 @@
 #                    défaut strict : sans challenge, /authorize refuse en
 #                    `invalid_request` et /token refuse l'échange en
 #                    `invalid_grant` (sans effet sur un client confidentiel)
+# - require_mfa    : imposer l'authentification forte (étape /mfa) à chaque
+#                    demande d'autorisation de ce client, indépendamment de
+#                    `acr_values` — défaut `false` ; sans effet si le réglage
+#                    global `mfa_enabled` est éteint (issue #373)
 # Authentification TLS mutuelle (RFC 8705) :
 # - tls_client_certificate_hash : empreinte SHA-256 (base64url) du
 #                    certificat client exigé pour s'authentifier (méthode
