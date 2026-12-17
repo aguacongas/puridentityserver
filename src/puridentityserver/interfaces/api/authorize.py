@@ -744,7 +744,13 @@ async def _with_default_acr(
     client = await client_repository.find_by_id(auth_request.client_id)
     if client is None or not client.default_acr_values:
         return auth_request
-    return replace(auth_request, acr_values=" ".join(client.default_acr_values))
+    # Variable typée explicitement : ``dataclasses.replace`` est générique
+    # sur le type du dataclass pour mypy, mais Sonar y voit son ``bound``
+    # (``DataclassInstance``) et refuse le retour direct (S5886).
+    effective: AuthorizeRequest = replace(
+        auth_request, acr_values=" ".join(client.default_acr_values)
+    )
+    return effective
 
 
 async def _with_authenticated_subject(
