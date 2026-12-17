@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import time
 from dataclasses import dataclass, replace
-from typing import Annotated, Protocol
+from typing import Annotated, Protocol, cast
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -744,13 +744,15 @@ async def _with_default_acr(
     client = await client_repository.find_by_id(auth_request.client_id)
     if client is None or not client.default_acr_values:
         return auth_request
-    # Variable typée explicitement : ``dataclasses.replace`` est générique
-    # sur le type du dataclass pour mypy, mais Sonar y voit son ``bound``
-    # (``DataclassInstance``) et refuse le retour direct (S5886).
-    effective: AuthorizeRequest = replace(
-        auth_request, acr_values=" ".join(client.default_acr_values)
+    # ``cast`` + ignore mypy localisé : typeshed rend ``replace`` générique
+    # sur le dataclass (mypy y voit déjà ``AuthorizeRequest`` d'où l'ignore),
+    # mais Sonar résout le ``bound`` ``DataclassInstance`` et refuse le
+    # retour (S5886) comme l'affectation (S5890) — le cast est nécessaire
+    # pour satisfaire les deux analyseurs.
+    return cast(  # type: ignore[redundant-cast]
+        AuthorizeRequest,
+        replace(auth_request, acr_values=" ".join(client.default_acr_values)),
     )
-    return effective
 
 
 async def _with_authenticated_subject(
