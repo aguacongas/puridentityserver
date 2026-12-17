@@ -215,7 +215,13 @@ class Client:
     refusée ``invalid_request`` et l'échange du code au token endpoint
     est refusé ``invalid_grant``. Défaut strict ``true`` ; le seed d'un
     client peut le poser à ``false`` pour déroger au réglage global
-    ``pkce_required_for_public_clients``. ``federated`` (OpenID Federation
+    ``pkce_required_for_public_clients``. ``default_acr_values`` (OIDC
+    Registration 1.0 §2.1, issue #374) porte les valeurs ACR par défaut
+    du client, dans l'ordre de préférence : une demande d'autorisation
+    **sans** ``acr_values`` les prend pour niveau demandé (et donc pour
+    cible step-up), une demande explicite prime toujours. Les valeurs
+    hors ``acr_values_supported`` publiés suivent le traitement commun :
+    aucun ``acr`` inventé (non-régression). ``federated`` (OpenID Federation
     1.1 §12.1) marque un client dérivé d'une fédération par
     ``derive_client`` : jamais persisté, il est résolu à la demande et son
     request object est soumis aux exigences du profil fédéré — ``exp`` et
@@ -336,6 +342,11 @@ class Client:
     #: MFA imposé à ce client (issue #373) : cf. docstring. Sans effet
     #: tant que ``Settings.mfa_enabled`` est éteint.
     require_mfa: bool = False
+    #: Valeurs ACR par défaut du client (OIDC Registration 1.0 §2.1,
+    #: issue #374), dans l'ordre de préférence — appliquées par
+    #: ``/authorize`` (et ``/bc-authorize``) quand la demande n'en porte
+    #: aucune. Tuple **ordonné** : l'ordre des candidats compte.
+    default_acr_values: tuple[str, ...] = ()
     #: PKCE exigé pour ce client (RFC 7636 §4.4, issue #349) : le seed
     #: peut le poser à ``false`` pour déroger au réglage global
     #: ``pkce_required_for_public_clients``.

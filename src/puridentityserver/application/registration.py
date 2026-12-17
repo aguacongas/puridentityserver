@@ -209,6 +209,9 @@ class RegistrationMetadata:
     par_required: bool = False
     require_consent: bool = False
     require_mfa: bool = False
+    #: Valeurs ACR par défaut (OIDC Registration 1.0 §2, issue #374),
+    #: ordre de préférence conservé ; ``()`` = aucun défaut.
+    default_acr_values: tuple[str, ...] = ()
     id_token_signed_response_alg: str = ""
     userinfo_signed_response_alg: str = ""
     id_token_encrypted_response_alg: str = ""
@@ -295,6 +298,9 @@ class ClientRegistration:
     require_pushed_authorization_requests: bool = False
     require_consent: bool = False
     require_mfa: bool = False
+    #: Valeurs ACR par défaut échoées (OIDC Registration 1.0 §2,
+    #: issue #374) ; liste vide = champ omis dans la réponse JSON.
+    default_acr_values: list[str] = field(default_factory=list)
     id_token_signed_response_alg: str = ""
     userinfo_signed_response_alg: str = ""
     id_token_encrypted_response_alg: str = ""
@@ -403,6 +409,7 @@ class RegistrationUseCase:
             pkce_required=self._config.pkce_required_for_public_clients,
             require_consent=metadata.require_consent,
             require_mfa=metadata.require_mfa,
+            default_acr_values=metadata.default_acr_values,
             require_dpop=metadata.dpop_bound_access_tokens,
             tls_client_certificate_bound_access_tokens=(
                 metadata.tls_client_certificate_bound_access_tokens
@@ -503,6 +510,7 @@ class RegistrationUseCase:
             pkce_required=client.pkce_required,
             require_consent=metadata.require_consent,
             require_mfa=metadata.require_mfa,
+            default_acr_values=metadata.default_acr_values,
             require_dpop=metadata.dpop_bound_access_tokens,
             tls_client_certificate_bound_access_tokens=(
                 metadata.tls_client_certificate_bound_access_tokens
@@ -991,6 +999,7 @@ class RegistrationUseCase:
             require_pushed_authorization_requests=client.par_required,
             require_consent=client.require_consent,
             require_mfa=client.require_mfa,
+            default_acr_values=list(client.default_acr_values),
             dpop_bound_access_tokens=client.require_dpop,
             tls_client_certificate_bound_access_tokens=(
                 client.tls_client_certificate_bound_access_tokens
@@ -1077,6 +1086,7 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
         par_required,
         require_consent,
         require_mfa,
+        default_acr_values,
         jwks_uri,
         jwks,
         tls_subject_dn,
@@ -1120,6 +1130,7 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
         par_required=par_required,
         require_consent=require_consent,
         require_mfa=require_mfa,
+        default_acr_values=default_acr_values,
         id_token_signed_response_alg=id_token_signing_alg,
         userinfo_signed_response_alg=userinfo_signing_alg,
         id_token_encrypted_response_alg=id_token_encryption_alg,
@@ -1158,6 +1169,7 @@ def _parse_metadata_extras(
         bool,
         bool,
         bool,
+        tuple[str, ...],
         str,
         str,
         str,
@@ -1206,6 +1218,7 @@ def _parse_metadata_extras(
         ("par_required", lambda raw, _known: _parse_par_required(raw)),
         ("require_consent", lambda raw, _known: _parse_require_consent(raw)),
         ("require_mfa", lambda raw, _known: _parse_require_mfa(raw)),
+        ("default_acr_values", lambda raw, _known: _parse_default_acr_values(raw)),
         ("jwks_uri", lambda raw, _known: _parse_jwks_uri(raw)),
         ("jwks", lambda raw, _known: _parse_jwks(raw)),
         ("tls_subject_dn", lambda raw, _known: _parse_tls_subject_dn(raw)),
@@ -1269,6 +1282,7 @@ def _assemble_extras(
     bool,
     bool,
     bool,
+    tuple[str, ...],
     str,
     str,
     str,
@@ -1294,6 +1308,7 @@ def _assemble_extras(
         cast(bool, results["par_required"]),
         cast(bool, results["require_consent"]),
         cast(bool, results["require_mfa"]),
+        cast(tuple[str, ...], results["default_acr_values"]),
         cast(str, results["jwks_uri"]),
         cast(str, results["jwks"]),
         cast(str, results["tls_subject_dn"]),
@@ -1671,6 +1686,27 @@ def _parse_require_mfa(raw: dict[str, object]) -> bool | RegistrationError:
     ``Settings.mfa_enabled`` est éteint (interrupteur maître).
     """
     return _parse_bool_flag(raw, "require_mfa", default=False)
+
+
+def _parse_default_acr_values(raw: dict[str, object]) -> tuple[str, ...] | RegistrationError:
+    """Lit ``default_acr_values`` (OIDC Registration 1.0 §2, issue #374).
+
+    ``Array of strings`` strict RFC : l'ordre de préférence déclaré est
+    conservé, une chaîne séparée par des espaces (ou tout autre type) est
+    refusée ``invalid_client_metadata``. Membre absent → tuple vide (le
+    seed, lui, admet aussi la forme chaîne, cf.
+    ``infrastructure.settings._parse_default_acr_values``).
+    """
+    value = raw.get("default_acr_values")
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        return RegistrationError(
+            "invalid_client_metadata",
+            "default_acr_values doit être un tableau de chaînes (OIDC Registration 1.0 §2)",
+            400,
+        )
+    return tuple(item.strip() for item in value if item.strip())
 
 
 def _parse_dpop_bound(raw: dict[str, object]) -> bool | RegistrationError:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Protocol
 from urllib.parse import quote, urlencode
 
@@ -231,6 +231,7 @@ def authorize_router(
         )
         if isinstance(auth_request, Response):
             return auth_request
+        auth_request = await _with_default_acr(auth_request, client_repository)
         pre = await _pre_execution_response(
             auth_request,
             request,
@@ -721,6 +722,29 @@ async def _pre_execution_response(
         mfa_marker=mfa_marker,
         mfa_enabled=mfa_enabled,
     )
+
+
+async def _with_default_acr(
+    auth_request: AuthorizeRequest, client_repository: ClientReader | None
+) -> AuthorizeRequest:
+    """Applique les ``default_acr_values`` du client à une demande nue (issue #374).
+
+    OIDC Dynamic Client Registration 1.0 §2 : les valeurs par défaut du
+    client (ordre de préférence) servent de niveau demandé — et donc de
+    cible step-up — quand la demande ne porte **aucun** ``acr_values`` ;
+    une demande explicite prime toujours. Le défaut est posé ici, avant
+    la gate : ``_unsupported_acr``, le step-up ``loa2``, l'émission du
+    claim ``acr`` et la conservation sur le code voient la valeur
+    effective (GET, POST, PAR et reprise de session compris). Une valeur
+    hors ``acr_values_supported`` publiés suit le traitement commun :
+    aucun ``acr`` inventé (non-régression).
+    """
+    if auth_request.acr_values or client_repository is None:
+        return auth_request
+    client = await client_repository.find_by_id(auth_request.client_id)
+    if client is None or not client.default_acr_values:
+        return auth_request
+    return replace(auth_request, acr_values=" ".join(client.default_acr_values))
 
 
 async def _with_authenticated_subject(

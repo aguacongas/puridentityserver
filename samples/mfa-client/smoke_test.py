@@ -40,7 +40,12 @@ Scénario :
 10. rejeu de la demande -> ``code`` -> échange ``/token`` ->
     ``id_token.acr = urn:openid:eap:loa2`` (jamais supérieur à la
     preuve obtenue) ;
-11. serveur par défaut (``mfa_enabled`` absent) -> ``GET /mfa`` **404**
+11. client seedé avec ``default_acr_values = [urn:openid:eap:loa2]``
+    (issue #374) : demande ``/authorize`` **sans** ``acr_values`` ->
+    ``302`` ``/mfa?next=…`` (le défaut du client vaut de cible
+    step-up) -> vérification -> rejeu -> ``id_token.acr =
+    urn:openid:eap:loa2`` ;
+12. serveur par défaut (``mfa_enabled`` absent) -> ``GET /mfa`` **404**
     et ``loa2`` absent de ``acr_values_supported`` (inchangé par
     défaut).
 
@@ -93,6 +98,20 @@ _STEP_UP_CLIENT: dict[str, object] = {
     "scopes": "openid profile",
     "grant_types": ["authorization_code"],
     "client_type": "confidential",
+}
+
+# Client ``default_acr_values`` (issue #374) : ses demandes nues
+# demandent ``loa2`` par défaut — cible step-up sans ``acr_values``.
+_DEFAULT_ACR_CLIENT_ID = "mfa-default-acr"
+_DEFAULT_ACR_CLIENT_SECRET = "default-acr-secret"
+_DEFAULT_ACR_CLIENT: dict[str, object] = {
+    "client_id": _DEFAULT_ACR_CLIENT_ID,
+    "client_secret": _DEFAULT_ACR_CLIENT_SECRET,
+    "redirect_uris": [_REDIRECT_URI],
+    "scopes": "openid profile",
+    "grant_types": ["authorization_code"],
+    "client_type": "confidential",
+    "default_acr_values": [_URN_LOA2],
 }
 
 _HTTP_TIMEOUT = 10
@@ -156,7 +175,7 @@ def _run_scenario() -> None:
         assert location.startswith("/login?next="), location
         nested = parse_qs(urlparse(location).query)["next"][0]
         assert nested.startswith("/mfa"), nested
-        print("  [1/11] GET /mfa sans session -> 302 vers /login (next reconduit) OK")
+        print("  [1/12] GET /mfa sans session -> 302 vers /login (next reconduit) OK")
 
         _login(http)
         page = http.get(f"{SERVER_URL}/mfa")
@@ -164,19 +183,19 @@ def _run_scenario() -> None:
         assert 'src="data:image/svg+xml;base64,' in page.text, page.text[:400]
         assert "mfa=cancelled" in page.text
         secret = _secret_of(page.text)
-        print("  [2/11] GET /mfa connecté -> page d'enrollment (QR SVG + clé) OK")
+        print("  [2/12] GET /mfa connecté -> page d'enrollment (QR SVG + clé) OK")
 
         enrolled = _post_mfa(http, "enroll", _current_code(secret))
         assert enrolled.status_code == 200, enrolled.text
         old_codes = _codes_of(enrolled.text)
         assert len(old_codes) == 10, old_codes
         assert "une seule" in enrolled.text
-        print("  [3/11] confirmation TOTP -> 10 codes de secours (affichés une fois) OK")
+        print("  [3/12] confirmation TOTP -> 10 codes de secours (affichés une fois) OK")
 
         verify_page = http.get(f"{SERVER_URL}/mfa")
         assert verify_page.status_code == 200, verify_page.text
         assert "10 codes de secours restants" in verify_page.text
-        print("  [4/11] GET /mfa -> page de vérification (facteur actif) OK")
+        print("  [4/12] GET /mfa -> page de vérification (facteur actif) OK")
 
         code = _current_code(secret)
         accepted = _post_mfa(http, "verify", code)
@@ -184,7 +203,7 @@ def _run_scenario() -> None:
         assert accepted.headers["location"] == "/", accepted.headers["location"]
         replay = _post_mfa(http, "verify", code)
         assert "code invalide" in _error_of(replay)
-        print("  [5/11] vérification TOTP -> retour OK, rejeu du même code refusé OK")
+        print("  [5/12] vérification TOTP -> retour OK, rejeu du même code refusé OK")
 
         first = _post_mfa(http, "verify", old_codes[0])
         assert first.status_code == 302, first.text
@@ -193,16 +212,51 @@ def _run_scenario() -> None:
         assert "code invalide" in _error_of(replayed)
         second = _post_mfa(http, "verify", old_codes[1])
         assert second.status_code == 302, second.text
-        print("  [6/11] code de secours -> usage unique (rejeu refusé, autres valides) OK")
+        print("  [6/12] code de secours -> usage unique (rejeu refusé, autres valides) OK")
 
         regenerated = _post_mfa(http, "regenerate", old_codes[2])
         assert regenerated.status_code == 200, regenerated.text
         new_codes = _codes_of(regenerated.text)
         assert len(new_codes) == 10, new_codes
         assert not set(new_codes) & set(old_codes), (new_codes, old_codes)
-        print("  [7/11] régénération des codes de secours -> nouvel ensemble disjoint OK")
+        print("  [7/12] régénération des codes de secours -> nouvel ensemble disjoint OK")
 
         _run_step_up_scenario(http, new_codes)
+        _run_default_acr_scenario(http, new_codes)
+
+
+def _authorize_params(client_id: str, **extra: str) -> dict[str, str]:
+    """Paramètres d'une demande ``/authorize`` valide (Authorization Code + PKCE)."""
+    params: dict[str, str] = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": _REDIRECT_URI,
+        "scope": "openid profile",
+        "state": "st-default",
+        "code_challenge": _s256_challenge(_VERIFIER),
+        "code_challenge_method": "S256",
+    }
+    params.update(extra)
+    return params
+
+
+def _exchange(
+    http: httpx.Client, code: str, client_id: str, client_secret: str
+) -> dict[str, object]:
+    """Échange un code contre les jetons et retourne les claims de l'``id_token``."""
+    token = http.post(
+        f"{SERVER_URL}/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": _REDIRECT_URI,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "code_verifier": _VERIFIER,
+        },
+    )
+    assert token.status_code == 200, token.text
+    return pyjwt.decode(token.json()["id_token"], options={"verify_signature": False})
 
 
 def _run_step_up_scenario(http: httpx.Client, fresh_codes: list[str]) -> None:
@@ -239,7 +293,7 @@ def _run_step_up_scenario(http: httpx.Client, fresh_codes: list[str]) -> None:
     location = authorize.headers["location"]
     assert location.startswith("/mfa?next="), location
     next_target = parse_qs(urlparse(location).query)["next"][0]
-    print("  [8/11] discovery publie loa2 + acr_values=…loa2 -> 302 /mfa?next OK")
+    print("  [8/12] discovery publie loa2 + acr_values=…loa2 -> 302 /mfa?next OK")
 
     # Le facteur est déjà enrollé (étape 3) : la page attend un code.
     page = http.get(f"{SERVER_URL}/mfa", params={"next": next_target})
@@ -248,7 +302,7 @@ def _run_step_up_scenario(http: httpx.Client, fresh_codes: list[str]) -> None:
     verified = _post_mfa(http, "verify", fresh_codes[0], next_url=next_target)
     assert verified.status_code == 302, verified.text
     assert verified.headers["location"] == next_target, verified.headers["location"]
-    print("  [9/11] vérification MFA avec retour sur la demande -> 302 /authorize OK")
+    print("  [9/12] vérification MFA avec retour sur la demande -> 302 /authorize OK")
 
     # La session est ``loa2`` : le rejeu de la demande passe la gate ACR.
     replay = http.get(next_target)
@@ -270,7 +324,42 @@ def _run_step_up_scenario(http: httpx.Client, fresh_codes: list[str]) -> None:
     assert token.status_code == 200, token.text
     claims = pyjwt.decode(token.json()["id_token"], options={"verify_signature": False})
     assert claims["acr"] == _URN_LOA2, claims
-    print("  [10/11] rejeu -> code -> id_token.acr = urn:openid:eap:loa2 OK")
+    print("  [10/12] rejeu -> code -> id_token.acr = urn:openid:eap:loa2 OK")
+
+
+def _run_default_acr_scenario(http: httpx.Client, fresh_codes: list[str]) -> None:
+    """Défaut client : demande **sans** ``acr_values`` -> step-up ``loa2`` (issue #374).
+
+    Le client ``mfa-default-acr`` seede ``default_acr_values =
+    [urn:openid:eap:loa2]`` : une demande nue sert de cible step-up,
+    la vérification MFA puis le rejeu émettent un ``id_token`` portant
+    ``acr = urn:openid:eap:loa2`` — sans jamais écrire ``acr_values``
+    dans la demande.
+    """
+    # Reconnexion au niveau mot de passe seul : la session repasse ``loa1``.
+    _login(http)
+    authorize = http.get(
+        f"{SERVER_URL}/authorize",
+        params=_authorize_params(_DEFAULT_ACR_CLIENT_ID),
+    )
+    assert authorize.status_code == 302, authorize.text
+    location = authorize.headers["location"]
+    assert location.startswith("/mfa?next="), location
+    next_target = parse_qs(urlparse(location).query)["next"][0]
+    print("  [11/12] défaut client (sans acr_values) -> 302 /mfa?next OK")
+
+    verified = _post_mfa(http, "verify", fresh_codes[1], next_url=next_target)
+    assert verified.status_code == 302, verified.text
+    assert verified.headers["location"] == next_target, verified.headers["location"]
+
+    replay = http.get(next_target)
+    assert replay.status_code == 302, replay.text
+    callback = replay.headers["location"]
+    assert callback.startswith(_REDIRECT_URI), callback
+    code = parse_qs(urlparse(callback).query)["code"][0]
+    claims = _exchange(http, code, _DEFAULT_ACR_CLIENT_ID, _DEFAULT_ACR_CLIENT_SECRET)
+    assert claims["acr"] == _URN_LOA2, claims
+    print("  [11/12] rejeu -> code -> id_token.acr = urn:openid:eap:loa2 (défaut) OK")
 
 
 def _run_flag_off_scenario(base_url: str) -> None:
@@ -284,7 +373,7 @@ def _run_flag_off_scenario(base_url: str) -> None:
         assert metadata.status_code == 200, metadata.text
         supported = metadata.json()["acr_values_supported"]
         assert _URN_LOA2 not in supported, supported
-        print("  [11/11] serveur par défaut (mfa_enabled éteint) -> /mfa 404 + loa2 absent OK")
+        print("  [12/12] serveur par défaut (mfa_enabled éteint) -> /mfa 404 + loa2 absent OK")
 
 
 def main() -> None:
@@ -294,7 +383,7 @@ def main() -> None:
         watchdog(_DEADLINE),
         run_server(
             port=SERVER_PORT,
-            clients=(_STEP_UP_CLIENT,),
+            clients=(_STEP_UP_CLIENT, _DEFAULT_ACR_CLIENT),
             users=_USERS,
             extra_settings={"mfa_enabled": True},
         ),

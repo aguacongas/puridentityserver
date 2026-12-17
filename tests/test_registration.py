@@ -25,7 +25,7 @@ from puridentityserver.application.registration import (
     UpdateClientRequest,
     hash_secret,
 )
-from puridentityserver.domain.authorization import ClientType
+from puridentityserver.domain.authorization import URN_LOA1, URN_LOA2, ClientType
 from puridentityserver.infrastructure.persistence.memory.clients import InMemoryClientRepository
 from puridentityserver.infrastructure.settings import Settings
 from puridentityserver.server import create_app
@@ -287,6 +287,46 @@ class TestRegister:
 
         assert isinstance(result, RegistrationError)
         assert result.error == "invalid_client_metadata"
+
+    def test_register_echoes_default_acr_values(self) -> None:
+        """``default_acr_values`` est échoé à la création et persisté (issue #374)."""
+        usecase = _usecase()
+
+        result = run(
+            usecase.register(
+                RegisterRequest(
+                    {**_REGISTRATION, "default_acr_values": [URN_LOA1, URN_LOA2]},
+                    initial_access_token=_INITIAL_TOKEN,
+                )
+            )
+        )
+
+        assert isinstance(result, ClientRegistration)
+        assert result.default_acr_values == [URN_LOA1, URN_LOA2]
+        stored = run(usecase._clients.find_by_id(result.client_id))
+        assert stored is not None
+        assert stored.default_acr_values == (URN_LOA1, URN_LOA2)
+
+    def test_rejects_malformed_default_acr_values(self) -> None:
+        """``default_acr_values`` non tableau de chaînes → ``invalid_client_metadata``."""
+        usecase = _usecase()
+        malformed: tuple[dict[str, object], ...] = (
+            {"default_acr_values": f"{URN_LOA1} {URN_LOA2}"},
+            {"default_acr_values": [URN_LOA1, 5]},
+        )
+
+        for override in malformed:
+            result = run(
+                usecase.register(
+                    RegisterRequest(
+                        {**_REGISTRATION, **override},
+                        initial_access_token=_INITIAL_TOKEN,
+                    )
+                )
+            )
+
+            assert isinstance(result, RegistrationError)
+            assert result.error == "invalid_client_metadata"
 
     def test_register_echoes_logout_channel_uris(self) -> None:
         usecase = _usecase()
@@ -676,6 +716,38 @@ class TestUpdate:
         assert isinstance(read, ClientRegistration)
         assert read.redirect_uris == ["https://new.example/cb"]
 
+    def test_update_echoes_default_acr_values(self) -> None:
+        """RFC 7592 §3 : la mise à jour échoe et persiste ``default_acr_values`` (issue #374).
+
+        Le remplacement intégral des métadonnées efface aussi la valeur
+        quand le membre est absent de la mise à jour.
+        """
+        usecase = _usecase()
+        registered = _registered(usecase)
+        token = registered.registration_access_token
+
+        updated = run(
+            usecase.update(
+                UpdateClientRequest(
+                    registered.client_id,
+                    token,
+                    {**_REGISTRATION, "default_acr_values": [URN_LOA1, URN_LOA2]},
+                )
+            )
+        )
+
+        assert isinstance(updated, ClientRegistration)
+        assert updated.default_acr_values == [URN_LOA1, URN_LOA2]
+        read = run(usecase.read(ReadClientRequest(registered.client_id, token)))
+        assert isinstance(read, ClientRegistration)
+        assert read.default_acr_values == [URN_LOA1, URN_LOA2]
+
+        cleared = run(
+            usecase.update(UpdateClientRequest(registered.client_id, token, dict(_REGISTRATION)))
+        )
+        assert isinstance(cleared, ClientRegistration)
+        assert cleared.default_acr_values == []
+
     def test_rotates_secret_when_requested(self) -> None:
         usecase = _usecase()
         registered = _registered(usecase)
@@ -937,6 +1009,18 @@ class TestRegistrationEndpoint:
 
         assert response.status_code == 201, response.text
         assert response.json()["require_mfa"] is True
+
+    def test_registration_echoes_default_acr_values(self) -> None:
+        """POST /register échoe ``default_acr_values`` (OIDC Registration 1.0 §2, issue #374)."""
+        with TestClient(self._app()) as client:
+            response = client.post(
+                "/register",
+                json={**_REGISTRATION, "default_acr_values": [URN_LOA2]},
+                headers={"authorization": f"Bearer {_INITIAL_TOKEN}"},
+            )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["default_acr_values"] == [URN_LOA2]
 
     def test_attest_method_rejected_without_attester(self) -> None:
         """POST /register refuse attest_jwt_client_auth sans attester configuré (issue #304)."""

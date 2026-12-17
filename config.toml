@@ -42,6 +42,14 @@
 #                    demande d'autorisation de ce client, indépendamment de
 #                    `acr_values` — défaut `false` ; sans effet si le réglage
 #                    global `mfa_enabled` est éteint (issue #373)
+# - default_acr_values : valeurs ACR par défaut du client, ordre de
+#                    préférence conservé (OIDC Dynamic Client Registration
+#                    1.0 §2, issue #374) — une demande /authorize (ou
+#                    /bc-authorize) SANS `acr_values` les prend pour niveau
+#                    demandé, cible step-up comprise ; une demande
+#                    explicite prime toujours ; liste TOML
+#                    `["urn:openid:eap:loa2"]` ou chaîne séparée par des
+#                    espaces ; défaut : aucune
 # Authentification TLS mutuelle (RFC 8705) :
 # - tls_client_certificate_hash : empreinte SHA-256 (base64url) du
 #                    certificat client exigé pour s'authentifier (méthode
