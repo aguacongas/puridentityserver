@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from puridentityserver.application.authorize import AuthorizeRedirect
 from puridentityserver.domain.authorization import ResponseMode
-from puridentityserver.templating import Renderer, default_renderer
+from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
 
 def form_post_page(
@@ -56,8 +56,8 @@ def form_post_page(
             "form_post.html",
             {
                 "page_title": "Réponse d'autorisation",
-                "action": html.escape(redirect_uri, quote=True),
-                "inputs": inputs,
+                "action": safe_fragment(html.escape(redirect_uri, quote=True)),
+                "inputs": safe_fragment(inputs),
             },
         ),
         headers={"Cache-Control": "no-cache, no-store", "Pragma": "no-cache"},

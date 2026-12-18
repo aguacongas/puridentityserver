@@ -50,6 +50,7 @@ from fastapi_users.manager import (
     VERIFY_USER_TOKEN_AUDIENCE,
 )
 from fastapi_users.schemas import BaseUser, BaseUserCreate
+from markupsafe import Markup
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -75,7 +76,7 @@ from puridentityserver.identity.user import Base, User
 from puridentityserver.interfaces.domain.jwks import KeyManager
 from puridentityserver.interfaces.domain.secrets import SecretCipher
 from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
-from puridentityserver.templating import Renderer, default_renderer
+from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
 # ── configuration d'exécution (injectée par ``configure_identity``) ─────────
 # Valeurs de repli de démonstration : la composition root (``server.py``)
@@ -712,8 +713,8 @@ def login_router(
             {
                 "title_label": "connexion",
                 "error": _error_block(error),
-                "next": html.escape(next_url, quote=True),
-                "client_hidden": hidden,
+                "next": safe_fragment(html.escape(next_url, quote=True)),
+                "client_hidden": safe_fragment(hidden),
             },
         )
 
@@ -789,12 +790,12 @@ def _register_marker_url(next_url: str, value: str) -> str:
     return f"{next_url}{separator}register={value}"
 
 
-def _error_block(error: str) -> str:
+def _error_block(error: str) -> Markup:
     """Rend le bloc d'erreur inline du formulaire (lignes HTML échappées)."""
     if not error:
-        return ""
+        return safe_fragment("")
     lines = "<br>".join(html.escape(line) for line in error.splitlines() if line)
-    return f'<p class="error">{lines}</p>'
+    return safe_fragment(f'<p class="error">{lines}</p>')
 
 
 def _signup_error_redirect(next_url: str, violations: Sequence[str]) -> RedirectResponse:
@@ -881,12 +882,14 @@ def signup_router(
             {
                 "title_label": "inscription",
                 "error": _error_block(error),
-                "next": html.escape(next_url, quote=True),
-                "client_hidden": hidden,
+                "next": safe_fragment(html.escape(next_url, quote=True)),
+                "client_hidden": safe_fragment(hidden),
                 "min_length": policy.min_length,
                 "max_length": policy.max_length,
                 "requirements": policy.describe(),
-                "cancel_url": html.escape(_register_marker_url(next_url, "cancelled"), quote=True),
+                "cancel_url": safe_fragment(
+                    html.escape(_register_marker_url(next_url, "cancelled"), quote=True)
+                ),
             },
         )
 
@@ -1019,7 +1022,7 @@ def _mfa_codes_response(
             {
                 "title_label": "codes de secours",
                 "codes": "\n".join(codes),
-                "continue_url": html.escape(next_url or "/", quote=True),
+                "continue_url": safe_fragment(html.escape(next_url or "/", quote=True)),
             },
         )
     )
@@ -1080,9 +1083,11 @@ class _MfaFlow:
                     {
                         "title_label": "vérification",
                         "error": _error_block(error),
-                        "next": html.escape(next_url, quote=True),
+                        "next": safe_fragment(html.escape(next_url, quote=True)),
                         "remaining": len(credential.backup_code_hashes),
-                        "cancel_url": html.escape(_mfa_cancel_url(next_url), quote=True),
+                        "cancel_url": safe_fragment(
+                            html.escape(_mfa_cancel_url(next_url), quote=True)
+                        ),
                     },
                 )
             )
@@ -1092,7 +1097,9 @@ class _MfaFlow:
                     "mfa_unavailable.html",
                     {
                         "title_label": "authentification forte indisponible",
-                        "cancel_url": html.escape(_mfa_cancel_url(next_url), quote=True),
+                        "cancel_url": safe_fragment(
+                            html.escape(_mfa_cancel_url(next_url), quote=True)
+                        ),
                     },
                 )
             )
@@ -1154,10 +1161,10 @@ class _MfaFlow:
                 {
                     "title_label": "authentification forte",
                     "error": _error_block(error),
-                    "next": html.escape(next_url, quote=True),
+                    "next": safe_fragment(html.escape(next_url, quote=True)),
                     "qr": _mfa_qr_data_uri(uri),
                     "secret": pending,
-                    "cancel_url": html.escape(_mfa_cancel_url(next_url), quote=True),
+                    "cancel_url": safe_fragment(html.escape(_mfa_cancel_url(next_url), quote=True)),
                 },
             )
         )

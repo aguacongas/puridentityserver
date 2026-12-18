@@ -17,7 +17,7 @@
     }
     var client_id = message.substring(0, separator);
     var session_state = message.substring(separator + 1);
-    if (!client_id || !session_state || session_state.indexOf(" ") !== -1) {
+    if (!client_id || !session_state || session_state.includes(" ")) {
       reply(event.source, event.origin, "error");
       return;
     }

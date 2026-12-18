@@ -43,7 +43,7 @@ from puridentityserver.identity.config import CurrentUserOptional
 from puridentityserver.interfaces.api.authorize_error import error_response
 from puridentityserver.interfaces.api.form_post import authorization_response
 from puridentityserver.interfaces.repositories.readers import ClientReader
-from puridentityserver.templating import Renderer, default_renderer
+from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
 _SCOPE_LABELS = {
     Scope.OPENID: "S'identifier (OpenID)",
@@ -426,10 +426,10 @@ def _render_page(
             "title_label": "autoriser une application",
             "client_id": request.client_id,
             "scope_list": "une liste de droits" if scopes else "aucun droit",
-            "scopes": "".join(scopes) or "<li>Aucun scope demandé</li>",
+            "scopes": safe_fragment("".join(scopes) or "<li>Aucun scope demandé</li>"),
             "redirect_uri": redirect_host,
             "logout_url": f"/logout?next={quote(request.client_id, safe='')}",
-            "hidden": hidden,
+            "hidden": safe_fragment(hidden),
         },
     )
 

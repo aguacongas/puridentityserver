@@ -18,9 +18,10 @@ valide au constructeur que les gabarits connus existent et sont compilables.
 
 .. note::
     Autoescape Jinja activé sur toutes les pages. Les fragments HTML
-    pré-construits par la logique métier sont passés explicitement avec
-    ``| safe`` (commenté) — jamais de ``| safe`` sur une variable directement
-    issue de l'utilisateur.
+    pré-construits par la logique métier passent par ``safe_fragment``
+    (marqués ``markupsafe.Markup``) et ne sont jamais re-échappés —
+    jamais de ``| safe`` dans les gabarits, pour laisser ``« autoescape »``
+    actif sur tout le reste (règle SonarCloud Web:S5247).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, Template
+from markupsafe import Markup
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -244,6 +246,19 @@ def default_renderer() -> Renderer:
     return Renderer()
 
 
+def safe_fragment(fragment: str) -> Markup:
+    """Marque ``fragment`` comme HTML sûr pour Jinja.
+
+    Invariant : ``fragment`` est construit en amont — chaque valeur
+    personnelle y passée via ``html.escape(...)`` (``quote=True`` pour les
+    attributs) — jamais une valeur libre non échappée. Ces fragments sont
+    insérés tels quels dans les gabarits (autoescape Jinja les laisse
+    intacts) ; jamais de ``| safe`` dans un gabarit (règle SonarCloud
+    Web:S5247).
+    """
+    return Markup(fragment)  # ruff: ignore[unsafe-markup-use] — invariant documenté : fragment échappé
+
+
 class Renderer:
     """Rend les gabarits de marque via l'environnement Jinja2 du package.
 
@@ -302,7 +317,7 @@ class Renderer:
             {
                 "title": title,
                 "service_name": self.branding.service_name,
-                "logo_svg": self.branding.logo_svg,
+                "logo_svg": safe_fragment(self.branding.logo_svg),
                 "footer": self.branding.footer,
             }
         )

@@ -62,7 +62,7 @@ from puridentityserver.infrastructure.oid4vp_pki import (
     generate_verifier_pki,
 )
 from puridentityserver.infrastructure.status_list import StatusListFetcher
-from puridentityserver.templating import Renderer, default_renderer
+from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
 #: Media type du request object servi au ``request_uri`` (RFC 9101 §4.4).
 REQUEST_OBJECT_MEDIA_TYPE = "application/oauth-authz-req+jwt"
@@ -446,7 +446,7 @@ class OID4VPVerifierUseCase:
                 "title_label": "résultat",
                 "heading": heading,
                 "detail": detail,
-                "claims_html": claims_html,
+                "claims_html": safe_fragment(claims_html),
                 "request_id": request_id,
             },
         )

@@ -22,10 +22,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from puridentityserver.application.logout import (
     LogoutError,
     LogoutRequest,
+    LogoutResult,
     LogoutUseCase,
 )
 from puridentityserver.identity.config import CurrentUserOptional, cookie_backend, session_sid
-from puridentityserver.templating import Renderer, default_renderer
+from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
 _FRONT_CHANNEL_IFRAME = '<iframe class="secret" src="{uri}"></iframe>'
 _FRONT_CHANNEL_REDIRECT_META = '<meta http-equiv="refresh" content="0.5; url={target}">'
@@ -82,28 +83,53 @@ def logout_router(
         if isinstance(result, LogoutError):
             return _error_page(result, renderer=rendered)
 
-        subject = str(user.id) if user is not None else ""
-        if not subject:
-            subject = result.subject
-        await usecase.broadcast_backchannel_logout(subject=subject, session_id=sid)
-
-        frontchannel = await usecase.frontchannel_uris(session_id=sid)
-        target = result.post_logout_redirect_uri
-        if target and result.state:
-            target = f"{target}?state={quote(result.state, safe='')}"
-
-        if target and not frontchannel:
-            response: RedirectResponse | HTMLResponse = RedirectResponse(target, status_code=302)
-        else:
-            response = HTMLResponse(
-                _logout_page(iframes=frontchannel, target=target, renderer=rendered),
-                status_code=200,
-            )
+        response = await _success_response(
+            usecase=usecase,
+            subject=_subject(user, result),
+            sid=sid,
+            target=result.post_logout_redirect_uri,
+            state=result.state,
+            renderer=rendered,
+        )
         if cleared_cookie:
             response.headers["set-cookie"] = cleared_cookie
         return response
 
     return router
+
+
+def _subject(user: CurrentUserOptional, result: LogoutResult) -> str:
+    """Identifiant de l'utilisateur sortant : session active sinon résultat."""
+    if user is not None and str(user.id):
+        return str(user.id)
+    return result.subject
+
+
+async def _success_response(
+    *,
+    usecase: LogoutUseCase,
+    subject: str,
+    sid: str,
+    target: str,
+    state: str,
+    renderer: Renderer,
+) -> RedirectResponse | HTMLResponse:
+    """Notification front/back-channel et réponse de succès du logout.
+
+    Renvoie la redirection vers l'URI de sortie validée quand aucune
+    notification front-channel n'est requise, sinon la page de confirmation
+    (iframes + ``<meta refresh>`` vers la cible).
+    """
+    await usecase.broadcast_backchannel_logout(subject=subject, session_id=sid)
+    frontchannel = await usecase.frontchannel_uris(session_id=sid)
+    if target and state:
+        target = f"{target}?state={quote(state, safe='')}"
+    if target and not frontchannel:
+        return RedirectResponse(target, status_code=302)
+    return HTMLResponse(
+        _logout_page(iframes=frontchannel, target=target, renderer=renderer),
+        status_code=200,
+    )
 
 
 def _logout_page(
@@ -130,8 +156,8 @@ def _logout_page(
         {
             "title_label": "déconnexion",
             "home": target or "/",
-            "redirect_meta": redirect_meta,
-            "iframes": injected,
+            "redirect_meta": safe_fragment(redirect_meta),
+            "iframes": safe_fragment(injected),
         },
     )
 

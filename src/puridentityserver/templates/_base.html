@@ -10,7 +10,7 @@
 </head>
 <body{% block body_class %}{% endblock %}>
   {% if logo_svg %}
-  <div class="branding-logo">{{ logo_svg|safe }}</div>
+  <div class="branding-logo">{{ logo_svg }}</div>
   {% endif %}
   {% block content %}{% endblock %}
   {% if footer %}

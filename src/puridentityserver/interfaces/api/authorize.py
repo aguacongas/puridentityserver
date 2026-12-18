@@ -48,6 +48,33 @@ from puridentityserver.interfaces.api.form_post import authorization_response
 from puridentityserver.interfaces.repositories.readers import ClientReader
 from puridentityserver.templating import Renderer, default_renderer
 
+_AUTHORIZE_ERROR_TITLE_LABEL = "erreur de la demande d'autorisation"
+
+
+@dataclass
+class _PreExecutionContext:
+    """Contexte des réponses pré-exécution de ``GET /authorize`` (S107).
+
+    Regroupe tout ce qu'``_pre_execution_response`` doit porter : la
+    demande, la requête, l'utilisateur, la résolution client et les
+    marqueurs de retour (``register=``, ``mfa=``).
+    """
+
+    auth_request: AuthorizeRequest
+    request: Request
+    user: CurrentUserOptional
+    client_repository: ClientReader | None
+    require_login: bool
+    base_url: str
+    jarm_signer: JarmSigner | None = None
+    issuer: str = ""
+    register_marker: str = ""
+    mfa_marker: str = ""
+    mfa_enabled: bool = False
+    federated_redirect_resolver: _TrustChainRedirectResolver | None = None
+    renderer: Renderer | None = None
+    request_jwt: str = ""
+
 
 @dataclass
 class _AuthorizeContext:
@@ -244,20 +271,22 @@ def authorize_router(
         if isinstance(auth_request, Response):
             return auth_request
         pre = await _pre_execution_response(
-            auth_request,
-            request,
-            user,
-            client_repository,
-            require_login,
-            base_url,
-            jarm_signer=jarm_signer,
-            issuer=issuer,
-            register_marker=params.get("register", ""),
-            mfa_marker=params.get("mfa", ""),
-            mfa_enabled=mfa_enabled,
-            federated_redirect_resolver=federated_redirect_resolver,
-            renderer=renderer,
-            request_jwt=params.get("request", ""),
+            _PreExecutionContext(
+                auth_request=auth_request,
+                request=request,
+                user=user,
+                client_repository=client_repository,
+                require_login=require_login,
+                base_url=base_url,
+                jarm_signer=jarm_signer,
+                issuer=issuer,
+                register_marker=params.get("register", ""),
+                mfa_marker=params.get("mfa", ""),
+                mfa_enabled=mfa_enabled,
+                federated_redirect_resolver=federated_redirect_resolver,
+                renderer=renderer,
+                request_jwt=params.get("request", ""),
+            )
         )
         if pre is not None:
             return pre
@@ -428,7 +457,7 @@ def _missing_parameters_page(
         content=rendered.render(
             "missing_parameters.html",
             {
-                "title_label": "erreur de la demande d'autorisation",
+                "title_label": _AUTHORIZE_ERROR_TITLE_LABEL,
                 "missing": missing,
             },
         ),
@@ -498,7 +527,7 @@ def _request_object_error_page(
         content=rendered.render(
             "auth_error.html",
             {
-                "title_label": "erreur de la demande d'autorisation",
+                "title_label": _AUTHORIZE_ERROR_TITLE_LABEL,
                 "error": error.error,
                 "description": error.error_description,
                 "footnote": "",
@@ -701,21 +730,7 @@ def _federated_error_mode(params: dict[str, str]) -> ResponseMode:
 
 
 async def _pre_execution_response(
-    auth_request: AuthorizeRequest,
-    request: Request,
-    user: CurrentUserOptional,
-    client_repository: ClientReader | None,
-    require_login: bool,
-    base_url: str,
-    *,
-    jarm_signer: JarmSigner | None = None,
-    issuer: str = "",
-    register_marker: str = "",
-    mfa_marker: str = "",
-    mfa_enabled: bool = False,
-    federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
-    renderer: Renderer | None = None,
-    request_jwt: str = "",
+    context: _PreExecutionContext,
 ) -> RedirectResponse | HTMLResponse | None:
     """Réponses possibles **avant** émission : page d'erreur, reconnexion, ``prompt``.
 
@@ -723,36 +738,35 @@ async def _pre_execution_response(
     vérifiée avant toute redirection sortante) puis ``_authentication_gate``
     (reconnexion exigée par ``prompt=login`` / ``max_age``, page
     d'inscription pour ``prompt=create``, step-up MFA pour ``mfa_enabled``,
-    issue #373). ``register_marker`` porte le
-    marqueur ``register=`` de l'URL (annulation/refus d'inscription, issue
-    #166), ``mfa_marker`` le marqueur ``mfa=cancelled`` de l'étape
-    ``/mfa`` (annulation du step-up). ``request_jwt`` porte le request object brut de la demande
-    (query/corps), lu comme ancrage ``iss`` par le repli fédéré de
-    ``_non_redirectable_error`` (issue #352). ``None`` : la demande peut
-    être exécutée.
+    issue #373). Le contexte porte ``register_marker`` (marqueur
+    ``register=`` de l'URL — annulation/refus d'inscription, issue #166),
+    ``mfa_marker`` (marqueur ``mfa=cancelled`` de l'étape ``/mfa`` —
+    annulation du step-up) et ``request_jwt`` (request object brut, lu
+    comme ancrage ``iss`` par le repli fédéré de ``_non_redirectable_error``,
+    issue #352). ``None`` : la demande peut être exécutée.
     """
     error_page = await _non_redirectable_error(
-        auth_request,
-        client_repository,
-        federated_redirect_resolver=federated_redirect_resolver,
-        renderer=renderer,
-        request_jwt=request_jwt,
+        context.auth_request,
+        context.client_repository,
+        federated_redirect_resolver=context.federated_redirect_resolver,
+        renderer=context.renderer,
+        request_jwt=context.request_jwt,
     )
     if error_page is not None:
         return error_page
     return await _authentication_gate(
-        auth_request,
-        request,
-        user,
-        client_repository,
-        require_login,
-        base_url,
-        jarm_signer=jarm_signer,
-        issuer=issuer,
-        register_marker=register_marker,
-        renderer=renderer,
-        mfa_marker=mfa_marker,
-        mfa_enabled=mfa_enabled,
+        context.auth_request,
+        context.request,
+        context.user,
+        context.client_repository,
+        context.require_login,
+        context.base_url,
+        jarm_signer=context.jarm_signer,
+        issuer=context.issuer,
+        register_marker=context.register_marker,
+        renderer=context.renderer,
+        mfa_marker=context.mfa_marker,
+        mfa_enabled=context.mfa_enabled,
     )
 
 
@@ -1500,7 +1514,7 @@ def _pushed_error_page(
         content=rendered.render(
             "auth_error.html",
             {
-                "title_label": "erreur de la demande d'autorisation",
+                "title_label": _AUTHORIZE_ERROR_TITLE_LABEL,
                 "error": error.error,
                 "description": error.error_description,
                 "footnote": "",

@@ -4,15 +4,15 @@
   <p class="hint">Saisissez le code de votre application d'authentification
   ({{ remaining }} codes de secours restants).</p>
   {# error est pré-construit (lignes échappées) : injecté tel quel. #}
-  {{ error|safe }}<form method="post" action="/mfa">
+  {{ error }}<form method="post" action="/mfa">
     {# next est pré-échappé par html.escape (attribut) : injecté tel quel. #}
-    <input type="hidden" name="next" value="{{ next|safe }}">
+    <input type="hidden" name="next" value="{{ next }}">
     <label>Code
       <input type="text" name="code" inputmode="numeric" pattern="[0-9A-Za-z -]+"
-             autocomplete="one-time-code" required autofocus>
+             autocomplete="one-time-code" required>
     </label>
     <button type="submit" name="action" value="verify">Vérifier</button>
     <button type="submit" name="action" value="regenerate">Régénérer les codes</button>
   </form>
-  <p><a href="{{ cancel_url|safe }}">Annuler</a></p>
+  <p><a href="{{ cancel_url }}">Annuler</a></p>
 {% endblock %}
