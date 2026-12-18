@@ -606,7 +606,7 @@ même mécanisme que les autres secrets), les tentatives de vérification
 sont soumises au **throttle anti force brute** de `/login` (5 échecs →
 verrouillage temporaire) et le store MFA n'est ouvert que si `mfa_enabled`
 est actif. Exercice pas-à-pas : échantillon
-`samples/mfa-client/smoke_test.py` (smoke 11/11, parcours step-up inclus).
+`samples/mfa-client/smoke_test.py` (smoke 12/12, parcours step-up inclus).
 
 
 ## DCR — grants étendus et profils FAPI (#176)

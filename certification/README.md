@@ -574,6 +574,11 @@ maintenant dans `samples/oidc_harness/` (habillé par les smoke tests
   fichier hosts système — sous Windows : `C:\Windows\System32\drivers\etc\hosts`
   ouvert avec le Bloc-notes **en administrateur** (le même fichier que
   `/etc/hosts` vu par git-bash) — puis relancer `setup.sh`.
+- **`ruff` / `mypy` / `pytest` introuvables après un `setup.sh`** : le
+  bootstrap synchronise l'environnement avec `uv sync --extra sql` (sans
+  `--extra dev`), ce qui échappe les outils de dev. Restaurer avec
+  `uv sync --extra dev --extra sql --locked` — `uv run <outil>` re-synchronise
+  ensuite normalement.
 - **Modules bloqués en `WAITING` après une substitution manuelle du plan** :
   `{SUITEURL}` doit être remplacé **avec** sa slash finale
   (`https://localhost.emobix.co.uk:8443/`), sinon le `match` de callback devient
