@@ -93,7 +93,7 @@ from playwright.sync_api import (
 _LOGGER = logging.getLogger("capture_screenshots")
 
 # Marqueurs ASCII des pages de l'OP (évite toute dépendance à l'encodage).
-_LOGIN_TITLE = "PurIdentityServer — connexion"
+_LOGIN_TITLE = "PurIdentityServer - connexion"
 _CONSENT_FORM = 'form[action="/consent"]'
 _LOGIN_FORM = 'form[action="/login"]'
 # Délais d'attente des marqueurs (une fois la page chargée, ils sont présents).
