@@ -38,7 +38,7 @@ def test_landing_page_serves_public_surface_with_demo_accounts() -> None:
     assert "bob@example.com" in body
 
 
-def test_robots_txt_allows_all_and_declares_sitemap() -> None:
+def test_robots_txt_denies_by_default_and_declares_sitemap() -> None:
     with _client() as client:
         response = client.get("/robots.txt")
 
@@ -46,7 +46,8 @@ def test_robots_txt_allows_all_and_declares_sitemap() -> None:
     assert response.headers["content-type"].startswith("text/plain")
     assert response.headers["cache-control"] == "public, max-age=60"
     assert "User-agent: *" in response.text
-    assert "Allow: /" in response.text
+    assert "Disallow: /" in response.text
+    assert "Allow:" not in response.text
     assert f"Sitemap: {_BASE_URL}/sitemap.xml" in response.text
 
 

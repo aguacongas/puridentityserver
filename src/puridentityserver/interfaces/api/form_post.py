@@ -16,9 +16,15 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from puridentityserver.application.authorize import AuthorizeRedirect
 from puridentityserver.domain.authorization import ResponseMode
+from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
 
-def form_post_page(redirect_uri: str, params: Mapping[str, str]) -> HTMLResponse:
+def form_post_page(
+    redirect_uri: str,
+    params: Mapping[str, str],
+    *,
+    renderer: Renderer | None = None,
+) -> HTMLResponse:
     """Page 200 auto-soumise en ``POST`` vers ``redirect_uri`` (Form Post §2).
 
     L'``action`` du formulaire est la ``redirect_uri`` fournie — cible nue
@@ -32,7 +38,10 @@ def form_post_page(redirect_uri: str, params: Mapping[str, str]) -> HTMLResponse
     « MUST instruct the User Agent (and any intermediaries) not to store »).
     Les valeurs sont échappées ``html`` : le navigateur re-décodera les
     entités avant l'encodage ``x-www-form-urlencoded`` du corps.
+    ``renderer`` rend la page via le gabarit ``form_post.html`` (marque
+    blanche) ; défaut : ``default_renderer()``.
     """
+    rendered = renderer if renderer is not None else default_renderer()
     inputs = "".join(
         '<input type="hidden" name="'
         + html.escape(name, quote=True)
@@ -43,26 +52,31 @@ def form_post_page(redirect_uri: str, params: Mapping[str, str]) -> HTMLResponse
     )
     return HTMLResponse(
         status_code=200,
-        content=(
-            '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
-            "<title>Réponse d'autorisation</title></head>"
-            '<body onload="document.forms[0].submit()">'
-            f'<form method="post" action="{html.escape(redirect_uri, quote=True)}">'
-            f"{inputs}"
-            '<noscript><button type="submit">Continuer</button></noscript>'
-            "</form></body></html>"
+        content=rendered.render(
+            "form_post.html",
+            {
+                "page_title": "Réponse d'autorisation",
+                "action": safe_fragment(html.escape(redirect_uri, quote=True)),
+                "inputs": safe_fragment(inputs),
+            },
         ),
         headers={"Cache-Control": "no-cache, no-store", "Pragma": "no-cache"},
     )
 
 
-def authorization_response(result: AuthorizeRedirect) -> RedirectResponse | HTMLResponse:
+def authorization_response(
+    result: AuthorizeRedirect,
+    *,
+    renderer: Renderer | None = None,
+) -> RedirectResponse | HTMLResponse:
     """Redirection 302 ou page auto-soumise selon le ``response_mode``.
 
     ``form_post`` (Form Post Response Mode 1.0 §2) rend la page de
     :func:`form_post_page` portant ``form_params`` ; les autres modes
-    restent la redirection classique vers l'URL déjà encodée.
+    restent la redirection classique vers l'URL déjà encodée. ``renderer``
+    est transmis à :func:`form_post_page` (marque blanche) ; défaut :
+    ``default_renderer()``.
     """
     if result.response_mode is ResponseMode.FORM_POST:
-        return form_post_page(result.redirect_uri, result.form_params)
+        return form_post_page(result.redirect_uri, result.form_params, renderer=renderer)
     return RedirectResponse(result.redirect_uri, status_code=302)

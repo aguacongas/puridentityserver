@@ -1,0 +1,47 @@
+{% extends "_base.html" %}
+{% block content %}
+<script>
+(function () {
+  "use strict";
+  function reply(source, origin, message) {
+    try {
+      source.postMessage(message, origin);
+    } catch (error) {}
+  }
+  window.addEventListener("message", function (event) {
+    var message = typeof event.data === "string" ? event.data : "";
+    var separator = message.lastIndexOf(" ");
+    if (separator <= 0) {
+      reply(event.source, event.origin, "error");
+      return;
+    }
+    var client_id = message.substring(0, separator);
+    var session_state = message.substring(separator + 1);
+    if (!client_id || !session_state || session_state.includes(" ")) {
+      reply(event.source, event.origin, "error");
+      return;
+    }
+    var request = new XMLHttpRequest();
+    request.open(
+      "GET",
+      "/check_session?client_id=" + encodeURIComponent(client_id) +
+        "&session_state=" + encodeURIComponent(session_state) +
+        "&origin=" + encodeURIComponent(event.origin),
+      true
+    );
+    request.onload = function () {
+      if (request.status === 200) {
+        reply(event.source, event.origin,
+          request.responseText === "ok" ? "unchanged" : "changed");
+      } else {
+        reply(event.source, event.origin, "error");
+      }
+    };
+    request.onerror = function () {
+      reply(event.source, event.origin, "error");
+    };
+    request.send();
+  });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,8 @@
+{% extends "_base.html" %}
+{% block content %}
+  <h1>{{ heading }}</h1>
+  <p>{{ detail }}</p>
+  {# claims_html est pré-construit (échappement HTML appliqué) : injecté tel quel. #}
+  {{ claims_html }}
+  <p>Demande : {{ request_id }}</p>
+{% endblock %}
