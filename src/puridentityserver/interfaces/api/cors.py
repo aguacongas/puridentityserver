@@ -92,9 +92,13 @@ def _inject_cors(send: Send, origin: str | None) -> Send:
     async def send_with_cors(message: Message) -> None:
         if message["type"] == "http.response.start" and origin is not None:
             headers = list(message.get("headers", ()))
-            headers.append((b"access-control-allow-origin", origin.encode("latin-1")))
-            headers.append((b"vary", b"Origin"))
-            headers.append((b"access-control-expose-headers", _EXPOSE_HEADERS.encode("latin-1")))
+            headers.extend(
+                [
+                    (b"access-control-allow-origin", origin.encode("latin-1")),
+                    (b"vary", b"Origin"),
+                    (b"access-control-expose-headers", _EXPOSE_HEADERS.encode("latin-1")),
+                ]
+            )
             message = {**message, "headers": headers}
         await send(message)
 
