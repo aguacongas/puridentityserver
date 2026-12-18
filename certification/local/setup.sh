@@ -143,9 +143,15 @@ log "démarrage de la suite docker ($SUITE_VERSION)"
 
 # Réseau de la suite : op-mtls doit y être rattaché pour que le navigateur
 # HtmlUnit (conteneur server) atteigne l'OP via l'alias `op`. On le récupère
-# depuis le conteneur nginx de la suite (nom <projet>-nginx-1).
-SUITE_NGINX="$(docker ps --filter 'name=nginx' --format '{{.Names}}' \
-  | grep -v "$OP_ALIAS-mtls" | head -n1 || true)"
+# depuis le conteneur nginx de la suite, sélectionné par les labels docker
+# compose du clone (projet = nom du répertoire, service = nginx) — un filtre
+# de nom libre attraperait un nginx local homonyme (ex. nginx-proxy-manager)
+# et rattacherait op-mtls au mauvais réseau, sans résolution DNS `op`.
+COMPOSE_PROJECT="$(basename "$SUITE_DIR" | tr '[:upper:]' '[:lower:]')"
+SUITE_NGINX="$(docker ps \
+  --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+  --filter 'label=com.docker.compose.service=nginx' \
+  --format '{{.Names}}' | head -n1 || true)"
 SUITE_NET=""
 if [ -n "$SUITE_NGINX" ]; then
   SUITE_NET="$(docker inspect "$SUITE_NGINX" \

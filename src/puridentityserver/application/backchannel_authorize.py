@@ -197,13 +197,21 @@ class BackchannelAuthenticationUseCase:
     async def execute(
         self, params: BackchannelAuthenticationParams
     ) -> AuthenticationAck | BackchannelAuthenticationError:
-        """Authentifie le client, valide la demande et retourne l'acquittement."""
+        """Authentifie le client, valide la demande et retourne l'acquittement.
+
+        Les ``default_acr_values`` du client (OIDC Dynamic Client
+        Registration 1.0 §2, issue #374) sont appliqués quand la demande
+        — corps form **et** request object fusionné — n'en porte aucun ;
+        une ``acr_values`` explicite prime toujours.
+        """
         client = await self._authenticate_client(params)
         if isinstance(client, BackchannelAuthenticationError):
             return client
         effective, error = await self._apply_request_object(client, params)
         if error is not None:
             return error
+        if not effective.acr_values and client.default_acr_values:
+            effective = replace(effective, acr_values=" ".join(client.default_acr_values))
         return await self._accept(client, effective)
 
     async def _authenticate_client(

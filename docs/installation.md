@@ -122,6 +122,34 @@ Points clés :
   partagé (voir ci-dessous) afin de supporter plusieurs workers / instances
   loadbalancées et de reprendre après un redémarrage.
 
+### 5.a Authentification forte — MFA (option, issue #286)
+
+L'authentification forte (second facteur TOTP + codes de secours) est
+**désactivée par défaut** : tant que `mfa_enabled` n'est pas posé, le
+serveur est strictement inchangé (aucune route `/mfa`, aucune table, aucun
+`urn:openid:eap:loa2` publié en discovery).
+
+```toml
+# config.toml
+[settings]
+mfa_enabled = true          # monte les routes /mfa et le store mfa_credential
+mfa_factors = ["totp"]      # facteurs admis (défaut : totp)
+```
+
+Une fois activée :
+
+- chaque utilisateur peut s'enroller sur `http://127.0.0.1:8000/mfa`
+  (QR `otpauth://` à scanner avec Aegis, Google Authenticator, 1Password…) ;
+- les demandes `/authorize` exigeant `urn:openid:eap:loa2` — ou un client
+  seedé `require_mfa = true` — sont redirigées vers `/mfa` tant que la
+  session n'a pas prouvé le second facteur (step-up) ;
+- les clients peuvent déclarer `default_acr_values` (niveau demandé par
+  défaut, y compris cible step-up) en seed ou via la registration
+  dynamique RFC 7591.
+
+Voir `docs/configuration.md` (sections « Authentification forte — MFA » et
+« Défauts ACR du client ») et le sample pas-à-pas `samples/mfa-client/`.
+
 ### 5.b Persistance SQL (production multi-instance)
 
 Installer les dépendances SQL puis choisir le backend :

@@ -3,8 +3,13 @@
 Exerce le paramètre `acr_values` défini par le fix #177 :
 
 - Publication de `acr_values_supported` dans `/.well-known/openid-configuration`
-- Choix de la **première valeur ACRAchúsqueda** satisfiable
+- Choix de la **première valeur ACR satisfiable**
 - Validation `unmet_authentication_requirements` (RFC 9470)
+
+> `urn:openid:eap:loa2` n'est publié en discovery que si `mfa_enabled` est
+> actif (issue #373) ; voir `samples/mfa-client/` pour l'authentification
+> forte et le step-up, et `default_acr_values` (issue #374) pour un niveau
+> demandé par défaut au niveau du client.
 
 ## Configuration
 

@@ -207,10 +207,26 @@ def _parse_client(raw: dict[str, object], pkce_required_default: bool = True) ->
         fapi2_enabled=fapi2_enabled,
         require_consent=bool(raw.get("require_consent")),
         require_mfa=bool(raw.get("require_mfa")),
+        default_acr_values=_parse_default_acr_values(raw.get("default_acr_values")),
         require_dpop=bool(raw.get("require_dpop")),
         subject_type=subject_type,
         sector_identifier_uri=sector_identifier_uri,
     )
+
+
+def _parse_default_acr_values(value: object) -> tuple[str, ...]:
+    """Lit ``default_acr_values`` d'un client seed (issue #374).
+
+    Formes admises, dans l'ordre de préférence déclaré : une liste TOML
+    de chaînes (``["urn:openid:eap:loa2"]``) ou une chaîne séparée par
+    des espaces (``"urn:…loa1 urn:…loa2"``, motif ``scopes``). Clé
+    absente ou forme inconnue → tuple vide (aucune exigence par défaut).
+    """
+    if isinstance(value, (list, tuple)):
+        return tuple(str(item) for item in value if str(item).strip())
+    if isinstance(value, str):
+        return tuple(token for token in value.split() if token)
+    return ()
 
 
 def _parse_grant_types(raw: dict[str, object]) -> frozenset[str]:

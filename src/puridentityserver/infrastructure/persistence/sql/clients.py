@@ -119,6 +119,11 @@ class ClientRow(PersistenceBase):
     pkce_required: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
     require_consent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     require_mfa: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    #: Valeurs ACR par défaut du client (issue #374) : JSON liste de
+    #: chaînes, ordre de préférence conservé ; ``[]`` = aucun défaut.
+    default_acr_values: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default=text("'[]'")
+    )
     require_dpop: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     fapi_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     fapi2_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
@@ -243,6 +248,7 @@ def _to_row(client: Client) -> ClientRow:
         pkce_required=client.pkce_required,
         require_consent=client.require_consent,
         require_mfa=client.require_mfa,
+        default_acr_values=list(client.default_acr_values),
         require_dpop=client.require_dpop,
         fapi_enabled=client.fapi_enabled,
         fapi2_enabled=client.fapi2_enabled,
@@ -355,6 +361,7 @@ def _from_row(row: ClientRow) -> Client:
         pkce_required=row.pkce_required,
         require_consent=row.require_consent,
         require_mfa=row.require_mfa,
+        default_acr_values=tuple(row.default_acr_values or ()),
         require_dpop=row.require_dpop,
         fapi_enabled=row.fapi_enabled,
         fapi2_enabled=row.fapi2_enabled,
