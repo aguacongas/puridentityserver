@@ -1,7 +1,8 @@
 """Tests des en-têtes de sécurité (alertes ZAP, issues #332/#396).
 
-- en-têtes globaux sur les pages HTML (CSP stricte, X-Frame-Options,
-  nosniff, Permissions-Policy, COOP/COEP/CORP) et sur les réponses JSON ;
+- en-têtes globaux sur les pages HTML (CSP stricte avec ``form-action``
+  étendu à l'origine de confiance de l'OP, X-Frame-Options, nosniff,
+  Permissions-Policy, COOP/COEP/CORP) et sur les réponses JSON ;
 - page ``/session_state`` : CSP propre avec ``frame-ancestors *`` et
   nonce, exemptée de ``X-Frame-Options`` et de CORP bloquant (iframe
   cross-origin légitime des RP) ;
@@ -93,6 +94,22 @@ def test_json_response_carries_security_headers() -> None:
     assert response.status_code == 200
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["content-security-policy"]
+
+
+def test_csp_form_action_allows_trusted_origin() -> None:
+    """La CSP globale admet l'origine de confiance en plus de ``'self'``.
+
+    Un POST de l'OP (login, mfa, signup) répond par un ``302`` vers
+    l'origine publiée (``base_url``/``issuer``) : Chromium applique
+    ``form-action`` à la redirection, cette origine doit donc figurer
+    dans la directive (issue #396).
+    """
+    with TestClient(_app()) as client:
+        response = client.get("/")
+
+    policy = response.headers["content-security-policy"]
+    assert "form-action 'self' https://id.example;" in policy
+    assert "form-action 'self' https://id.example https" not in policy
 
 
 def test_session_state_has_own_csp_and_no_frame_deny() -> None:

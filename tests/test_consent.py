@@ -312,6 +312,25 @@ def test_consent_page_renders_application_and_scopes() -> None:
     assert 'action="/consent"' in response.text
 
 
+def test_consent_page_carries_own_csp_with_rp_form_action() -> None:
+    """La page consent porte une CSP autorisant la soumission vers le RP.
+
+    Chromium applique ``form-action`` à toute la chaîne de redirection
+    d'une soumission : sans l'origine de la ``redirect_uri``, le
+    ``POST /consent`` serait annulé avant la redirection vers le RP
+    (issue #396).
+    """
+    with TestClient(_app()) as client:
+        _login(client)
+        response = client.get("/consent", params=_authorize_params())
+
+    assert response.status_code == 200
+    policy = response.headers["content-security-policy"]
+    assert "form-action 'self' https://app.example;" in policy
+    assert "frame-ancestors 'none'" in policy
+    assert "script-src 'self'" in policy
+
+
 def test_consent_approval_issues_exchangeable_code() -> None:
     verifier = "verifier-verifier"
     with TestClient(_app()) as client:

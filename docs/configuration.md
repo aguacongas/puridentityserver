@@ -323,9 +323,13 @@ Les trois serveurs (protocol, admin, full) posent un middleware
 d'en-têtes de sécurité sur **toutes** les réponses, sans réglage :
 
 - `Content-Security-Policy` stricte (`default-src 'self'`,
-  `frame-ancestors 'none'`, `form-action 'self'`, `script-src 'self'`)
-  — le style inline reste toléré (`style-src … 'unsafe-inline'`, gabarits
-  de pages) ;
+  `frame-ancestors 'none'`, `form-action 'self' <origine de confiance>`,
+  `script-src 'self'`) — le style inline reste toléré
+  (`style-src … 'unsafe-inline'`, gabarits de pages) ; l'origine de
+  confiance est celle de `base_url` (à défaut `issuer`) : Chromium
+  applique `form-action` à **toute la chaîne de redirection** d'une
+  soumission, un POST de l'OP qui répond par un `302` vers cette
+  origine serait sinon annulé (login, mfa, signup) ;
 - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
   `Permissions-Policy` (caméra, micro, géolocalisation, … désactivés),
   `Cross-Origin-Opener-Policy: same-origin`,
@@ -334,10 +338,14 @@ d'en-têtes de sécurité sur **toutes** les réponses, sans réglage :
 
 Exceptions **automatiques** (jamais à configurer) :
 
-- `form_post` et `/session_state` portent **leur propre CSP** avec un
-  nonce unique à la réponse (script inline) ; la page `form_post` limite
-  `form-action` à l'origine du RP, et l'iframe `/session_state` reste
-  embarquable (`frame-ancestors *`, pas de `X-Frame-Options`) ;
+- `form_post`, `/consent` et `/session_state` portent **leur propre
+  CSP** ; la page `form_post` et la page `consent` limitent
+  `form-action` à l'origine du RP (la décision de consentement — et la
+  soumission `form_post` — redirige le navigateur vers le RP,
+  cross-origin par nature), `form_post` et `/session_state` ajoutant un
+  nonce unique à la réponse pour leur script inline, et l'iframe
+  `/session_state` restant embarquable (`frame-ancestors *`, pas de
+  `X-Frame-Options`) ;
 - les chemins Swagger (`/docs`, `/redoc`, `/oauth2-redirect`) reçoivent
   une politique compatible CDN uniquement si `docs_enabled = true` —
   **en production : `docs_enabled = false`** (voir plus haut).

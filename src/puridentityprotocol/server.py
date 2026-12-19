@@ -171,7 +171,10 @@ from puridentityserver.interfaces.api.protected_resource import protected_resour
 from puridentityserver.interfaces.api.registration import registration_router
 from puridentityserver.interfaces.api.revocation import revocation_router
 from puridentityserver.interfaces.api.same_origin import SameOriginFormGuardMiddleware
-from puridentityserver.interfaces.api.security_headers import SecurityHeadersMiddleware
+from puridentityserver.interfaces.api.security_headers import (
+    SecurityHeadersMiddleware,
+    trusted_form_action_origin,
+)
 from puridentityserver.interfaces.api.session_management import session_management_router
 from puridentityserver.interfaces.api.ssf import ssf_router
 from puridentityserver.interfaces.api.ssf_receiver import ssf_receiver_router
@@ -1252,7 +1255,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # Ajouté en dernier donc le plus externe (Starlette) : couvre aussi les
     # réponses des middlewares CORS et same-origin (issues #332/#396).
-    app.add_middleware(SecurityHeadersMiddleware, docs_enabled=settings.docs_enabled)
+    app.add_middleware(
+        SecurityHeadersMiddleware,
+        docs_enabled=settings.docs_enabled,
+        form_action_origins=trusted_form_action_origin(settings.base_url, settings.issuer),
+    )
     deps.mount(app)
     return app
 
