@@ -14,6 +14,8 @@ Expose deux endpoints (OIDC Session Management 1.0 §3.2-3.3) :
 
 from __future__ import annotations
 
+import secrets
+
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
@@ -92,9 +94,24 @@ def session_management_router(
         response_class=HTMLResponse,
         summary="check_session_iframe (OIDC Session Management 1.0 §3.2)",
     )
-    async def check_session_iframe() -> str:
-        """Page HTML à embarquer en iframe cachée côté RP."""
-        return _CHECK_SESSION_IFRAME_PAGE
+    async def check_session_iframe() -> HTMLResponse:
+        """Page HTML à embarquer en iframe cachée côté RP.
+
+        Porte sa propre ``Content-Security-Policy`` (issue #396) :
+        ``script-src`` limité au **nonce unique à la réponse** (le
+        ``<script>`` inline d'écoute des ``postMessage``) et
+        ``frame-ancestors *`` — la page est faite pour être embarquée
+        en iframe **cross-origin** par n'importe quel RP, le
+        ``X-Frame-Options`` et le ``Cross-Origin-Resource-Policy``
+        bloquants sont donc épargnés sur ce chemin par le middleware.
+        """
+        nonce = secrets.token_urlsafe(16)
+        page = _CHECK_SESSION_IFRAME_PAGE.replace("<script>", f'<script nonce="{nonce}">', 1)
+        policy = (
+            "default-src 'none'; base-uri 'none'; form-action 'none'; "
+            f"style-src 'none'; script-src 'nonce-{nonce}'; frame-ancestors *"
+        )
+        return HTMLResponse(page, headers={"Content-Security-Policy": policy})
 
     @router.get(
         "/check_session",

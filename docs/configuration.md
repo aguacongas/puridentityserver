@@ -317,6 +317,33 @@ Le fichier contient actuellement :
 > Note : `PURIDENTITYSERVER_CLIENTS_SEED` et `PURIDENTITYSERVER_USERS_SEED` **remplacent**
 > les valeurs par défaut, ils ne les fusionnent pas. Déclarez l'ensemble complet.
 
+### En-têtes de sécurité (issues #332/#396)
+
+Les trois serveurs (protocol, admin, full) posent un middleware
+d'en-têtes de sécurité sur **toutes** les réponses, sans réglage :
+
+- `Content-Security-Policy` stricte (`default-src 'self'`,
+  `frame-ancestors 'none'`, `form-action 'self'`, `script-src 'self'`)
+  — le style inline reste toléré (`style-src … 'unsafe-inline'`, gabarits
+  de pages) ;
+- `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Permissions-Policy` (caméra, micro, géolocalisation, … désactivés),
+  `Cross-Origin-Opener-Policy: same-origin`,
+  `Cross-Origin-Embedder-Policy: credentialless`,
+  `Cross-Origin-Resource-Policy: same-origin`.
+
+Exceptions **automatiques** (jamais à configurer) :
+
+- `form_post` et `/session_state` portent **leur propre CSP** avec un
+  nonce unique à la réponse (script inline) ; la page `form_post` limite
+  `form-action` à l'origine du RP, et l'iframe `/session_state` reste
+  embarquable (`frame-ancestors *`, pas de `X-Frame-Options`) ;
+- les chemins Swagger (`/docs`, `/redoc`, `/oauth2-redirect`) reçoivent
+  une politique compatible CDN uniquement si `docs_enabled = true` —
+  **en production : `docs_enabled = false`** (voir plus haut).
+
+Vérification : `curl -sI https://<host>/ | grep -iE 'content-security|x-frame|permissions-policy|cross-origin'`.
+
 ## Exemples
 
 ### Lancement local simple (en mémoire)

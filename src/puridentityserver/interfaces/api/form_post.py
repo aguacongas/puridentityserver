@@ -10,11 +10,13 @@ captent le code ou les jetons (§4).
 from __future__ import annotations
 
 import html
+import secrets
 from collections.abc import Mapping
 
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from puridentityserver.application.authorize import AuthorizeRedirect
+from puridentityserver.application.session_management import origin_of_url
 from puridentityserver.domain.authorization import ResponseMode
 
 
@@ -32,6 +34,12 @@ def form_post_page(redirect_uri: str, params: Mapping[str, str]) -> HTMLResponse
     « MUST instruct the User Agent (and any intermediaries) not to store »).
     Les valeurs sont échappées ``html`` : le navigateur re-décodera les
     entités avant l'encodage ``x-www-form-urlencoded`` du corps.
+
+    La page porte sa propre ``Content-Security-Policy`` (issue #396) :
+    ``script-src`` limité à un **nonce unique à la réponse** (l'attribut
+    ``onload`` inline), ``form-action`` limité à l'**origine** de la
+    ``redirect_uri`` (le POST part vers le RP, jamais ailleurs) — le
+    middleware global n'écrase pas une CSP déjà présente.
     """
     inputs = "".join(
         '<input type="hidden" name="'
@@ -41,18 +49,28 @@ def form_post_page(redirect_uri: str, params: Mapping[str, str]) -> HTMLResponse
         + '">'
         for name, value in params.items()
     )
+    nonce = secrets.token_urlsafe(16)
+    form_action = origin_of_url(redirect_uri) or "'self'"
+    policy = (
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+        f"style-src 'none'; script-src 'nonce-{nonce}'; form-action {form_action}"
+    )
     return HTMLResponse(
         status_code=200,
         content=(
             '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
             "<title>Réponse d'autorisation</title></head>"
-            '<body onload="document.forms[0].submit()">'
+            f'<body nonce="{nonce}" onload="document.forms[0].submit()">'
             f'<form method="post" action="{html.escape(redirect_uri, quote=True)}">'
             f"{inputs}"
             '<noscript><button type="submit">Continuer</button></noscript>'
             "</form></body></html>"
         ),
-        headers={"Cache-Control": "no-cache, no-store", "Pragma": "no-cache"},
+        headers={
+            "Cache-Control": "no-cache, no-store",
+            "Pragma": "no-cache",
+            "Content-Security-Policy": policy,
+        },
     )
 
 
