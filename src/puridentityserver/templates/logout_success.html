@@ -1,0 +1,10 @@
+{% extends "_base.html" %}
+{% block head_extra %}{{ redirect_meta }}{% endblock %}
+{% block content %}
+  <h1>Vous êtes déconnecté</h1>
+  <p class="ok">La session au serveur {{ service_name }} a été terminée.</p>
+  <p>Les applications que vous utilisiez sont averties de la déconnexion.</p>
+  <p><a href="{{ home }}">Revenir à l'accueil</a></p>
+  {# iframes est pré-construit (attributs échappés) : injecté tel quel. #}
+  {{ iframes }}
+{% endblock %}

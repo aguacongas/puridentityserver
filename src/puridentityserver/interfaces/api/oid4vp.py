@@ -25,6 +25,7 @@ from puridentityserver.application.oid4vp import (
     SessionMismatchError,
 )
 from puridentityserver.identity.config import session_sid
+from puridentityserver.templating import Renderer, default_renderer
 
 _JSON_MEDIA_TYPE = "application/json"
 
@@ -35,21 +36,24 @@ _DISABLED_DETAIL = "OpenID4VP non active"
 def oid4vp_router(
     *,
     oid4vp_usecase: OID4VPVerifierUseCase | None = None,
+    renderer: Renderer | None = None,
 ) -> APIRouter:
     """Construit le routeur FastAPI de présentation OpenID4VP.
 
     Args:
         oid4vp_usecase: cas d'utilisation du verifier, ``None`` si la
             feature est désactivée (chaque route répond alors 501).
+        renderer: rendu des pages HTML ; ``None`` = renderer par défaut.
 
     Returns:
         Le routeur prêt à être monté sur l'application.
     """
+    rendered = renderer if renderer is not None else default_renderer()
     router = APIRouter(tags=["oid4vp"])
     _mount_presentation_requests(router, oid4vp_usecase)
     _mount_request_uri(router, oid4vp_usecase)
     _mount_vp_response(router, oid4vp_usecase)
-    _mount_result(router, oid4vp_usecase)
+    _mount_result(router, oid4vp_usecase, rendered)
     return router
 
 
@@ -146,7 +150,23 @@ def _mount_vp_response(router: APIRouter, usecase: OID4VPVerifierUseCase | None)
         return JSONResponse(result.body, status_code=result.status_code)
 
 
-def _mount_result(router: APIRouter, usecase: OID4VPVerifierUseCase | None) -> None:
+def _status_page(renderer: Renderer, *, heading: str, detail: str = "") -> str:
+    """Rend une page d'état simple (501/403/404) via la marque blanche."""
+    return renderer.render(
+        "status_page.html",
+        {
+            "title_label": "résultat",
+            "heading": heading,
+            "detail": detail,
+        },
+    )
+
+
+def _mount_result(
+    router: APIRouter,
+    usecase: OID4VPVerifierUseCase | None,
+    renderer: Renderer,
+) -> None:
     """Monte la page de résultat visitée via le ``redirect_uri``."""
 
     @router.get(
@@ -156,19 +176,28 @@ def _mount_result(router: APIRouter, usecase: OID4VPVerifierUseCase | None) -> N
     )
     async def result_page(request: Request, request_id: str) -> HTMLResponse:
         if usecase is None:
-            return HTMLResponse("<h1>OpenID4VP non active</h1>", status_code=501)
+            return HTMLResponse(
+                _status_page(renderer, heading="OpenID4VP non active"),
+                status_code=501,
+            )
         try:
             page = usecase.result_page(request_id, session_sid=await session_sid(request))
         except SessionMismatchError:
             # HAIP §5.1 : retour de redirection servi dans une autre session
             # que celle d'initiation — refusé pour limiter le phishing.
             return HTMLResponse(
-                "<h1>Acces refuse</h1><p>Session differente de celle "
-                "d'initiation de la demande.</p>",
+                _status_page(
+                    renderer,
+                    heading="Acces refuse",
+                    detail="Session differente de celle d'initiation de la demande.",
+                ),
                 status_code=403,
             )
         if page is None:
-            return HTMLResponse("<h1>Demande inconnue</h1>", status_code=404)
+            return HTMLResponse(
+                _status_page(renderer, heading="Demande inconnue"),
+                status_code=404,
+            )
         return HTMLResponse(page)
 
 

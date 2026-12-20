@@ -50,6 +50,7 @@ from fastapi_users.manager import (
     VERIFY_USER_TOKEN_AUDIENCE,
 )
 from fastapi_users.schemas import BaseUser, BaseUserCreate
+from markupsafe import Markup
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -75,6 +76,7 @@ from puridentityserver.identity.user import Base, User
 from puridentityserver.interfaces.domain.jwks import KeyManager
 from puridentityserver.interfaces.domain.secrets import SecretCipher
 from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
+from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
 # ── configuration d'exécution (injectée par ``configure_identity``) ─────────
 # Valeurs de repli de démonstration : la composition root (``server.py``)
@@ -605,32 +607,6 @@ async def seed_users(seed: Mapping[str, Mapping[str, str]]) -> dict[str, User]:
     return result
 
 
-_LOGIN_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — connexion</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 24rem; }}
-    label {{ display: block; margin: 0.6rem 0 0.2rem; }}
-    input {{ width: 100%; padding: 0.4rem; box-sizing: border-box; }}
-    button {{ margin-top: 1rem; padding: 0.5rem 1.2rem; }}
-    .error {{ color: #b00020; }}
-  </style>
-</head>
-<body>
-  <h1>Connexion à PurIdentityServer</h1>
-  {error}<form method="post" action="/login">
-    <input type="hidden" name="next" value="{next}">
-    {client_hidden}<label>Email <input type="email" name="username" required autofocus></label>
-    <label>Mot de passe <input type="password" name="password" required></label>
-    <button type="submit">Se connecter</button>
-  </form>
-</body>
-</html>
-"""
-
-
 def _client_id_from_next(next_url: str) -> str:
     """Extrait ``client_id`` de la query de l'URL de retour (RFC 6749 §4.1.1)."""
     query = urlparse(next_url).query
@@ -700,6 +676,8 @@ async def _resolve_cookie_lifetime(
 
 def login_router(
     resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None,
+    *,
+    renderer: Renderer | None = None,
 ) -> APIRouter:
     """Construit le routeur ``/login`` (formulaire HTML de démonstration).
 
@@ -707,8 +685,11 @@ def login_router(
     cookie par client (ex. ``session_lifetime_seconds`` du client) : le
     ``client_id`` du flow est transmis dans le champ caché (lorsqu'il est
     présent dans l'URL de retour) et reconduit par le formulaire.
+    ``renderer`` rend la page via le gabarit ``login.html`` (marque blanche
+    et gabarits versionnés) ; défaut : ``default_renderer()``.
     """
     router = APIRouter(tags=["identity"])
+    rendered = renderer if renderer is not None else default_renderer()
 
     @router.get("/login", response_class=HTMLResponse)
     async def login_page(
@@ -727,8 +708,14 @@ def login_router(
             if client_id
             else ""
         )
-        return _LOGIN_PAGE.format(
-            error=_error_block(error), next=html.escape(next_url, quote=True), client_hidden=hidden
+        return rendered.render(
+            "login.html",
+            {
+                "title_label": "connexion",
+                "error": _error_block(error),
+                "next": safe_fragment(html.escape(next_url, quote=True)),
+                "client_hidden": safe_fragment(hidden),
+            },
         )
 
     @router.post("/login")
@@ -789,38 +776,6 @@ def login_router(
     return router
 
 
-_REGISTER_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — inscription</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 24rem; }}
-    label {{ display: block; margin: 0.6rem 0 0.2rem; }}
-    input {{ width: 100%; padding: 0.4rem; box-sizing: border-box; }}
-    button {{ margin-top: 1rem; padding: 0.5rem 1.2rem; }}
-    .error {{ color: #b00020; }}
-    .hint {{ color: #555; }}
-  </style>
-</head>
-<body>
-  <h1>Création d'un compte PurIdentityServer</h1>
-  {error}<form method="post" action="/signup">
-    <input type="hidden" name="next" value="{next}">
-    {client_hidden}<label>Adresse email <input type="email" name="email" required autofocus></label>
-    <label>Mot de passe
-      <input type="password" name="password" required
-             minlength="{min_length}" maxlength="{max_length}">
-      <small class="hint">Exigences : {requirements}</small>
-    </label>
-    <button type="submit">Créer le compte</button>
-  </form>
-  <p><a href="{cancel_url}">Refuser l'inscription</a></p>
-</body>
-</html>
-"""
-
-
 def _register_marker_url(next_url: str, value: str) -> str:
     """Ajoute le marqueur ``register=<value>`` à l'URL de retour d'un flow ``prompt=create``.
 
@@ -835,12 +790,12 @@ def _register_marker_url(next_url: str, value: str) -> str:
     return f"{next_url}{separator}register={value}"
 
 
-def _error_block(error: str) -> str:
+def _error_block(error: str) -> Markup:
     """Rend le bloc d'erreur inline du formulaire (lignes HTML échappées)."""
     if not error:
-        return ""
+        return safe_fragment("")
     lines = "<br>".join(html.escape(line) for line in error.splitlines() if line)
-    return f'<p class="error">{lines}</p>'
+    return safe_fragment(f'<p class="error">{lines}</p>')
 
 
 def _signup_error_redirect(next_url: str, violations: Sequence[str]) -> RedirectResponse:
@@ -873,6 +828,7 @@ def signup_router(
     *,
     resolve_password_policy: Callable[[str], Awaitable[PasswordPolicy]] | None = None,
     default_password_policy: PasswordPolicy = _DEFAULT_PASSWORD_POLICY,
+    renderer: Renderer | None = None,
 ) -> APIRouter:
     """Construit le routeur ``/signup`` (formulaire d'inscription HTML).
 
@@ -894,9 +850,12 @@ def signup_router(
     de ``clients_seed``) ; sans client ou sans surcharge,
     ``default_password_policy`` (politique serveur) s'applique.
     ``resolve_session_lifetime`` s'applique comme sur ``/login`` (durée de
-    session cookie par client du flow).
+    session cookie par client du flow). ``renderer`` rend la page via le
+    gabarit ``signup.html`` (marque blanche et gabarits versionnés) ;
+    défaut : ``default_renderer()``.
     """
     router = APIRouter(tags=["identity"])
+    rendered = renderer if renderer is not None else default_renderer()
 
     @router.get("/signup", response_class=HTMLResponse)
     async def signup_page(
@@ -918,14 +877,20 @@ def signup_router(
         policy = await _resolve_signup_policy(
             client_id, resolve_password_policy, default_password_policy
         )
-        return _REGISTER_PAGE.format(
-            error=_error_block(error),
-            next=html.escape(next_url, quote=True),
-            client_hidden=hidden,
-            min_length=policy.min_length,
-            max_length=policy.max_length,
-            requirements=html.escape(policy.describe()),
-            cancel_url=html.escape(_register_marker_url(next_url, "cancelled"), quote=True),
+        return rendered.render(
+            "signup.html",
+            {
+                "title_label": "inscription",
+                "error": _error_block(error),
+                "next": safe_fragment(html.escape(next_url, quote=True)),
+                "client_hidden": safe_fragment(hidden),
+                "min_length": policy.min_length,
+                "max_length": policy.max_length,
+                "requirements": policy.describe(),
+                "cancel_url": safe_fragment(
+                    html.escape(_register_marker_url(next_url, "cancelled"), quote=True)
+                ),
+            },
         )
 
     @router.post("/signup")
@@ -989,116 +954,6 @@ def signup_router(
 
 # ── authentification forte (MFA, issue #286) ─────────────────────────────────
 
-_MFA_ENROLL_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — authentification forte</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 26rem; }}
-    label {{ display: block; margin: 0.6rem 0 0.2rem; }}
-    input {{ width: 100%; padding: 0.4rem; box-sizing: border-box; }}
-    button {{ margin-top: 1rem; padding: 0.5rem 1.2rem; margin-right: 0.5rem; }}
-    .error {{ color: #b00020; }}
-    .hint {{ color: #555; }}
-    .qr {{ display: block; margin: 1rem 0; width: 180px; height: 180px; }}
-    .secret {{ font-family: monospace; word-break: break-all; }}
-  </style>
-</head>
-<body>
-  <h1>Authentification forte</h1>
-  <p class="hint">Scannez ce QR code avec votre application d'authentification
-  (Aegis, Google Authenticator, 1Password…), puis saisissez le code affiché
-  pour confirmer l'enrollment.</p>
-  <img class="qr" src="{qr}" alt="QR code d'enrollment">
-  <p class="secret">Clé manuelle : <code>{secret}</code></p>
-  {error}<form method="post" action="/mfa">
-    <input type="hidden" name="action" value="enroll">
-    <input type="hidden" name="next" value="{next}">
-    <label>Code à 6 chiffres
-      <input type="text" name="code" inputmode="numeric" pattern="[0-9 ]+"
-             autocomplete="one-time-code" required autofocus>
-    </label>
-    <button type="submit">Confirmer l'enrollment</button>
-  </form>
-  <p><a href="{cancel_url}">Annuler</a></p>
-</body>
-</html>
-"""
-
-_MFA_VERIFY_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — vérification</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 26rem; }}
-    label {{ display: block; margin: 0.6rem 0 0.2rem; }}
-    input {{ width: 100%; padding: 0.4rem; box-sizing: border-box; }}
-    button {{ margin-top: 1rem; padding: 0.5rem 1.2rem; margin-right: 0.5rem; }}
-    .error {{ color: #b00020; }}
-    .hint {{ color: #555; }}
-  </style>
-</head>
-<body>
-  <h1>Vérification</h1>
-  <p class="hint">Saisissez le code de votre application d'authentification
-  ({remaining} codes de secours restants).</p>
-  {error}<form method="post" action="/mfa">
-    <input type="hidden" name="next" value="{next}">
-    <label>Code
-      <input type="text" name="code" inputmode="numeric" pattern="[0-9A-Za-z -]+"
-             autocomplete="one-time-code" required autofocus>
-    </label>
-    <button type="submit" name="action" value="verify">Vérifier</button>
-    <button type="submit" name="action" value="regenerate">Régénérer les codes</button>
-  </form>
-  <p><a href="{cancel_url}">Annuler</a></p>
-</body>
-</html>
-"""
-
-_MFA_CODES_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — codes de secours</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 26rem; }}
-    .hint {{ color: #555; }}
-    pre {{ background: #f4f4f4; padding: 0.8rem; white-space: pre-wrap; }}
-  </style>
-</head>
-<body>
-  <h1>Codes de secours</h1>
-  <p class="hint">Notez-les en lieu sûr : chacun n'est utilisable qu'une seule
-  fois et ils ne seront plus jamais affichés.</p>
-  <pre>{codes}</pre>
-  <p><a href="{continue_url}">Continuer</a></p>
-</body>
-</html>
-"""
-
-_MFA_UNAVAILABLE_PAGE = """<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <title>PurIdentityServer — authentification forte</title>
-  <style>
-    body {{ font-family: sans-serif; margin: 2rem; max-width: 26rem; }}
-    .hint {{ color: #555; }}
-  </style>
-</head>
-<body>
-  <h1>Authentification forte indisponible</h1>
-  <p class="hint">Aucun facteur d'authentification forte n'est configuré sur
-  ce serveur (réglage <code>mfa_factors</code>).</p>
-  <p><a href="{cancel_url}">Retour</a></p>
-</body>
-</html>
-"""
-
-
 # Message d'erreur inline quand un code soumis est refusé (TOTP ou secours) :
 # littéral unique partagé par enrollment, vérification et régénération.
 _MFA_INVALID_CODE = "code invalide"
@@ -1156,12 +1011,19 @@ def _mfa_qr_data_uri(uri: str) -> str:
     return "data:image/svg+xml;base64," + base64.b64encode(svg).decode("ascii")
 
 
-def _mfa_codes_response(codes: Sequence[str], next_url: str) -> HTMLResponse:
+def _mfa_codes_response(
+    codes: Sequence[str], next_url: str, *, renderer: Renderer | None = None
+) -> HTMLResponse:
     """Page unique des codes de secours (affichée une seule fois, sans cache)."""
+    rendered = renderer if renderer is not None else default_renderer()
     response = HTMLResponse(
-        _MFA_CODES_PAGE.format(
-            codes=html.escape("\n".join(codes)),
-            continue_url=html.escape(next_url or "/", quote=True),
+        rendered.render(
+            "mfa_codes.html",
+            {
+                "title_label": "codes de secours",
+                "codes": "\n".join(codes),
+                "continue_url": safe_fragment(html.escape(next_url or "/", quote=True)),
+            },
         )
     )
     response.headers["cache-control"] = "no-store"
@@ -1202,29 +1064,43 @@ class _MfaFlow:
         *,
         factors: Sequence[str],
         issuer_label: str,
+        renderer: Renderer | None = None,
     ) -> None:
         """Réunit le store MFA, le chiffreur de secrets et la politique de facteurs."""
         self._mfa_repository = mfa_repository
         self._secret_cipher = secret_cipher
         self._factors = tuple(factors)
         self._issuer_label = issuer_label
+        self._rendered = renderer if renderer is not None else default_renderer()
 
     async def render(self, *, user_id: str, email: str, next_url: str, error: str) -> HTMLResponse:
         """Rend la page adaptée : vérification, enrollment ou indisponibilité."""
         credential = await self._mfa_repository.get(user_id)
         if credential is not None and credential.activated:
             return HTMLResponse(
-                _MFA_VERIFY_PAGE.format(
-                    error=_error_block(error),
-                    next=html.escape(next_url, quote=True),
-                    remaining=len(credential.backup_code_hashes),
-                    cancel_url=html.escape(_mfa_cancel_url(next_url), quote=True),
+                self._rendered.render(
+                    "mfa_verify.html",
+                    {
+                        "title_label": "vérification",
+                        "error": _error_block(error),
+                        "next": safe_fragment(html.escape(next_url, quote=True)),
+                        "remaining": len(credential.backup_code_hashes),
+                        "cancel_url": safe_fragment(
+                            html.escape(_mfa_cancel_url(next_url), quote=True)
+                        ),
+                    },
                 )
             )
         if "totp" not in self._factors:
             return HTMLResponse(
-                _MFA_UNAVAILABLE_PAGE.format(
-                    cancel_url=html.escape(_mfa_cancel_url(next_url), quote=True),
+                self._rendered.render(
+                    "mfa_unavailable.html",
+                    {
+                        "title_label": "authentification forte indisponible",
+                        "cancel_url": safe_fragment(
+                            html.escape(_mfa_cancel_url(next_url), quote=True)
+                        ),
+                    },
                 )
             )
         return await self._render_enrollment(
@@ -1280,12 +1156,16 @@ class _MfaFlow:
         pending = await self._secret_cipher.decrypt(credential.pending_secret_ciphertext)
         uri = build_otpauth_uri(pending, account=email, issuer=self._issuer_label)
         return HTMLResponse(
-            _MFA_ENROLL_PAGE.format(
-                error=_error_block(error),
-                next=html.escape(next_url, quote=True),
-                qr=_mfa_qr_data_uri(uri),
-                secret=html.escape(pending),
-                cancel_url=html.escape(_mfa_cancel_url(next_url), quote=True),
+            self._rendered.render(
+                "mfa_enroll.html",
+                {
+                    "title_label": "authentification forte",
+                    "error": _error_block(error),
+                    "next": safe_fragment(html.escape(next_url, quote=True)),
+                    "qr": _mfa_qr_data_uri(uri),
+                    "secret": pending,
+                    "cancel_url": safe_fragment(html.escape(_mfa_cancel_url(next_url), quote=True)),
+                },
             )
         )
 
@@ -1315,7 +1195,7 @@ class _MfaFlow:
         codes = generate_backup_codes()
         credential.backup_code_hashes = tuple(hash_backup_code(item) for item in codes)
         await self._mfa_repository.save(credential)
-        return _mfa_codes_response(codes, next_url), True
+        return _mfa_codes_response(codes, next_url, renderer=self._rendered), True
 
     async def _verify(
         self, user_id: str, code: str, next_url: str, throttle_key: str
@@ -1353,7 +1233,7 @@ class _MfaFlow:
         credential.backup_code_hashes = tuple(hash_backup_code(item) for item in codes)
         await self._mfa_repository.save(credential)
         await _login_throttle.reset(throttle_key)
-        return _mfa_codes_response(codes, next_url), True
+        return _mfa_codes_response(codes, next_url, renderer=self._rendered), True
 
     async def _code_failure(
         self, next_url: str, throttle_key: str, message: str
@@ -1412,6 +1292,7 @@ def mfa_router(
     factors: Sequence[str],
     issuer: str,
     resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None,
+    renderer: Renderer | None = None,
 ) -> APIRouter:
     """Construit le routeur ``/mfa`` (authentification forte, issue #286).
 
@@ -1424,7 +1305,9 @@ def mfa_router(
     tout renvoie par ``/login`` avec ``next`` reconduit. Une action
     validant un code réécrit la session au niveau ``loa2`` (step-up,
     issue #373), ``resolve_session_lifetime`` appliquant la durée de
-    cookie du client du ``next`` (motif ``login_router``).
+    cookie du client du ``next`` (motif ``login_router``). ``renderer``
+    rend les pages via les gabarits (marque blanche, issue #368) ; défaut :
+    ``default_renderer()``.
 
     Montée par la composition root seulement si ``Settings.mfa_enabled``
     (motif ``federation_enabled``) ; ``issuer`` fournit le libellé de
@@ -1436,6 +1319,7 @@ def mfa_router(
         secret_cipher,
         factors=factors,
         issuer_label=_mfa_issuer_label(issuer),
+        renderer=renderer,
     )
 
     @router.get("/mfa", response_class=HTMLResponse)

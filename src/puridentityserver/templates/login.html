@@ -1,0 +1,13 @@
+{% extends "_base.html" %}
+{% block content %}
+  <h1>Connexion à {{ service_name }}</h1>
+  {# error est pré-construit (lignes échappées) : injecté tel quel, jamais d'utilisateur brut. #}
+  {{ error }}<form method="post" action="/login">
+    {# next est pré-échappé par html.escape (attribut) : injecté tel quel. #}
+    <input type="hidden" name="next" value="{{ next }}">
+    {# client_hidden est pré-construit (attribut échappé) : injecté tel quel. #}
+    {{ client_hidden }}<label>Email <input type="email" name="username" required></label>
+    <label>Mot de passe <input type="password" name="password" required></label>
+    <button type="submit">Se connecter</button>
+  </form>
+{% endblock %}

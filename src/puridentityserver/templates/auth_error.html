@@ -1,0 +1,5 @@
+{% extends "_base.html" %}
+{% block content %}
+  <h1>Requête d'autorisation invalide</h1>
+  <p class="hint"><code>{{ error }}</code> — {{ description }}{% if footnote %}. {{ footnote }}{% endif %}</p>
+{% endblock %}

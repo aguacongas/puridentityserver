@@ -188,6 +188,7 @@ from puridentityserver.interfaces.repositories.readers import ClientReader
 from puridentityserver.interfaces.repositories.revoked_token_repository import (
     RevokedTokenRepository,
 )
+from puridentityserver.templating import Branding, Renderer, RobotsPolicy
 
 _PACKAGE_VERSION = "0.1.0"
 
@@ -252,11 +253,14 @@ def _oid4vci_usecase(
     )
 
 
-def _oid4vp_usecase(settings: Settings) -> OID4VPVerifierUseCase | None:
+def _oid4vp_usecase(
+    settings: Settings, *, renderer: Renderer | None = None
+) -> OID4VPVerifierUseCase | None:
     """Construit le verifier OpenID4VP si activé, ``None`` sinon.
 
     La PKI du verifier (CA + leaf de signature du ``client_id`` x509_hash)
     est persistée quand `oid4vp_pki_path` est renseigné, éphémère sinon.
+    ``renderer`` porte la marque blanche des pages de résultat HTML.
     """
     if not settings.oid4vp_enabled:
         return None
@@ -274,6 +278,7 @@ def _oid4vp_usecase(settings: Settings) -> OID4VPVerifierUseCase | None:
             allow_local_targets=loopback_bind(settings.host)
             or settings.oid4vp_status_list_allow_local_targets
         ),
+        renderer=renderer,
     )
 
 
@@ -452,6 +457,7 @@ def _mount_authorization_routers(
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
     federated_redirect_resolver: _TrustChainRedirectResolver | None = None,
+    renderer: Renderer | None = None,
 ) -> None:
     """Monte ``/authorize`` (+ ``/par`` + ``/consent`` selon la configuration).
 
@@ -473,6 +479,7 @@ def _mount_authorization_routers(
             jarm_signer=jarm_signer,
             issuer=issuer,
             federated_redirect_resolver=federated_redirect_resolver,
+            renderer=renderer,
         )
     )
     app.include_router(
@@ -483,6 +490,7 @@ def _mount_authorization_routers(
             par_usecase=par.usecase if par.enabled else None,
             jarm_signer=jarm_signer,
             issuer=issuer,
+            renderer=renderer,
         )
     )
     if par.enabled:
@@ -593,6 +601,11 @@ class ProtocolDependencies:
         """Construit les manifestes, lecteurs et usecases pour ``settings``."""
         self.settings = settings
         self.stores = stores
+        # Marque blanche + politique robots.txt : validation fail-fast au
+        # démarrage (un réglage invalide lève une erreur claire, jamais une
+        # 500 à l'exécution).
+        self.renderer = Renderer(Branding.from_settings(settings))
+        self.robots = RobotsPolicy.from_settings(settings)
 
         self.key_manager = DefaultKeyManager(stores.key_pair)
         self.session_key_manager = DefaultKeyManager(stores.key_pair, use=KeyUse.SESSION)
@@ -710,7 +723,7 @@ class ProtocolDependencies:
             if settings.oid4vci_enabled
             else None
         )
-        self.oid4vp_usecase = _oid4vp_usecase(settings)
+        self.oid4vp_usecase = _oid4vp_usecase(settings, renderer=self.renderer)
         self.session_management = SessionManagementUseCase()
         self.claims_provider = UserStoreClaimsProvider(self.readers.user)
         self.identity_assurance = IdentityAssuranceUseCase(self.claims_provider, self.readers.user)
@@ -1108,7 +1121,13 @@ class ProtocolDependencies:
         """Monte les endpoints de protocole OIDC/OAuth sur ``app``."""
         # Pages publiques (landing, robots, sitemap, favicon) : le spider ZAP
         # pivote sur la racine - une page 200 est requise pour decouvrir /.
-        app.include_router(landing_router(self.settings.base_url or self.settings.issuer))
+        app.include_router(
+            landing_router(
+                self.settings.base_url or self.settings.issuer,
+                renderer=self.renderer,
+                robots=self.robots,
+            )
+        )
         app.include_router(discovery_router(self.discovery_usecase))
         app.include_router(jwk_set_router(self.jwks_usecase))
         if self.federation_usecase is not None:
@@ -1116,7 +1135,7 @@ class ProtocolDependencies:
             # l'OP. Les routes ne sont montées que si le support est activé —
             # sans lui, aucun chemin n'est exposé.
             app.include_router(federation_router(self.federation_usecase))
-        app.include_router(login_router(self.resolve_session_lifetime))
+        app.include_router(login_router(self.resolve_session_lifetime, renderer=self.renderer))
         if self.settings.mfa_enabled:
             # Authentification forte (issue #286) : enrollment TOTP + codes
             # de secours. Les routes ne sont montées que si la feature est
@@ -1128,6 +1147,7 @@ class ProtocolDependencies:
                     factors=self.settings.mfa_factors,
                     issuer=self.settings.issuer,
                     resolve_session_lifetime=self.resolve_session_lifetime,
+                    renderer=self.renderer,
                 )
             )
         app.include_router(
@@ -1135,6 +1155,7 @@ class ProtocolDependencies:
                 self.resolve_session_lifetime,
                 resolve_password_policy=self.resolve_password_policy,
                 default_password_policy=self.settings.password_policy,
+                renderer=self.renderer,
             )
         )
         app.include_router(auth_router)
@@ -1162,6 +1183,7 @@ class ProtocolDependencies:
             app.include_router(
                 oid4vp_router(
                     oid4vp_usecase=self.oid4vp_usecase,
+                    renderer=self.renderer,
                 )
             )
 
@@ -1186,6 +1208,7 @@ class ProtocolDependencies:
                 _TrustChainRedirectResolver | None,
                 self.federated_resolver,
             ),
+            renderer=self.renderer,
         )
         protocol_token_router = token_router(self.token_usecase, self.client_certificate_headers)
         app.include_router(protocol_token_router)
@@ -1194,7 +1217,7 @@ class ProtocolDependencies:
         # (issue #318) — aucune logique dupliquée, seule l'URL change.
         app.include_router(protocol_token_router, prefix="/mtls")
         app.include_router(device_authorization_router(self.device_usecase))
-        app.include_router(device_page_router(self.device_usecase))
+        app.include_router(device_page_router(self.device_usecase, renderer=self.renderer))
         if self.settings.ciba_enabled:
             app.include_router(
                 backchannel_authorization_router(
@@ -1225,8 +1248,12 @@ class ProtocolDependencies:
         app.include_router(introspect_router(self.introspect_usecase))
         app.include_router(revocation_router(self.revocation_usecase))
         self._mount_ssf(app)
-        app.include_router(logout_router(self.logout_usecase))
-        app.include_router(session_management_router(self.session_management, self.readers.client))
+        app.include_router(logout_router(self.logout_usecase, renderer=self.renderer))
+        app.include_router(
+            session_management_router(
+                self.session_management, self.readers.client, renderer=self.renderer
+            )
+        )
         if self.settings.registration_enabled:
             app.include_router(registration_router(self.registration_usecase))
 

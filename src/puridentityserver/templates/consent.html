@@ -1,0 +1,17 @@
+{% extends "_base.html" %}
+{% block content %}
+  <h1>Autoriser <em>{{ client_id }}</em>&nbsp;?</h1>
+  <p class="hint">L'application <strong>{{ client_id }}</strong> souhaite
+  {{ scope_list }} de votre part :</p>
+  {# scopes est pré-construit (labels échappés + <code>) : injecté tel quel. #}
+  <ul>{{ scopes }}</ul>
+  <p class="hint">Après votre accord, elle recevra la réponse sur
+  <code>{{ redirect_uri }}</code>. Vous pouvez aussi
+  <a href="{{ logout_url }}">vous déconnecter</a> avant de décider.</p>
+  <form method="post" action="/consent">
+    {# hidden est pré-construit (champs échappés) : injecté tel quel. #}
+    {{ hidden }}
+    <button type="submit" name="action" value="authorize">Autoriser</button>
+    <button type="submit" name="action" value="deny" class="action">Refuser</button>
+  </form>
+{% endblock %}

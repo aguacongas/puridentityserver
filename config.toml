@@ -427,6 +427,34 @@ authzen_enabled = true
 client_certificate_header = "X-SSL-Client-Cert"
 client_certificate_dn_header = "X-SSL-Client-S-DN"
 
+# Marque blanche des pages HTML (landing, login, signup, consentement,
+# device, logout, session management, OID4VP, erreurs). Un réglage invalide
+# lève une erreur claire au démarrage (fail-fast) — jamais une 500 à l'exécution.
+# Surchargeables via PURIDENTITYSERVER_BRANDING_* (service_name, page_title,
+# primary_color, custom_css, logo_svg, footer).
+# - branding_service_name  : nom de l'OP affiché sur les pages (défaut PurIdentityServer)
+# - branding_page_title    : titre complet de la page (vide = "<service_name> - <page>")
+# - branding_primary_color : couleur primaire (hex #rrggbb, servie via /branding.css)
+# - branding_custom_css    : CSS additionnel (servi via /branding.css, sans <style>)
+# - branding_logo_svg      : SVG inline affiché dans le header (vide = rien)
+# - branding_footer        : texte de pied de page (vide = rien)
+branding_service_name = "PurIdentityServer"
+branding_page_title = ""
+branding_primary_color = "#1d4ed8"
+branding_custom_css = ""
+branding_logo_svg = ""
+branding_footer = ""
+
+# Politique robots.txt servie sur /robots.txt (deny-by-default : un site
+# d'authentification n'a pas besoin d'être indexé). robots_allow /
+# robots_disallow : chemins absolus séparés par des virgules (ex. "/public,/blog").
+# Surchargeables via PURIDENTITYSERVER_ROBOTS_* (user_agent, allow, disallow,
+# include_sitemap). Sitemap incluse par défaut.
+robots_user_agent = "*"
+robots_allow = ""
+robots_disallow = "/"
+robots_include_sitemap = true
+
 # Secret partagé proxy <-> OP (CWE-290, issue #320) : les en-têtes de
 # certificat ci-dessus ne sont crus que si la requête porte aussi
 # l'en-tête `X-Proxy-Secret` portant la même valeur. Aucune valeur par
