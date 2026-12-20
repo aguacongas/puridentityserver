@@ -38,10 +38,14 @@ from puridentityserver.application.authorize import (
 from puridentityserver.application.consent import ConsentUseCase
 from puridentityserver.application.jarm import JarmSigner
 from puridentityserver.application.par import PushedAuthorizationUseCase
+from puridentityserver.application.session_management import origin_of_url
 from puridentityserver.domain.authorization import Scope
 from puridentityserver.identity.config import CurrentUserOptional
 from puridentityserver.interfaces.api.authorize_error import error_response
 from puridentityserver.interfaces.api.form_post import authorization_response
+from puridentityserver.interfaces.api.security_headers import (
+    strict_content_security_policy,
+)
 from puridentityserver.interfaces.repositories.readers import ClientReader
 from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
@@ -237,7 +241,7 @@ def consent_router(
     async def consent_prompt(
         context: Annotated[_ConsentContext, Depends(_consent_context)],
         params: Annotated[_ConsentQueryParams, Query()],
-    ) -> RedirectResponse | HTMLResponse | str:
+    ) -> RedirectResponse | HTMLResponse:
         user = context.user
         pushed_reference = context.pushed_reference
         request = _authorize_request(params)
@@ -341,7 +345,7 @@ async def _handle_consent(
     jarm_signer: JarmSigner | None = None,
     issuer: str = "",
     renderer: Renderer | None = None,
-) -> RedirectResponse | HTMLResponse | str:
+) -> RedirectResponse | HTMLResponse:
     """Affiche la page ou court-circuite quand le consentement est déjà couvert.
 
     Réutilisée par ``GET /consent`` : la demande est re-validée (URIs et
@@ -407,8 +411,17 @@ def _render_page(
     pushed_reference: str = "",
     *,
     renderer: Renderer | None = None,
-) -> str:
-    """Rend l'écran de consentement (client, scopes et destination)."""
+) -> HTMLResponse:
+    """Rend l'écran de consentement (client, scopes et destination).
+
+    La page porte sa propre ``Content-Security-Policy`` (issue #396) :
+    ``form-action`` admet ``'self'`` (le ``POST /consent``) et l'origine
+    de la ``redirect_uri`` — la décision (acceptation **ou** refus)
+    redirige le navigateur vers le RP, cross-origin par nature. Chromium
+    applique ``form-action`` à toute la chaîne de redirection : sans
+    cette origine, la soumission serait annulée (``net::ERR_ABORTED``).
+    Le middleware global n'écrase pas une CSP déjà présente.
+    """
     rendered = renderer if renderer is not None else default_renderer()
     scopes = [
         f"<li>{html.escape(_SCOPE_LABELS.get(scope, scope.value))} "
@@ -420,7 +433,7 @@ def _render_page(
         for name, value in _consent_params(request, pushed_reference).items()
     )
     redirect_host = urlsplit(request.redirect_uri).netloc
-    return rendered.render(
+    page = rendered.render(
         "consent.html",
         {
             "title_label": "autoriser une application",
@@ -432,6 +445,8 @@ def _render_page(
             "hidden": safe_fragment(hidden),
         },
     )
+    policy = strict_content_security_policy(origin_of_url(request.redirect_uri))
+    return HTMLResponse(page, headers={"Content-Security-Policy": policy})
 
 
 async def _execution_redirect(
