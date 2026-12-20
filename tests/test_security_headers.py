@@ -126,7 +126,8 @@ def test_session_state_has_own_csp_and_no_frame_deny() -> None:
 
     page_nonce = _NONCE_IN_TAG.search(response.text)
     csp_nonce = _NONCE_IN_CSP.search(policy)
-    assert page_nonce is not None and csp_nonce is not None
+    assert page_nonce is not None
+    assert csp_nonce is not None
     assert page_nonce.group(1) == csp_nonce.group(1)
 
 
@@ -138,7 +139,8 @@ def test_session_state_nonce_is_unique_per_response() -> None:
 
     first_nonce = _NONCE_IN_CSP.search(first.headers["content-security-policy"])
     second_nonce = _NONCE_IN_CSP.search(second.headers["content-security-policy"])
-    assert first_nonce is not None and second_nonce is not None
+    assert first_nonce is not None
+    assert second_nonce is not None
     assert first_nonce.group(1) != second_nonce.group(1)
 
 
@@ -156,7 +158,8 @@ def test_form_post_page_carries_nonce_and_rp_form_action() -> None:
 
     page_nonce = _NONCE_IN_TAG.search(response.text)
     csp_nonce = _NONCE_IN_CSP.search(policy)
-    assert page_nonce is not None and csp_nonce is not None
+    assert page_nonce is not None
+    assert csp_nonce is not None
     assert page_nonce.group(1) == csp_nonce.group(1)
     assert 'onload="document.forms[0].submit()"' in response.text
 
