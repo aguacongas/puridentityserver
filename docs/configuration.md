@@ -317,6 +317,48 @@ Le fichier contient actuellement :
 > Note : `PURIDENTITYSERVER_CLIENTS_SEED` et `PURIDENTITYSERVER_USERS_SEED` **remplacent**
 > les valeurs par défaut, ils ne les fusionnent pas. Déclarez l'ensemble complet.
 
+### En-têtes de sécurité (issues #332/#396/#403)
+
+Les trois serveurs (protocol, admin, full) posent un middleware
+d'en-têtes de sécurité sur **toutes** les réponses, sans réglage :
+
+- `Content-Security-Policy` stricte (`default-src 'self'`,
+  `frame-ancestors 'none'`, `form-action 'self'`, `script-src 'self'`)
+  — le style inline reste toléré (`style-src … 'unsafe-inline'`,
+  gabarits de pages) ; `form-action` est **toujours** émis (sans lui,
+  la directive ne se replie pas sur `default-src` : ZAP 10055) et le
+  middleware y ajoute l'origine du RP sur les **pages formulaire de
+  l'OP** (`/login`, `/signup`, `/mfa`) quand la requête porte un
+  paramètre `next` contenant un `redirect_uri` : Chromium applique
+  cette directive à **toute la chaîne de redirection** d'une
+  soumission, en intersection avec la politique du document de départ —
+  sans cette origine, la finale cross-origin serait annulée
+  (`net::ERR_ABORTED`, issues #396/#400) ;
+- `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Permissions-Policy` (caméra, micro, géolocalisation, … désactivés),
+  `Cross-Origin-Opener-Policy: same-origin`,
+  `Cross-Origin-Embedder-Policy: credentialless`,
+  `Cross-Origin-Resource-Policy: same-origin`.
+
+Exceptions **automatiques** (jamais à configurer) :
+
+- `form_post`, `/consent` et `/session_state` portent **leur propre
+  CSP** ; la page `form_post` et la page `consent` limitent
+  `form-action` à l'origine du RP (la décision de consentement — et la
+  soumission `form_post` — redirige le navigateur vers le RP,
+  cross-origin par nature), `form_post` et `/session_state` ajoutant un
+  nonce unique à la réponse pour leur script inline, et l'iframe
+  `/session_state` restant embarquable (`frame-ancestors *`, pas de
+  `X-Frame-Options`) ;
+- les pages formulaire sans `next` exploitable (accès direct à
+  `/login`) gardent `form-action 'self'` : aucune chaîne vers un RP
+  n'est alors en cours ;
+- les chemins Swagger (`/docs`, `/redoc`, `/oauth2-redirect`) reçoivent
+  une politique compatible CDN uniquement si `docs_enabled = true` —
+  **en production : `docs_enabled = false`** (voir plus haut).
+
+Vérification : `curl -sI https://<host>/ | grep -iE 'content-security|x-frame|permissions-policy|cross-origin'`.
+
 ## Exemples
 
 ### Lancement local simple (en mémoire)

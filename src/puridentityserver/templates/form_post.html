@@ -1,5 +1,5 @@
 {% extends "_base.html" %}
-{% block body_class %} onload="document.forms[0].submit()"{% endblock %}
+{% block body_class %} nonce="{{ nonce }}" onload="document.forms[0].submit()"{% endblock %}
 {% block content %}
   <form method="post" action="{{ action }}">
     {{ inputs }}

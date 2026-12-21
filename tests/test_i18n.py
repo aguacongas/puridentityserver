@@ -284,11 +284,12 @@ def test_consent_page_scope_labels_translated() -> None:
         redirect_uri="https://app.example/callback",
         scope="openid profile",
     )
-    page = _render_page(request, renderer=Renderer(default_locale="en"))
-    assert '<html lang="en">' in page
-    assert "View your profile" in page
-    assert "a list of permissions" in page
-    assert "<code>profile</code>" in page
+    response = _render_page(request, renderer=Renderer(default_locale="en"))
+    body = response.body.decode("utf-8")
+    assert '<html lang="en">' in body
+    assert "View your profile" in body
+    assert "a list of permissions" in body
+    assert "<code>profile</code>" in body
 
 
 def test_renderer_missing_catalog_fails_fast(

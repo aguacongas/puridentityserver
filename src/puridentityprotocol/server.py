@@ -173,6 +173,7 @@ from puridentityserver.interfaces.api.protected_resource import protected_resour
 from puridentityserver.interfaces.api.registration import registration_router
 from puridentityserver.interfaces.api.revocation import revocation_router
 from puridentityserver.interfaces.api.same_origin import SameOriginFormGuardMiddleware
+from puridentityserver.interfaces.api.security_headers import SecurityHeadersMiddleware
 from puridentityserver.interfaces.api.session_management import session_management_router
 from puridentityserver.interfaces.api.ssf import ssf_router
 from puridentityserver.interfaces.api.ssf_receiver import ssf_receiver_router
@@ -1288,10 +1289,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         SameOriginFormGuardMiddleware,
         trust_proxy_headers=settings.trust_proxy_headers,
     )
-    # Langue des pages HTML (issue #381) : ajouté en dernier (position 0,
-    # outermost) pour poser request.state.locale/next_path avant tout
-    # autre middleware et handler.
+    # Langue des pages HTML (issue #381) : pose request.state.locale/next_path
+    # avant les handlers (le contexte est lu par le renderer).
     app.add_middleware(LocaleMiddleware, default_locale=settings.default_locale)
+    # Ajouté en dernier donc le plus externe (Starlette) : couvre aussi les
+    # réponses des middlewares CORS et same-origin (issues #332/#396).
+    app.add_middleware(
+        SecurityHeadersMiddleware,
+        docs_enabled=settings.docs_enabled,
+    )
     deps.mount(app)
     return app
 

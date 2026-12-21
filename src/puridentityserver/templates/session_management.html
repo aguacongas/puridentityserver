@@ -1,6 +1,6 @@
 {% extends "_base.html" %}
 {% block content %}
-<script>
+<script nonce="{{ nonce }}">
 (function () {
   "use strict";
   function reply(source, origin, message) {
