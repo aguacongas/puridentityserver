@@ -1,7 +1,7 @@
 """Tests des en-têtes de sécurité (alertes ZAP, issues #332/#396).
 
-- en-têtes globaux sur les pages HTML (CSP stricte avec ``form-action``
-  étendu à l'origine de confiance de l'OP, X-Frame-Options, nosniff,
+- en-têtes globaux sur les pages HTML (CSP stricte **sans**
+  ``form-action`` — issue #400, X-Frame-Options, nosniff,
   Permissions-Policy, COOP/COEP/CORP) et sur les réponses JSON ;
 - page ``/session_state`` : CSP propre avec ``frame-ancestors *`` et
   nonce, exemptée de ``X-Frame-Options`` et de CORP bloquant (iframe
@@ -81,7 +81,7 @@ def test_landing_carries_security_headers() -> None:
     assert response.headers["cross-origin-resource-policy"] == "same-origin"
     policy = response.headers["content-security-policy"]
     assert "frame-ancestors 'none'" in policy
-    assert "form-action 'self'" in policy
+    assert "form-action" not in policy
     assert "script-src 'self'" in policy
     assert "'unsafe-inline'" not in policy.split("script-src")[1].split(";")[0]
 
@@ -96,20 +96,22 @@ def test_json_response_carries_security_headers() -> None:
     assert response.headers["content-security-policy"]
 
 
-def test_csp_form_action_allows_trusted_origin() -> None:
-    """La CSP globale admet l'origine de confiance en plus de ``'self'``.
+def test_csp_global_has_no_form_action() -> None:
+    """La CSP globale ne porte plus ``form-action`` (régression #400).
 
-    Un POST de l'OP (login, mfa, signup) répond par un ``302`` vers
-    l'origine publiée (``base_url``/``issuer``) : Chromium applique
-    ``form-action`` à la redirection, cette origine doit donc figurer
-    dans la directive (issue #396).
+    Chromium applique ``form-action`` à **toute la chaîne de redirection**
+    d'une soumission, en intersection avec la politique du document de
+    départ : la politique globale, qui ignore le RP du flux, annulerait
+    la finale cross-origin (login -> /authorize -> RP, ``ERR_ABORTED``).
+    La directive n'est émise que par les pages qui connaissent leur RP
+    (``consent``, ``form_post``).
     """
     with TestClient(_app()) as client:
         response = client.get("/")
 
     policy = response.headers["content-security-policy"]
-    assert "form-action 'self' https://id.example;" in policy
-    assert "form-action 'self' https://id.example https" not in policy
+    assert "form-action" not in policy
+    assert "frame-ancestors 'none'" in policy
 
 
 def test_session_state_has_own_csp_and_no_frame_deny() -> None:

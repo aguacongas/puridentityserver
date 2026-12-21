@@ -43,10 +43,7 @@ from puridentityserver.interfaces.api.cors import DynamicCORSMiddleware
 from puridentityserver.interfaces.api.identity_resources import identity_resources_router
 from puridentityserver.interfaces.api.openid20_identifiers import openid20_identifiers_router
 from puridentityserver.interfaces.api.security import swagger_oauth2_dependencies
-from puridentityserver.interfaces.api.security_headers import (
-    SecurityHeadersMiddleware,
-    trusted_form_action_origin,
-)
+from puridentityserver.interfaces.api.security_headers import SecurityHeadersMiddleware
 from puridentityserver.interfaces.api.signing_keys import signing_keys_router
 
 _PACKAGE_VERSION = "0.1.0"
@@ -165,7 +162,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         SecurityHeadersMiddleware,
         docs_enabled=settings.docs_enabled,
-        form_action_origins=trusted_form_action_origin(settings.base_url, settings.issuer),
     )
     deps.mount(app)
     return app
