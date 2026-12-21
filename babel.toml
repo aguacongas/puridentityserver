@@ -1,0 +1,19 @@
+# Configuration pybabel - extraction des chaînes des gabarits Jinja2.
+# Extracteur officiel de Jinja2 (jinja2.ext.babel_extract) : couvre
+# `{{ _("...") }}` et `{% trans %}` (mode newstyle) via l'AST du gabarit.
+# PYTHONPATH=src requis (pybabel n'ajoute pas le cwd au sys.path).
+[extractors]
+jinja2 = "jinja2.ext.babel_extract"
+
+[[mappings]]
+method = "jinja2"
+pattern = "*.html"
+keywords = ["_", "gettext", "ngettext", "pgettext", "npgettext"]
+# Options passées à l'extracteur (chaînes : getbool exige un str).
+# `newstyle_gettext`/`trimmed` doivent correspondre au rendu (templating.py).
+newstyle_gettext = "true"
+trimmed = "true"
+trim_blocks = "true"
+lstrip_blocks = "true"
+encoding = "utf-8"
+silent = "false"

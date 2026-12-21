@@ -40,6 +40,7 @@ from puridentityserver.domain.jwe import (
 from puridentityserver.domain.jwks import ALL_SIGNING_ALGORITHMS, JWTAlgorithm
 from puridentityserver.domain.password_policy import PasswordPolicy, PasswordPolicyPatch
 from puridentityserver.domain.ssf import parse_sse_transmitter
+from puridentityserver.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES
 from puridentityserver.infrastructure.persistence.sql.base import DEFAULT_LOCK_WAIT_TIMEOUT_MS
 
 _STORAGE_TYPES = ("memory", "sql")
@@ -896,6 +897,13 @@ class Settings(BaseSettings):
     branding_logo_svg: str = ""
     branding_footer: str = ""
 
+    # Internationalisation des pages HTML publiques (issue #381) : langue
+    # par défaut rendue quand aucun cookie/en-tête ne fournit une langue
+    # supportée. Les langues supportées sont fr, en, es (catalogues
+    # .po/.mo versionnés). Une valeur non supportée lève une erreur claire
+    # au démarrage (jamais une 500 à l'exécution).
+    default_locale: str = DEFAULT_LOCALE
+
     # Politique robots.txt servie sur /robots.txt. Défaut : deny-by-default
     # (Disallow: /) — un site d'authentification n'a pas besoin d'être indexé.
     # robots_allow / robots_disallow : chemins absolus séparés par des virgules
@@ -904,6 +912,17 @@ class Settings(BaseSettings):
     robots_allow: Annotated[tuple[str, ...], NoDecode] = ()
     robots_disallow: Annotated[tuple[str, ...], NoDecode] = ("/",)
     robots_include_sitemap: bool = True
+
+    @field_validator("default_locale")
+    @classmethod
+    def _validate_default_locale(cls, value: str) -> str:
+        """Valide ``default_locale`` contre les langues supportées (fail-fast)."""
+        code = str(value).strip().lower()
+        if code not in SUPPORTED_LOCALES:
+            raise ValueError(
+                f"default_locale {code!r} non supporté (attendu : {', '.join(SUPPORTED_LOCALES)})"
+            )
+        return code
 
     @field_validator("jwks_algorithms", mode="before")
     @classmethod

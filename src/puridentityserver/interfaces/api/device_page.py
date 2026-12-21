@@ -15,19 +15,15 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
-from markupsafe import Markup
 
 from puridentityserver.application.device_authorize import DeviceAuthorizationUseCase
 from puridentityserver.identity.config import CurrentUserOptional
 from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
 
-def _login_hint(user_code: str) -> Markup:
-    """Lien HTML vers /login, avec ``user_code`` préservé dans ``next``."""
-    url = f"/login?next=/device?user_code={quote(html.escape(user_code))}"
-    return safe_fragment(
-        f'Vous devez être connecté pour autoriser l\'appareil : <a href="{url}">se connecter</a>'
-    )
+def _login_url(user_code: str) -> str:
+    """URL ``/login`` avec ``user_code`` préservé dans ``next`` (échappée au rendu)."""
+    return f"/login?next=/device?user_code={quote(user_code)}"
 
 
 def device_page_router(
@@ -57,7 +53,7 @@ def device_page_router(
                 "title_label": "autoriser l'appareil",
                 "user_code": safe_fragment(html.escape(user_code)),
                 "notice": safe_fragment(""),
-                "login_hint": _login_hint(user_code),
+                "login_url": _login_url(user_code),
             },
         )
 

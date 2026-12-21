@@ -1,8 +1,7 @@
 {% extends "_base.html" %}
 {% block content %}
-  <h1>Codes de secours</h1>
-  <p class="hint">Notez-les en lieu sûr : chacun n'est utilisable qu'une seule
-  fois et ils ne seront plus jamais affichés.</p>
+  <h1>{{ _("Codes de secours") }}</h1>
+  <p class="hint">{{ _("Notez-les en lieu sûr : chacun n'est utilisable qu'une seule fois et ils ne seront plus jamais affichés.") }}</p>
   <pre>{{ codes }}</pre>
-  <p><a href="{{ continue_url }}">Continuer</a></p>
+  <p><a href="{{ continue_url }}">{{ _("Continuer") }}</a></p>
 {% endblock %}

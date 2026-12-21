@@ -1,0 +1,396 @@
+# English translations for PROJECT.
+# Copyright (C) 2026 ORGANIZATION
+# This file is distributed under the same license as the PROJECT project.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: PROJECT VERSION\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-21 16:07+0100\n"
+"PO-Revision-Date: 2026-12-21 16:08+0100\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: en\n"
+"Language-Team: en <LL@li.org>\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+#: src/puridentityserver/templates/mfa_verify.html:4
+#, python-format
+msgid ""
+"<p class=\"hint\">Saisissez le code de votre application "
+"d'authentification (%(remaining)s codes de secours restants).</p>"
+msgstr ""
+"<p class=\"hint\">Enter the code from your authenticator app "
+"(%(remaining)s backup codes remaining).</p>"
+
+#: src/puridentityserver/templates/logout_success.html:5
+#, python-format
+msgid "<p class=\"ok\">La session au serveur %(service_name)s a été terminée.</p>"
+msgstr ""
+"<p class=\"ok\">The session to the %(service_name)s server has been "
+"terminated.</p>"
+
+#: src/puridentityserver/templates/oid4vp_result.html:7
+#, python-format
+msgid "<p>Demande : %(request_id)s</p>"
+msgstr "<p>Request: %(request_id)s</p>"
+
+#: src/puridentityserver/templates/signup.html:13
+#, python-format
+msgid "<small class=\"hint\">Exigences : %(requirements)s</small>"
+msgstr "<small class=\"hint\">Requirements: %(requirements)s</small>"
+
+msgid "Acces refuse"
+msgstr "Access denied"
+
+#: src/puridentityserver/templates/logout_error.html:6
+msgid "Accueil"
+msgstr "Home"
+
+#: src/puridentityserver/templates/signup.html:9
+msgid "Adresse email"
+msgstr "Email address"
+
+#: src/puridentityserver/templates/mfa_enroll.html:17
+#: src/puridentityserver/templates/mfa_verify.html:17
+msgid "Annuler"
+msgstr "Cancel"
+
+msgid "Appareil autorisé"
+msgstr "Device authorized"
+
+msgid "Appareil non validé"
+msgstr "Device not validated"
+
+#: src/puridentityserver/templates/consent.html:7
+#, python-format
+msgid ""
+"Après votre accord, elle recevra la réponse sur %(redirect_uri)s. Vous "
+"pouvez aussi <a href=\"%(logout_url)s\">vous déconnecter</a> avant de "
+"décider."
+msgstr ""
+"After your approval, it will receive the response at %(redirect_uri)s. "
+"You can also <a href=\"%(logout_url)s\">log out</a> before deciding."
+
+#: src/puridentityserver/templates/mfa_unavailable.html:4
+msgid ""
+"Aucun facteur d'authentification forte n'est configuré sur ce serveur "
+"(réglage <code>mfa_factors</code>)."
+msgstr ""
+"No strong authentication factor is configured on this server "
+"(<code>mfa_factors</code> setting)."
+
+msgid "Aucun scope demandé"
+msgstr "No scope requested"
+
+#: src/puridentityserver/templates/mfa_enroll.html:3
+msgid "Authentification forte"
+msgstr "Strong authentication"
+
+#: src/puridentityserver/templates/mfa_unavailable.html:3
+msgid "Authentification forte indisponible"
+msgstr "Strong authentication unavailable"
+
+#: src/puridentityserver/templates/consent.html:11
+#: src/puridentityserver/templates/device.html:11
+msgid "Autoriser"
+msgstr "Authorize"
+
+#: src/puridentityserver/templates/consent.html:3
+#, python-format
+msgid "Autoriser <em>%(client_id)s</em>&nbsp;?"
+msgstr "Authorize <em>%(client_id)s</em>&nbsp;?"
+
+#: src/puridentityserver/templates/device.html:3
+msgid "Autoriser cet appareil"
+msgstr "Authorize this device"
+
+#: src/puridentityserver/templates/device_decision.html:5
+msgid "Autoriser un autre appareil"
+msgstr "Authorize another device"
+
+#: src/puridentityserver/templates/mfa_enroll.html:6
+msgid "Clé manuelle :"
+msgstr "Manual key:"
+
+#: src/puridentityserver/templates/mfa_verify.html:11
+msgid "Code"
+msgstr "Code"
+
+#: src/puridentityserver/templates/device.html:7
+msgid "Code de l'appareil"
+msgstr "Device code"
+
+#: src/puridentityserver/templates/mfa_enroll.html:12
+msgid "Code à 6 chiffres"
+msgstr "6-digit code"
+
+#: src/puridentityserver/templates/mfa_codes.html:3
+msgid "Codes de secours"
+msgstr "Backup codes"
+
+#: src/puridentityserver/templates/landing.html:11
+msgid ""
+"Comptes démo : <code>alice@example.com</code> / <code>password</code> "
+"(admin) &nbsp;—&nbsp; <code>bob@example.com</code> / "
+"<code>password</code> (user)"
+msgstr ""
+"Demo accounts: <code>alice@example.com</code> / <code>password</code> "
+"(admin) &nbsp;—&nbsp; <code>bob@example.com</code> / "
+"<code>password</code> (user)"
+
+#: src/puridentityserver/templates/mfa_enroll.html:15
+msgid "Confirmer l'enrollment"
+msgstr "Confirm enrollment"
+
+#: src/puridentityserver/templates/missing_parameters.html:4
+msgid ""
+"Conformément à la RFC 6749 §3.1.1, la demande ne peut pas être traitée "
+"car un paramètre obligatoire (dont <code>response_type</code>) est "
+"absent."
+msgstr ""
+"According to RFC 6749 §3.1.1, the request cannot be processed because a "
+"required parameter (including <code>response_type</code>) is missing."
+
+#: src/puridentityserver/templates/login.html:3
+#, python-format
+msgid "Connexion à %(service_name)s"
+msgstr "Sign in to %(service_name)s"
+
+msgid "Consulter votre adresse e-mail"
+msgstr "View your email address"
+
+msgid "Consulter votre adresse postale"
+msgstr "View your postal address"
+
+msgid "Consulter votre numéro de téléphone"
+msgstr "View your phone number"
+
+msgid "Consulter votre profil"
+msgstr "View your profile"
+
+#: src/puridentityserver/templates/form_post.html:6
+#: src/puridentityserver/templates/mfa_codes.html:6
+msgid "Continuer"
+msgstr "Continue"
+
+#: src/puridentityserver/templates/signup.html:3
+#, python-format
+msgid "Création d'un compte %(service_name)s"
+msgstr "Creating a %(service_name)s account"
+
+#: src/puridentityserver/templates/signup.html:17
+msgid "Créer le compte"
+msgstr "Create the account"
+
+#: src/puridentityserver/templates/logout_error.html:3
+msgid "Demande de déconnexion invalide"
+msgstr "Invalid logout request"
+
+msgid "Demande inconnue"
+msgstr "Unknown request"
+
+#: src/puridentityserver/templates/landing.html:7
+msgid "Discovery (RFC 8414)"
+msgstr "Discovery (RFC 8414)"
+
+#: src/puridentityserver/templates/login.html:9
+msgid "Email"
+msgstr "Email"
+
+#: src/puridentityserver/templates/landing.html:8
+msgid "JWKS (RFC 7517)"
+msgstr "JWKS (RFC 7517)"
+
+#: src/puridentityserver/templates/consent.html:4
+#, python-format
+msgid ""
+"L'application <strong>%(client_id)s</strong> souhaite %(scope_list)s de "
+"votre part :"
+msgstr ""
+"The application <strong>%(client_id)s</strong> wants %(scope_list)s from "
+"you:"
+
+msgid "La credential a ete verifiee avec succes."
+msgstr "The credential was verified successfully."
+
+#: src/puridentityserver/templates/logout_success.html:8
+msgid "Les applications que vous utilisiez sont averties de la déconnexion."
+msgstr "The applications you were using have been notified of the logout."
+
+#: src/puridentityserver/templates/login.html:10
+#: src/puridentityserver/templates/signup.html:10
+msgid "Mot de passe"
+msgstr "Password"
+
+#: src/puridentityserver/templates/mfa_codes.html:4
+msgid ""
+"Notez-les en lieu sûr : chacun n'est utilisable qu'une seule fois et ils "
+"ne seront plus jamais affichés."
+msgstr ""
+"Write them down in a safe place: each can only be used once and they will"
+" never be shown again."
+
+msgid "OpenID4VP non active"
+msgstr "OpenID4VP not enabled"
+
+#: src/puridentityserver/templates/missing_parameters.html:4
+msgid "Paramètres requis manquants :"
+msgstr "Required parameters missing:"
+
+msgid "Presentation acceptee"
+msgstr "Presentation accepted"
+
+msgid "Presentation refusee"
+msgstr "Presentation rejected"
+
+#: src/puridentityserver/templates/mfa_enroll.html:5
+msgid "QR code d'enrollment"
+msgstr "Enrollment QR code"
+
+#: src/puridentityserver/templates/consent.html:12
+#: src/puridentityserver/templates/device.html:12
+msgid "Refuser"
+msgstr "Deny"
+
+#: src/puridentityserver/templates/signup.html:19
+msgid "Refuser l'inscription"
+msgstr "Decline registration"
+
+#: src/puridentityserver/templates/auth_error.html:3
+#: src/puridentityserver/templates/missing_parameters.html:3
+msgid "Requête d'autorisation invalide"
+msgstr "Invalid authorization request"
+
+msgid "Rester connecté hors ligne (refresh token)"
+msgstr "Stay connected offline (refresh token)"
+
+#: src/puridentityserver/templates/mfa_unavailable.html:5
+msgid "Retour"
+msgstr "Back"
+
+#: src/puridentityserver/templates/logout_success.html:9
+msgid "Revenir à l'accueil"
+msgstr "Back to home"
+
+#: src/puridentityserver/templates/mfa_verify.html:15
+msgid "Régénérer les codes"
+msgstr "Regenerate codes"
+
+msgid "Réponse d'autorisation"
+msgstr "Authorization response"
+
+msgid "S'identifier (OpenID)"
+msgstr "Sign in (OpenID)"
+
+#: src/puridentityserver/templates/device.html:4
+msgid ""
+"Saisissez le code à 8 caractères affiché par votre appareil (ex. <code"
+">WDJB-MJHT</code>)."
+msgstr ""
+"Enter the 8-character code displayed by your device (e.g. <code>WDJB-"
+"MJHT</code>)."
+
+#: src/puridentityserver/templates/mfa_enroll.html:4
+msgid ""
+"Scannez ce QR code avec votre application d'authentification (Aegis, "
+"Google Authenticator, 1Password.), puis saisissez le code affiché pour "
+"confirmer l'enrollment."
+msgstr ""
+"Scan this QR code with your authenticator app (Aegis, Google "
+"Authenticator, 1Password.), then enter the displayed code to confirm "
+"enrollment."
+
+#: src/puridentityserver/templates/login.html:11
+msgid "Se connecter"
+msgstr "Sign in"
+
+#: src/puridentityserver/templates/landing.html:5
+msgid ""
+"Serveur <strong>OpenID Connect</strong> (OIDC) conforme aux specs OIDC / "
+"OAuth 2.0 : flows Authorization Code + PKCE, découverte, JWKS, sessions "
+"de navigateur."
+msgstr ""
+"<strong>OpenID Connect</strong> (OIDC) server compliant with the OIDC / "
+"OAuth 2.0 specs: Authorization Code + PKCE flows, discovery, JWKS, "
+"browser sessions."
+
+msgid "Session differente de celle d'initiation de la demande."
+msgstr "Session different from the one that initiated the request."
+
+#: src/puridentityserver/templates/landing.html:9
+msgid "Sitemap"
+msgstr "Sitemap"
+
+#: src/puridentityserver/templates/device.html:14
+msgid "Vous devez être connecté pour autoriser l'appareil : "
+msgstr "You must be connected to authorize the device: "
+
+#: src/puridentityserver/templates/logout_success.html:4
+msgid "Vous êtes déconnecté"
+msgstr "You are logged out"
+
+#: src/puridentityserver/templates/mfa_verify.html:3
+msgid "Vérification"
+msgstr "Verification"
+
+#: src/puridentityserver/templates/mfa_verify.html:14
+msgid "Vérifier"
+msgstr "Verify"
+
+msgid "appareil"
+msgstr "device"
+
+msgid "aucun droit"
+msgstr "no permission"
+
+msgid "authentification forte"
+msgstr "strong authentication"
+
+msgid "authentification forte indisponible"
+msgstr "strong authentication unavailable"
+
+msgid "autoriser l'appareil"
+msgstr "authorize the device"
+
+msgid "autoriser une application"
+msgstr "authorize an application"
+
+msgid "codes de secours"
+msgstr "backup codes"
+
+msgid "connexion"
+msgstr "sign in"
+
+msgid "déconnexion"
+msgstr "logout"
+
+msgid "erreur de la demande d'autorisation"
+msgstr "authorization request error"
+
+msgid "inscription"
+msgstr "registration"
+
+msgid "réponse non reçue"
+msgstr "response not received"
+
+msgid "résultat"
+msgstr "result"
+
+#: src/puridentityserver/templates/device.html:14
+msgid "se connecter"
+msgstr "log in"
+
+msgid "session state"
+msgstr "session state"
+
+msgid "une liste de droits"
+msgstr "a list of permissions"
+
+msgid "vérification"
+msgstr "verification"
+

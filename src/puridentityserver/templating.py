@@ -26,6 +26,7 @@ valide au constructeur que les gabarits connus existent et sont compilables.
 
 from __future__ import annotations
 
+import gettext
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -35,7 +36,16 @@ from typing import Any, Protocol
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, Template
 from markupsafe import Markup
 
+from puridentityserver.i18n import (
+    DEFAULT_LOCALE,
+    SUPPORTED_LOCALES,
+    current_locale,
+    current_next_path,
+    supported_locale,
+)
+
 _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+_LOCALE_DIR = Path(__file__).resolve().parent / "locale"
 
 #: Gabarits connus rendus par l'OP — vérifiés au constructeur de ``Renderer``.
 KNOWN_TEMPLATES: tuple[str, ...] = (
@@ -233,6 +243,64 @@ class RobotsPolicy:
         return content
 
 
+def _load_translations(locale: str) -> gettext.GNUTranslations:
+    """Charge le catalogue ``.mo`` de ``locale`` (fail-fast).
+
+    Args:
+        locale: code de langue supporté (``fr``/``en``/``es``).
+
+    Returns:
+        Catalogue gettext de la langue.
+
+    Raises:
+        ValueError: si le catalogue n'est pas présent ou illisible.
+    """
+    try:
+        return gettext.translation(
+            "puridentityserver",
+            localedir=str(_LOCALE_DIR),
+            languages=[locale],
+            fallback=False,
+        )
+    except (FileNotFoundError, OSError) as exc:
+        raise ValueError(
+            f"Catalogue de traduction introuvable ou illisible pour la langue {locale!r} "
+            f"(attendu : {_LOCALE_DIR}/{locale}/LC_MESSAGES/puridentityserver.mo)"
+        ) from exc
+
+
+def _make_env(translations: gettext.GNUTranslations) -> Environment:
+    """Construit un environnement Jinja2 avec gettext installé.
+
+    Le gettext est installé via l'extension ``jinja2.ext.i18n`` (mode
+    ``newstyle``) : le gabarit appelle ``{{ _("...") }}`` ou ``{% trans %}``
+    et la traduction est résolue par le catalogue ``.mo`` de la langue. Le
+    mode ``newstyle`` préserve le HTML du msgid (inséré tel quel) et
+    échappe les variables passées (``%(name)s`` → valeur
+    échappée) ; l'extracteur Babel reconnaît le mîme mode via
+    ``newstyle_gettext = true``.
+
+    Args:
+        translations: catalogue gettext de la langue cible.
+
+    Returns:
+        Environnement Jinja2 compilable (autoescape, StrictUndefined).
+    """
+    env = Environment(
+        loader=FileSystemLoader(_TEMPLATES_DIR),
+        autoescape=True,
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+    env.policies["ext.i18n.trimmed"] = True
+    env.add_extension("jinja2.ext.i18n")
+    # Méthode injectée sur l'environnement par l'extension i18n ajoutée
+    # ci-dessus (absente des stubs Jinja2).
+    env.install_gettext_translations(translations, newstyle=True)  # type: ignore[attr-defined]
+    return env
+
+
 def _safe_get_template(env: Environment, name: str) -> Template | str:
     """Charge ``name`` ; en cas d'échec, renvoie le message d'erreur."""
     try:
@@ -249,66 +317,137 @@ def default_renderer() -> Renderer:
 def safe_fragment(fragment: str) -> Markup:
     """Marque ``fragment`` comme HTML sûr pour Jinja.
 
-    Invariant : ``fragment`` est construit en amont — chaque valeur
+    Invariant : ``fragment`` est construit en amont - chaque valeur
     personnelle y passée via ``html.escape(...)`` (``quote=True`` pour les
-    attributs) — jamais une valeur libre non échappée. Ces fragments sont
+    attributs) - jamais une valeur libre non échappée. Ces fragments sont
     insérés tels quels dans les gabarits (autoescape Jinja les laisse
     intacts) ; jamais de ``| safe`` dans un gabarit (règle SonarCloud
     Web:S5247).
     """
-    return Markup(fragment)  # ruff: ignore[unsafe-markup-use] — invariant documenté : fragment échappé
+    return Markup(fragment)  # ruff: ignore[unsafe-markup-use] - invariant documenté : fragment échappé
 
 
 class Renderer:
     """Rend les gabarits de marque via l'environnement Jinja2 du package.
 
-    Fail-fast au constructeur : chaque gabarit connu est chargé et compilé ;
-    un gabarit absent ou invalide lève une ``ValueError`` explicite (jamais
-    une 500 à l'exécution).
+    Chaque langue supportée possède son propre environnement Jinja2 (avec
+    le catalogue gettext correspondant installé), compilé au constructeur :
+    un catalogue absent ou un gabarit invalide lève une ``ValueError``
+    explicite (jamais une 500 à l'exécution).
     """
 
-    def __init__(self, branding: Branding | None = None) -> None:
-        """Compile tous les gabarits connus (fail-fast au constructeur).
+    def __init__(
+        self,
+        branding: Branding | None = None,
+        *,
+        default_locale: str = DEFAULT_LOCALE,
+    ) -> None:
+        """Compile tous les gabarits connus pour chaque langue (fail-fast).
 
-        Un gabarit absent ou invalide lève une ``ValueError`` explicite
-        portant le nom des gabarits concernés.
+        Un catalogue de traduction absent, un gabarit absent ou invalide
+        lève une ``ValueError`` explicite portant le nom des gabarits
+        concernés.
+
+        Args:
+            branding: marque à injecter (vide par défaut).
+            default_locale: langue de repli quand ``locale`` est absent ou
+                non supporté à la requête (``Settings.default_locale``).
         """
         self.branding = branding if branding is not None else Branding()
-        env = Environment(
-            loader=FileSystemLoader(_TEMPLATES_DIR),
-            autoescape=True,
-            undefined=StrictUndefined,
-            trim_blocks=True,
-            lstrip_blocks=True,
-        )
-        self._templates: dict[str, Template] = {}
-        missing: list[str] = []
-        for name in KNOWN_TEMPLATES:
-            template = _safe_get_template(env, name)
-            if isinstance(template, Template):
-                self._templates[name] = template
-            else:
-                missing.append(template)
-        if missing:
-            raise ValueError(
-                "Gabarit(s) de marque introuvable(s) ou invalide(s) : " + "; ".join(missing)
-            )
+        self.default_locale = supported_locale(default_locale, fallback=DEFAULT_LOCALE)
+        self._templates: dict[str, dict[str, Template]] = {}
+        self._translations: dict[str, gettext.GNUTranslations] = {}
+        for locale in SUPPORTED_LOCALES:
+            translations = _load_translations(locale)
+            self._translations[locale] = translations
+            env = _make_env(translations)
+            templates: dict[str, Template] = {}
+            missing: list[str] = []
+            for name in KNOWN_TEMPLATES:
+                template = _safe_get_template(env, name)
+                if isinstance(template, Template):
+                    templates[name] = template
+                else:
+                    missing.append(template)
+            if missing:
+                raise ValueError(
+                    f"Gabarit(s) de marque introuvable(s) ou invalide(s) "
+                    f"(langue {locale!r}) : " + "; ".join(missing)
+                )
+            self._templates[locale] = templates
 
-    def render(self, template_name: str, context: Mapping[str, Any] | None = None) -> str:
+    def _resolve_locale(self, locale: str | None) -> str:
+        """Langue effective : explicite, sinon contexte de requête, sinon repli."""
+        candidate = locale if locale is not None else current_locale()
+        return supported_locale(candidate, fallback=self.default_locale)
+
+    def gettext(self, text: str, *, locale: str | None = None) -> str:
+        """Traduit ``text`` via le catalogue de la langue effective.
+
+        Usage : chaînes fixes construites côté Python et affichées sur une
+        page HTML (libellés de scopes du consentement…). Une chaîne absente
+        du catalogue est rendue telle quelle (msgid) — cas des valeurs
+        dynamiques (descriptions d'erreur OAuth, motifs de rejet wallet),
+        qui ne sont jamais traduites.
+
+        Args:
+            text: chaîne source (msgid français, ou valeur dynamique).
+            locale: langue cible, ou ``None`` (contexte de requête posé par
+                ``LocaleMiddleware``, sinon ``default_locale``).
+
+        Returns:
+            Traduction, ou ``text`` inchangé si absent du catalogue.
+        """
+        return self._translations[self._resolve_locale(locale)].gettext(text)
+
+    def render(
+        self,
+        template_name: str,
+        context: Mapping[str, Any] | None = None,
+        *,
+        locale: str | None = None,
+    ) -> str:
         """Rend ``template_name`` avec ``context``.
 
-        ``title_label`` (facultatif) est consommé pour composer le ``<title>``
-        (``service_name — label``) ; ``branding.page_title``, s'il est
-        renseigné, prime et est utilisé tel quel.
+        ``locale`` sélectionne le catalogue de traduction ; absent ou non
+        supporté, la langue du contexte de requête (``LocaleMiddleware``)
+        puis la langue de repli (``default_locale``) sont utilisées. Les
+        clés ``title_label`` et ``page_title`` sont consommées pour composer
+        le ``<title>`` : ``branding.page_title`` (configuration de marque,
+        jamais traduite) prime ; sinon ``page_title`` (traduit, usage tel
+        quel) ; sinon ``service_name - title_label`` (traduit) ; sinon
+        ``service_name``. ``page_title`` et ``title_label`` passés depuis le
+        contexte sont traduits via le catalogue ``.mo`` de la langue.
+        ``next_path`` (facultatif, défaut ``/``) est le chemin de la page
+        courante, injecté au gabarit pour le sélecteur de langue.
+
+        Args:
+            template_name: nom du gabarit à rendre.
+            context: contexte de rendu (``title_label``/``page_title`` consommés).
+            locale: langue de rendu (``fr``/``en``/``es``), ou ``None``.
+
+        Returns:
+            HTML rendu.
         """
+        resolved = self._resolve_locale(locale)
         try:
-            template = self._templates[template_name]
+            template = self._templates[resolved][template_name]
         except KeyError as exc:
-            raise ValueError(f"Gabarit inconnu : {template_name!r}") from exc
+            raise ValueError(f"Gabarit inconnu : {template_name!r} (langue {resolved!r})") from exc
         ctx = dict(context or {})
-        title_label = str(ctx.pop("title_label", "")).strip()
+        ctx["locale"] = resolved
+        ctx["next_path"] = str(ctx.get("next_path") or current_next_path() or "/").strip() or "/"
+        translations = self._translations[resolved]
+        page_title = str(ctx.pop("page_title", "") or "").strip()
+        if page_title:
+            page_title = translations.gettext(page_title)
+        title_label = str(ctx.pop("title_label", "") or "").strip()
+        if title_label:
+            title_label = translations.gettext(title_label)
         if self.branding.page_title:
             title = self.branding.page_title
+        elif page_title:
+            title = page_title
         elif title_label:
             title = f"{self.branding.service_name} - {title_label}"
         else:

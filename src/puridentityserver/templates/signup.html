@@ -1,18 +1,20 @@
 {% extends "_base.html" %}
 {% block content %}
-  <h1>Création d'un compte {{ service_name }}</h1>
+  <h1>{% trans service_name=service_name %}Création d'un compte {{ service_name }}{% endtrans %}</h1>
   {# error est pré-construit (lignes échappées) : injecté tel quel, jamais d'utilisateur brut. #}
   {{ error }}<form method="post" action="/signup">
     {# next est pré-échappé par html.escape (attribut) : injecté tel quel. #}
     <input type="hidden" name="next" value="{{ next }}">
     {# client_hidden est pré-construit (attribut échappé) : injecté tel quel. #}
-    {{ client_hidden }}<label>Adresse email <input type="email" name="email" required></label>
-    <label>Mot de passe
+    {{ client_hidden }}<label>{{ _("Adresse email") }} <input type="email" name="email" required></label>
+    <label>{{ _("Mot de passe") }}
       <input type="password" name="password" required
              minlength="{{ min_length }}" maxlength="{{ max_length }}">
+      {% trans requirements=requirements %}
       <small class="hint">Exigences : {{ requirements }}</small>
+      {% endtrans %}
     </label>
-    <button type="submit">Créer le compte</button>
+    <button type="submit">{{ _("Créer le compte") }}</button>
   </form>
-  <p><a href="{{ cancel_url }}">Refuser l'inscription</a></p>
+  <p><a href="{{ cancel_url }}">{{ _("Refuser l'inscription") }}</a></p>
 {% endblock %}

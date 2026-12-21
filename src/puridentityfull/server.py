@@ -18,6 +18,7 @@ from fastapi import FastAPI
 
 from puridentityadmin.server import AdminDependencies
 from puridentityprotocol.server import ProtocolDependencies
+from puridentityserver.i18n import LocaleMiddleware
 from puridentityserver.infrastructure.persistence.stores import build_stores
 from puridentityserver.infrastructure.settings import Settings
 from puridentityserver.interfaces.api.cors import DynamicCORSMiddleware
@@ -57,6 +58,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         SameOriginFormGuardMiddleware,
         trust_proxy_headers=settings.trust_proxy_headers,
     )
+    # Langue des pages HTML (issue #381) : ajouté en dernier (position 0,
+    # outermost) pour poser request.state.locale/next_path avant tout
+    # autre middleware et handler.
+    app.add_middleware(LocaleMiddleware, default_locale=settings.default_locale)
     protocol.mount(app)
     admin.mount(app)
     return app

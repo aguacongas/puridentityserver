@@ -36,6 +36,11 @@ jobs:
       - name: Format
         run: uv run --no-sync --no-build --locked ruff format --check .
 
+      - name: Catalogues de traduction à jour (i18n, issue #381)
+        run: |
+          uv run --no-sync --no-build --locked pybabel compile -d src/puridentityserver/locale --domain puridentityserver
+          git diff --exit-code -- src/puridentityserver/locale
+
       - name: Type check (mypy strict)
         run: uv run --no-sync --no-build --locked mypy src/puridentityserver
 

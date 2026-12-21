@@ -408,10 +408,15 @@ def _render_page(
     *,
     renderer: Renderer | None = None,
 ) -> str:
-    """Rend l'écran de consentement (client, scopes et destination)."""
+    """Rend l'écran de consentement (client, scopes et destination).
+
+    Les libellés de scopes et les tournures « une liste de droits » sont
+    traduits via le catalogue de la langue de la requête (``Renderer.gettext``,
+    issue #381) ; le code du scope lui-même n'est jamais traduit.
+    """
     rendered = renderer if renderer is not None else default_renderer()
     scopes = [
-        f"<li>{html.escape(_SCOPE_LABELS.get(scope, scope.value))} "
+        f"<li>{html.escape(rendered.gettext(_SCOPE_LABELS.get(scope, scope.value)))} "
         f"<code>{html.escape(scope.value)}</code></li>"
         for scope in sorted(_requested_scopes(request), key=lambda s: s.value)
     ]
@@ -425,8 +430,11 @@ def _render_page(
         {
             "title_label": "autoriser une application",
             "client_id": request.client_id,
-            "scope_list": "une liste de droits" if scopes else "aucun droit",
-            "scopes": safe_fragment("".join(scopes) or "<li>Aucun scope demandé</li>"),
+            "scope_list": rendered.gettext("une liste de droits" if scopes else "aucun droit"),
+            "scopes": safe_fragment(
+                "".join(scopes)
+                or f"<li>{html.escape(rendered.gettext('Aucun scope demandé'))}</li>"
+            ),
             "redirect_uri": redirect_host,
             "logout_url": f"/logout?next={quote(request.client_id, safe='')}",
             "hidden": safe_fragment(hidden),
