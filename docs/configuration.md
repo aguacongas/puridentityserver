@@ -323,13 +323,13 @@ Les trois serveurs (protocol, admin, full) posent un middleware
 d'en-têtes de sécurité sur **toutes** les réponses, sans réglage :
 
 - `Content-Security-Policy` stricte (`default-src 'self'`,
-  `frame-ancestors 'none'`, `form-action 'self' <origine de confiance>`,
-  `script-src 'self'`) — le style inline reste toléré
-  (`style-src … 'unsafe-inline'`, gabarits de pages) ; l'origine de
-  confiance est celle de `base_url` (à défaut `issuer`) : Chromium
-  applique `form-action` à **toute la chaîne de redirection** d'une
-  soumission, un POST de l'OP qui répond par un `302` vers cette
-  origine serait sinon annulé (login, mfa, signup) ;
+  `frame-ancestors 'none'`, `script-src 'self'`) — le style inline
+  reste toléré (`style-src … 'unsafe-inline'`, gabarits de pages) ;
+  **pas de `form-action` dans la politique globale** : Chromium
+  applique cette directive à **toute la chaîne de redirection** d'une
+  soumission, en intersection avec la politique du document de départ —
+  le RP, origine propre à chaque flux, y serait bloqué et la
+  navigation annulée (`net::ERR_ABORTED`, issue #400) ;
 - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
   `Permissions-Policy` (caméra, micro, géolocalisation, … désactivés),
   `Cross-Origin-Opener-Policy: same-origin`,
