@@ -1,8 +1,11 @@
-"""Tests des en-têtes de sécurité (alertes ZAP, issues #332/#396).
+"""Tests des en-têtes de sécurité (alertes ZAP, issues #332/#396/#403).
 
-- en-têtes globaux sur les pages HTML (CSP stricte **sans**
-  ``form-action`` — issue #400, X-Frame-Options, nosniff,
+- en-têtes globaux sur les pages HTML (CSP stricte avec
+  ``form-action 'self'`` — ZAP 10055, X-Frame-Options, nosniff,
   Permissions-Policy, COOP/COEP/CORP) et sur les réponses JSON ;
+- pages formulaire (``/login``, ``/signup``, ``/mfa``) : ``form-action``
+  élargi à l'origine du RP portée par le paramètre ``next`` (chaîne
+  ``POST /login → /authorize → RP``, issues #396/#400/#403) ;
 - page ``/session_state`` : CSP propre avec ``frame-ancestors *`` et
   nonce, exemptée de ``X-Frame-Options`` et de CORP bloquant (iframe
   cross-origin légitime des RP) ;
@@ -18,6 +21,7 @@ import base64
 import hashlib
 import re
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -81,7 +85,7 @@ def test_landing_carries_security_headers() -> None:
     assert response.headers["cross-origin-resource-policy"] == "same-origin"
     policy = response.headers["content-security-policy"]
     assert "frame-ancestors 'none'" in policy
-    assert "form-action" not in policy
+    assert "form-action 'self';" in policy
     assert "script-src 'self'" in policy
     assert "'unsafe-inline'" not in policy.split("script-src")[1].split(";")[0]
 
@@ -96,22 +100,52 @@ def test_json_response_carries_security_headers() -> None:
     assert response.headers["content-security-policy"]
 
 
-def test_csp_global_has_no_form_action() -> None:
-    """La CSP globale ne porte plus ``form-action`` (régression #400).
+def test_csp_global_carries_form_action_self() -> None:
+    """La CSP globale porte ``form-action 'self'`` (ZAP 10055, #403).
 
-    Chromium applique ``form-action`` à **toute la chaîne de redirection**
-    d'une soumission, en intersection avec la politique du document de
-    départ : la politique globale, qui ignore le RP du flux, annulerait
-    la finale cross-origin (login -> /authorize -> RP, ``ERR_ABORTED``).
-    La directive n'est émise que par les pages qui connaissent leur RP
-    (``consent``, ``form_post``).
+    Sans la directive, elle ne se replie pas sur ``default-src`` et
+    équivaut à « tout autoriser » pour la soumission de formulaires.
+    Le RP du flux n'y figure pas (propre à chaque flux) : il est ajouté
+    par le middleware sur les pages formulaire (test ci-dessous).
     """
     with TestClient(_app()) as client:
         response = client.get("/")
 
     policy = response.headers["content-security-policy"]
-    assert "form-action" not in policy
+    assert "form-action 'self';" in policy
     assert "frame-ancestors 'none'" in policy
+
+
+@pytest.mark.parametrize("path", ["/login", "/signup", "/mfa"])
+def test_form_pages_admit_flow_rp_origin(path: str) -> None:
+    """La page de formulaire admet le RP du flux dans ``form-action``.
+
+    Chromium applique ``form-action`` à **toute la chaîne de
+    redirection** d'une soumission, en intersection avec la politique du
+    document de départ : la page de départ doit lister l'origine du
+    ``redirect_uri`` portée par ``next``, sinon la finale
+    cross-origin est annulée (``net::ERR_ABORTED``, issues #396/#400).
+    """
+    next_url = (
+        "https://id.example/authorize?response_type=code"
+        "&client_id=sec-headers-app"
+        "&redirect_uri=https%3A%2F%2Frp.example%2Fcb"
+    )
+    with TestClient(_app()) as client:
+        response = client.get(path, params={"next": next_url}, follow_redirects=False)
+
+    policy = response.headers["content-security-policy"]
+    assert "form-action 'self' https://rp.example;" in policy
+
+
+def test_login_page_without_next_keeps_form_action_self() -> None:
+    """Sans ``next`` exploitable, la page garde ``form-action 'self'``."""
+    with TestClient(_app()) as client:
+        response = client.get("/login")
+
+    policy = response.headers["content-security-policy"]
+    assert "form-action 'self';" in policy
+    assert "https://" not in policy.split("form-action")[1].split(";")[0]
 
 
 def test_session_state_has_own_csp_and_no_frame_deny() -> None:
