@@ -38,12 +38,21 @@ _FAVICON_SVG = (
 )
 
 
-def _cacheable(content: str, media_type: str) -> Response:
-    """Réponse publique idempotente, cacheable 60 s (lue par les CDNs et ZAP)."""
+def _cacheable(content: str, media_type: str, *, vary: bool = False) -> Response:
+    """Réponse publique idempotente, cacheable 60 s (lue par les CDNs et ZAP).
+
+    ``vary=True`` (landing HTML uniquement) : la langue rendue dépend du
+    cookie ``puridentityserver_locale`` et de ``Accept-Language`` (#381) —
+    sans ``Vary``, un cache ressert la variante précédente après un clic
+    du sélecteur, la nouvelle langue semblant inopérante (#410).
+    """
+    headers = {"Cache-Control": _CACHE_CONTROL}
+    if vary:
+        headers["Vary"] = "Cookie, Accept-Language"
     return Response(
         content=content,
         media_type=media_type,
-        headers={"Cache-Control": _CACHE_CONTROL},
+        headers=headers,
     )
 
 
@@ -88,7 +97,7 @@ def landing_router(
     @router.get("/", include_in_schema=False)
     async def landing() -> Response:
         """Sert la page d'accueil : surface publique + comptes de démonstration."""
-        return _cacheable(renderer.render("landing.html"), "text/html; charset=utf-8")
+        return _cacheable(renderer.render("landing.html"), "text/html; charset=utf-8", vary=True)
 
     @router.get("/static/css/base.css", include_in_schema=False)
     async def base_css_route() -> Response:
