@@ -780,3 +780,53 @@ démarrage — jamais une 500 à l'exécution.
 Identique à l'existant, sauf `/robots.txt` qui passe en deny-by-default :
 `Disallow: /` servi sans `Allow:` (avant, `Allow: /` était servi). Le sitemap
 reste inséré par défaut.
+
+## Internationalisation des pages HTML (issue #381)
+
+Les pages HTML publiques (landing, login, signup, consentement, device,
+logout, session management, OID4VP, authentification forte et pages
+d'erreur) sont traduites en trois langues via Jinja2 + Babel/gettext :
+`fr` (défaut), `en`, `es`. La langue rendue suit, par ordre de priorité :
+
+1. le cookie `puridentityserver_locale` posé par le sélecteur **FR | EN | ES**
+   affiché sur chaque page (`GET /lang/<code>?next=<page courante>` :
+   `SameSite=Lax`, `Path=/`, `Secure` selon `cookie_secure`, redirection
+   vers `next` assaini anti open-redirect) ;
+2. l'en-tête `Accept-Language` du navigateur (q-values respectées, codes
+   régionaux réduits à leur base, ex. `fr-CA` → `fr`) ;
+3. le réglage `default_locale` (défaut `fr`, surchargeable via
+   `PURIDENTITYSERVER_DEFAULT_LOCALE`).
+
+Une langue non supportée retombe sur `default_locale` (jamais de 500) ;
+une valeur de `default_locale` hors `fr`/`en`/`es` est refusée au démarrage.
+L'attribut `<html lang="…">` reflète la langue rendue.
+
+Ne sont **jamais traduits** : les erreurs OAuth/OIDC renvoyées aux clients
+(JSON, redirections, transport `form_post` — anglais des specs), les
+réponses API, les logs, les messages de certification, les paramètres de
+redirection OAuth, et les chaînes dynamiques interpolées dans les pages
+(exigences de politique de mot de passe, bloc d'erreur des formulaires,
+descriptions d'erreur) affichées telles quelles.
+
+### Catalogues et extraction
+
+Source de vérité : les `.po` versionnés
+(`src/puridentityserver/locale/<lang>/LC_MESSAGES/puridentityserver.po`),
+le catalogue français étant l'identité (`msgid == msgstr`) — le rendu par
+défaut est donc strictement identique à l'existant. Les `.mo` compilés sont
+versionnés avec eux ; la CI recompile (`pybabel compile --domain
+puridentityserver`) et refuse tout diff (gate de fraîcheur).
+
+Pour extraire/traduire après modification d'un gabarit :
+
+```bash
+pybabel extract -F babel.toml -o src/puridentityserver/locale/puridentityserver.pot src/puridentityserver/templates
+pybabel update -i src/puridentityserver/locale/puridentityserver.pot -d src/puridentityserver/locale -D puridentityserver
+# traduire les msgstr dans les trois .po (fr = identité), puis :
+pybabel compile -d src/puridentityserver/locale --domain puridentityserver
+```
+
+Les chaînes fixes construites côté Python et affichées sur les pages
+(`title_label`, libellés de scopes du consentement, titres de résultat)
+suivent le même catalogue : elles sont traduites via
+`Renderer.gettext(...)` et doivent être ajoutées aux trois `.po`.

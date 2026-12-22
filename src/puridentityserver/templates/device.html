@@ -1,17 +1,15 @@
 {% extends "_base.html" %}
 {% block content %}
-  <h1>Autoriser cet appareil</h1>
-  <p class="hint">Saisissez le code à 8 caractères affiché par votre
-  appareil (ex. <code>WDJB-MJHT</code>).</p>
+  <h1>{{ _("Autoriser cet appareil") }}</h1>
+  <p class="hint">{{ _("Saisissez le code à 8 caractères affiché par votre appareil (ex. <code>WDJB-MJHT</code>).") }}</p>
   {# notice est pré-construit (attributs échappés) : injecté tel quel. #}
   {{ notice }}<form method="post" action="/device">
-    <label>Code de l'appareil
+    <label>{{ _("Code de l'appareil") }}
       {# user_code est pré-échappé par html.escape : injecté tel quel. #}
       <input name="user_code" value="{{ user_code }}" required>
     </label>
-    <button type="submit" name="action" value="authorize">Autoriser</button>
-    <button type="submit" name="action" value="deny" class="action">Refuser</button>
+    <button type="submit" name="action" value="authorize">{{ _("Autoriser") }}</button>
+    <button type="submit" name="action" value="deny" class="action">{{ _("Refuser") }}</button>
   </form>
-  {# login_hint est pré-construit (attributs échappés) : injecté tel quel. #}
-  <p class="hint">{{ login_hint }}</p>
+  <p class="hint">{{ _("Vous devez être connecté pour autoriser l'appareil : ") }}<a href="{{ login_url }}">{{ _("se connecter") }}</a></p>
 {% endblock %}

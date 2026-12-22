@@ -1,21 +1,18 @@
 {% extends "_base.html" %}
 {% block content %}
-  <h1>Authentification forte</h1>
-  <p class="hint">Scannez ce QR code avec votre application d'authentification
-  (Aegis, Google Authenticator, 1Password…), puis saisissez le code affiché
-  pour confirmer l'enrollment.</p>
-  <img class="qr" src="{{ qr }}" alt="QR code d'enrollment">
-  <p class="secret">Clé manuelle : <code>{{ secret }}</code></p>
+  <h1>{{ _("Authentification forte") }}</h1>
+  <p class="hint">{{ _("Scannez ce QR code avec votre application d'authentification (Aegis, Google Authenticator, 1Password.), puis saisissez le code affiché pour confirmer l'enrollment.") }}</p>
+  <img class="qr" src="{{ qr }}" alt="{{ _("QR code d'enrollment") }}">
+  <p class="secret">{{ _("Clé manuelle :") }} <code>{{ secret }}</code></p>
   {# error est pré-construit (lignes échappées) : injecté tel quel. #}
   {{ error }}<form method="post" action="/mfa">
     <input type="hidden" name="action" value="enroll">
     {# next est pré-échappé par html.escape (attribut) : injecté tel quel. #}
     <input type="hidden" name="next" value="{{ next }}">
-    <label>Code à 6 chiffres
-      <input type="text" name="code" inputmode="numeric" pattern="[0-9 ]+"
-             autocomplete="one-time-code" required>
+    <label>{{ _("Code à 6 chiffres") }}
+      <input type="text" name="code" inputmode="numeric" pattern="[0-9 ]+" autocomplete="one-time-code" required>
     </label>
-    <button type="submit">Confirmer l'enrollment</button>
+    <button type="submit">{{ _("Confirmer l'enrollment") }}</button>
   </form>
-  <p><a href="{{ cancel_url }}">Annuler</a></p>
+  <p><a href="{{ cancel_url }}">{{ _("Annuler") }}</a></p>
 {% endblock %}

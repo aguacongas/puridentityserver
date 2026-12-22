@@ -1,7 +1,6 @@
 {% extends "_base.html" %}
 {% block content %}
-  <h1>Authentification forte indisponible</h1>
-  <p class="hint">Aucun facteur d'authentification forte n'est configuré sur
-  ce serveur (réglage <code>mfa_factors</code>).</p>
-  <p><a href="{{ cancel_url }}">Retour</a></p>
+  <h1>{{ _("Authentification forte indisponible") }}</h1>
+  <p class="hint">{% trans trimmed %}Aucun facteur d'authentification forte n'est configuré sur ce serveur (réglage <code>mfa_factors</code>).{% endtrans %}</p>
+  <p><a href="{{ cancel_url }}">{{ _("Retour") }}</a></p>
 {% endblock %}
