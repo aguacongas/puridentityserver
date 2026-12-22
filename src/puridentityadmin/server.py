@@ -1,11 +1,12 @@
 """Composition root du serveur administration — gestion des resources.
 
 Assemble l'application FastAPI du serveur **administration** : les
-endpoints CRUD des IdentityResources et des ApiResources, protégés par
-un JWT portant le claim administrateur configuré. Ce serveur écrit dans
-les stores des resources (partagés avec le protocole en déploiement
-``full``, ou un magasin commun en déploiement séparé) ; il n'expose
-**aucun** endpoint OIDC/OAuth.
+endpoints CRUD des IdentityResources, des ApiResources et des clients
+OAuth/OIDC (issue #384), protégés par un JWT portant le claim
+administrateur configuré. Ce serveur écrit dans les stores des
+resources (partagés avec le protocole en déploiement ``full``, ou un
+magasin commun en déploiement séparé) ; il n'expose **aucun** endpoint
+OIDC/OAuth.
 
 Déployé seul (``puridentityadmin.server:app``), il construit ses propres
 stores depuis la configuration ; le serveur ``full`` le compose
@@ -25,9 +26,11 @@ from puridentityserver.application.claim_authorizer import (
     BearerClaimAuthorizer,
     ClaimRule,
 )
+from puridentityserver.application.client_admin import ClientUseCase
 from puridentityserver.application.identity_resource import IdentityResourceUseCase
 from puridentityserver.application.jwks import JWKSetConfig, JWKSetUseCase
 from puridentityserver.application.openid20_migration import OpenID20MigrationUseCase
+from puridentityserver.domain.jwks import KeyUse
 from puridentityserver.infrastructure.bearer import build_bearer_verifier
 from puridentityserver.infrastructure.jwks import DefaultKeyManager
 from puridentityserver.infrastructure.persistence.stores import (
@@ -36,9 +39,12 @@ from puridentityserver.infrastructure.persistence.stores import (
     close_resources,
     initialise_resources,
 )
+from puridentityserver.infrastructure.registration import build_registration_usecase
+from puridentityserver.infrastructure.secrets import AsymmetricSecretCipher, load_seal_key_pair
 from puridentityserver.infrastructure.settings import Settings
 from puridentityserver.infrastructure.tokens import PyJWTTokenManager
 from puridentityserver.interfaces.api.api_resources import api_resources_router
+from puridentityserver.interfaces.api.clients import clients_router
 from puridentityserver.interfaces.api.cors import DynamicCORSMiddleware
 from puridentityserver.interfaces.api.identity_resources import identity_resources_router
 from puridentityserver.interfaces.api.openid20_identifiers import openid20_identifiers_router
@@ -54,7 +60,8 @@ class AdminDependencies:
 
     Construit l'autorisation Bearer (local si l'issuer de gestion est
     celui du serveur, JWKS distant sinon) et les usecases CRUD des
-    resources à partir des ``Settings`` et des ``Stores`` partagés.
+    resources et des clients à partir des ``Settings`` et des ``Stores``
+    partagés.
     """
 
     def __init__(self, settings: Settings, stores: Stores) -> None:
@@ -79,6 +86,19 @@ class AdminDependencies:
         )
         self.identity_resources_usecase = IdentityResourceUseCase(stores.identity_resource)
         self.api_resources_usecase = ApiResourceUseCase(stores.api_resource)
+        # Chiffrement des secrets clients (même clé de scellement que le
+        # protocole sur le store partagé) et cœur DCR partagé : la
+        # validation des métadonnées est implémentée une seule fois
+        # (issue #384).
+        self.secret_cipher = AsymmetricSecretCipher(
+            DefaultKeyManager(stores.key_pair, use=KeyUse.SECRET)
+        )
+        self.registration_usecase = build_registration_usecase(
+            settings,
+            stores,
+            secret_cipher=self.secret_cipher,
+        )
+        self.clients_usecase = ClientUseCase(self.registration_usecase, stores.client)
         # Rotation à la demande des clés de signature : le magasin de clés est
         # partagé avec l'OP, la rotation est visible à sa prochaine
         # publication du JWKS.
@@ -99,13 +119,37 @@ class AdminDependencies:
     async def lifespan(self, _app: FastAPI) -> AsyncGenerator[None, None]:
         """Prépare les stores des resources puis les libère à l'arrêt."""
         await initialise_resources(self.stores, self.settings)
+        await self._initialise_seal_key()
         try:
             yield
         finally:
             await close_resources(self.stores)
+            await self.stores.key_pair.close()
+
+    async def _initialise_seal_key(self) -> None:
+        """Prépare la clé de scellement des secrets HMAC (``KeyUse.SECRET``).
+
+        Miroir du serveur protocole : sans cette étape, la création d'un
+        client ``client_secret_jwt`` (ou à algorithme symétrique) échouerait
+        en déploiement administration seule, dont le lifespan n'ouvre pas
+        les stores privés du protocole (issue #384). Un seed PEM configuré
+        est enregistré si la famille est vide, puis la clé active est
+        générée / tourne suivant ``jwks_rotation_days``.
+        """
+        await self.stores.key_pair.initialise()
+        if self.settings.client_secret_seal_key_pem:
+            existing = await DefaultKeyManager(
+                self.stores.key_pair, use=KeyUse.SECRET
+            ).get_active_keys()
+            if not existing:
+                seed = load_seal_key_pair(self.settings.client_secret_seal_key_pem)
+                await self.stores.key_pair.save(seed)
+        await self.secret_cipher.rotate_if_stale(
+            self.settings.jwks_key_size, self.settings.jwks_rotation_days
+        )
 
     def mount(self, app: FastAPI) -> None:
-        """Monte les endpoints de gestion des resources sur ``app``.
+        """Monte les endpoints de gestion des resources et des clients sur ``app``.
 
         Les dépendances Swagger OAuth2 (liste vide si désactivées) déclarent le
         schéma « Authorize » sur chaque route montée.
@@ -120,6 +164,10 @@ class AdminDependencies:
         )
         app.include_router(
             api_resources_router(self.api_resources_usecase, authorizer=self.admin_authorizer),
+            dependencies=oauth2,
+        )
+        app.include_router(
+            clients_router(self.clients_usecase, authorizer=self.admin_authorizer),
             dependencies=oauth2,
         )
         if self.settings.openid20_migration_enabled:
@@ -146,7 +194,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="PurIdentityServer — administration",
         version=_PACKAGE_VERSION,
-        description="Gestion des IdentityResources et ApiResources de PurIdentityServer.",
+        description="Gestion des IdentityResources, ApiResources et clients de PurIdentityServer.",
         lifespan=deps.lifespan,
         openapi_url="/openapi.json" if settings.docs_enabled else None,
         docs_url="/docs" if settings.docs_enabled else None,

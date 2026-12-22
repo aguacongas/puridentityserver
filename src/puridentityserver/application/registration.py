@@ -45,6 +45,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from secrets import token_urlsafe
@@ -344,8 +345,23 @@ def hash_secret(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+#: Identifiant client choisi par l'administration (issue #384) : mêmes
+#: caractères que les identifiants générés (``token_urlsafe``), borné à
+#: 128 pour rester compatible URL / ``azp``.
+_CLIENT_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
 class RegistrationUseCase:
-    """Crée et gère les clients enregistrés dynamiquement (RFC 7591 + 7592)."""
+    """Crée et gère les clients enregistrés dynamiquement (RFC 7591 + 7592).
+
+    Au-delà des endpoints autentifiés (gate du ``initial access token``
+    pour la création, gate du ``registration access token`` pour la
+    gestion), le usecase expose les cœurs sans gate — ``create_client``,
+    ``describe``, ``replace_client``, ``delete_client`` — consommés par
+    le CRUD d'administration (issue #384) : la validation des
+    métadonnées et le hachage des secrets restent ainsi implémentés une
+    seule fois.
+    """
 
     def __init__(
         self,
@@ -378,19 +394,39 @@ class RegistrationUseCase:
                 "Initial access token manquant ou invalide",
                 401,
             )
+        return await self.create_client(request.metadata)
+
+    async def create_client(
+        self, raw: dict[str, object], *, client_id: str = ""
+    ) -> ClientRegistration | RegistrationError:
+        """Crée un client sans gate d'autorisation (administration, issue #384).
+
+        Args:
+            raw: métadonnées du client (RFC 7591 §2), validées comme en
+                ``POST /register``.
+            client_id: identifiant choisi par l'appelant ; chaîne vide =
+                identifiant généré (comportement DCR). Un identifiant choisi
+                doit être bien formé (400) et libre (409 sinon).
+
+        Returns:
+            La configuration émise (secret en clair une seule fois), ou le
+            rejet RFC 7591 §3.2.2.
+        """
         known = await self._known_scopes()
-        metadata = _parse_metadata(request.metadata, known)
+        metadata = _parse_metadata(raw, known)
         if isinstance(metadata, RegistrationError):
             return metadata
         validation_error = await self._validate_new_metadata(metadata)
         if validation_error is not None:
             return validation_error
 
-        client_id = token_urlsafe(24)
+        resolved_id, id_error = await self._resolve_client_id(client_id)
+        if id_error is not None:
+            return id_error
         secret_hash, secret_ciphertext, client_secret = await self._credentials_for(metadata)
         registration_token = token_urlsafe(48)
         client = Client(
-            client_id=client_id,
+            client_id=resolved_id,
             redirect_uris=metadata.redirect_uris,
             post_logout_redirect_uris=metadata.post_logout_redirect_uris,
             web_origins=metadata.web_origins,
@@ -435,18 +471,35 @@ class RegistrationUseCase:
             sse_transmitter=metadata.sse_transmitter,
         )
         await self._clients.save(client)
-        return self._response(
+        return self.describe(
             client,
             client_secret=client_secret,
             registration_access_token=registration_token,
         )
+
+    async def _resolve_client_id(self, client_id: str) -> tuple[str, RegistrationError | None]:
+        """Valide l'identifiant choisi par l'administration (issue #384).
+
+        Retourne l'identifiant retenu (généré si ``client_id`` est vide),
+        ou le rejet : format invalide (400) ou identifiant déjà pris (409).
+        """
+        if not client_id:
+            return token_urlsafe(24), None
+        if _CLIENT_ID_PATTERN.fullmatch(client_id) is None:
+            return "", RegistrationError(
+                "invalid_client_metadata",
+                "client_id invalide (attendu [A-Za-z0-9][A-Za-z0-9._-]{0,127})",
+            )
+        if await self._clients.find_by_id(client_id) is not None:
+            return "", RegistrationError("invalid_client", "client_id déjà utilisé", 409)
+        return client_id, None
 
     async def read(self, request: ReadClientRequest) -> ClientRegistration | RegistrationError:
         """Relit la configuration d'un client (RFC 7592 §2)."""
         client = await self._resolve_managed(request)
         if isinstance(client, RegistrationError):
             return client
-        return self._response(client)
+        return self.describe(client)
 
     async def update(self, request: UpdateClientRequest) -> ClientRegistration | RegistrationError:
         """Remplace la configuration d'un client (RFC 7592 §3).
@@ -464,8 +517,20 @@ class RegistrationUseCase:
         )
         if isinstance(client, RegistrationError):
             return client
+        return await self.replace_client(client, request.metadata)
+
+    async def replace_client(
+        self, client: Client, raw: dict[str, object]
+    ) -> ClientRegistration | RegistrationError:
+        """Remplace la configuration d'un client chargé, sans gate (issue #384).
+
+        Les identifiants restent stables (``client_id``, registration
+        access token, dates de création). Un ``client_secret`` fourni dans
+        les métadonnées fait tourner le secret (émis une seule fois) ; sans
+        valeur fournie, le secret courant est conservé et jamais ré-émis.
+        """
         known = await self._known_scopes()
-        metadata = _parse_metadata(request.metadata, known)
+        metadata = _parse_metadata(raw, known)
         if isinstance(metadata, RegistrationError):
             return metadata
         validation_error = await self._validate_new_metadata(metadata)
@@ -536,7 +601,7 @@ class RegistrationUseCase:
             sse_transmitter=metadata.sse_transmitter,
         )
         await self._clients.save(updated)
-        return self._response(updated, client_secret=rotation.issued_secret)
+        return self.describe(updated, client_secret=rotation.issued_secret)
 
     async def delete(self, request: DeleteClientRequest) -> RegistrationError | None:
         """Supprime le client et sa configuration (RFC 7592 §4 ; 204 ou erreur)."""
@@ -548,8 +613,17 @@ class RegistrationUseCase:
         )
         if isinstance(client, RegistrationError):
             return client
-        await self._clients.delete(client.client_id)
+        await self.delete_client(client)
         return None
+
+    async def delete_client(self, client: Client) -> None:
+        """Supprime un client chargé, sans gate (administration, issue #384).
+
+        Les codes d'autorisation et refresh tokens émis par ce client
+        deviennent invalides : le client n'est plus résolvable par le
+        protocole.
+        """
+        await self._clients.delete(client.client_id)
 
     async def _resolve_managed(self, request: ReadClientRequest) -> Client | RegistrationError:
         """Charge le client et vérifie son registration access token."""
@@ -965,14 +1039,19 @@ class RegistrationUseCase:
             return False
         return hmac.compare_digest(hash_secret(token), client.registration_access_token_hash)
 
-    def _response(
+    def describe(
         self,
         client: Client,
         *,
         client_secret: str = "",
         registration_access_token: str = "",
     ) -> ClientRegistration:
-        """Construit la réponse de registration depuis le client persisté."""
+        """Construit la réponse de registration depuis le client persisté.
+
+        Le ``client_secret`` et le ``registration_access_token`` ne sont
+        transmis que si l'appelant les fournit (émis une seule fois, à la
+        création ou à une rotation) — jamais relus du store.
+        """
         if client.token_endpoint_auth_method is not None:
             auth_method = client.token_endpoint_auth_method.value
         elif client.client_type is ClientType.PUBLIC:

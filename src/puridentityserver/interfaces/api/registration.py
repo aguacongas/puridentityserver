@@ -43,9 +43,9 @@ def registration_router(usecase: RegistrationUseCase) -> APIRouter:
         """Crée un client à partir de ses métadonnées JSON (RFC 7591 §4)."""
         result = await _create_client(usecase, request)
         if isinstance(result, RegistrationError):
-            return _error_response(result)
+            return registration_error_response(result)
         return Response(
-            content=_registration_json(result),
+            content=json.dumps(registration_json(result), separators=(",", ":")),
             media_type=_JSON_MEDIA_TYPE,
             status_code=201,
             headers={"Location": result.registration_client_uri},
@@ -60,8 +60,11 @@ def registration_router(usecase: RegistrationUseCase) -> APIRouter:
         """Relit la configuration enregistrée d'un client (registration token)."""
         result = await usecase.read(ReadClientRequest(client_id, bearer_token(request)))
         if isinstance(result, RegistrationError):
-            return _error_response(result)
-        return Response(content=_registration_json(result), media_type=_JSON_MEDIA_TYPE)
+            return registration_error_response(result)
+        return Response(
+            content=json.dumps(registration_json(result), separators=(",", ":")),
+            media_type=_JSON_MEDIA_TYPE,
+        )
 
     @router.put(
         "/register/{client_id}",
@@ -72,8 +75,11 @@ def registration_router(usecase: RegistrationUseCase) -> APIRouter:
         """Remplace la configuration d'un client (registration token)."""
         result = await _update_client(usecase, client_id, request)
         if isinstance(result, RegistrationError):
-            return _error_response(result)
-        return Response(content=_registration_json(result), media_type=_JSON_MEDIA_TYPE)
+            return registration_error_response(result)
+        return Response(
+            content=json.dumps(registration_json(result), separators=(",", ":")),
+            media_type=_JSON_MEDIA_TYPE,
+        )
 
     @router.delete(
         "/register/{client_id}",
@@ -84,7 +90,7 @@ def registration_router(usecase: RegistrationUseCase) -> APIRouter:
         """Supprime le client et sa configuration (registration token)."""
         result = await usecase.delete(DeleteClientRequest(client_id, bearer_token(request)))
         if isinstance(result, RegistrationError):
-            return _error_response(result)
+            return registration_error_response(result)
         return Response(status_code=204)
 
     return router
@@ -94,7 +100,7 @@ async def _create_client(
     usecase: RegistrationUseCase, request: Request
 ) -> ClientRegistration | RegistrationError:
     """Décode le corps puis délègue la création au usecase."""
-    payload = await _json_body(request)
+    payload = await registration_json_body(request)
     if isinstance(payload, RegistrationError):
         return payload
     return await usecase.register(
@@ -106,13 +112,13 @@ async def _update_client(
     usecase: RegistrationUseCase, client_id: str, request: Request
 ) -> ClientRegistration | RegistrationError:
     """Décode le corps puis délègue le remplacement au usecase."""
-    payload = await _json_body(request)
+    payload = await registration_json_body(request)
     if isinstance(payload, RegistrationError):
         return payload
     return await usecase.update(UpdateClientRequest(client_id, bearer_token(request), payload))
 
 
-async def _json_body(request: Request) -> dict[str, object] | RegistrationError:
+async def registration_json_body(request: Request) -> dict[str, object] | RegistrationError:
     """Décode le corps JSON de la requête (objet) ou retourne une erreur 400."""
     try:
         payload = await request.json()
@@ -123,8 +129,12 @@ async def _json_body(request: Request) -> dict[str, object] | RegistrationError:
     return payload
 
 
-def _registration_json(result: ClientRegistration) -> str:
-    """Sérialise la réponse de registration (RFC 7591 §3.2.1), sans champs vides."""
+def registration_json(result: ClientRegistration) -> dict[str, object]:
+    """Sérialise la réponse de registration (RFC 7591 §3.2.1), sans champs vides.
+
+    Partagée par ``POST /register`` et par le CRUD d'administration
+    ``/clients`` (issue #384) : les deux voies exposent le même schéma.
+    """
     data: dict[str, object] = {
         "client_id": result.client_id,
         "client_id_issued_at": result.client_id_issued_at,
@@ -186,10 +196,10 @@ def _registration_json(result: ClientRegistration) -> str:
         ("sse_transmitter", result.sse_transmitter),
     )
     data.update({name: value for name, value in optional_fields if value})
-    return json.dumps(data, separators=(",", ":"))
+    return data
 
 
-def _error_response(error: RegistrationError) -> Response:
+def registration_error_response(error: RegistrationError) -> Response:
     """Sérialise une erreur au format JSON OAuth (RFC 6749 §5.2)."""
     return Response(
         content=json.dumps(
