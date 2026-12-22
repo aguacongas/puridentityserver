@@ -453,6 +453,16 @@ branding_custom_css = ""
 branding_logo_svg = ""
 branding_footer = ""
 
+# Internationalisation des pages HTML publiques (issue #381) : langues
+# supportées fr (défaut, catalogue identité), en, es. default_locale est la
+# langue rendue quand ni le cookie puridentityserver_locale (posé par le
+# sélecteur FR | EN | ES des pages) ni l'en-tête Accept-Language ne fournissent
+# une langue supportée. Surchargeable via PURIDENTITYSERVER_DEFAULT_LOCALE.
+# Une valeur hors fr/en/es lève une erreur claire au démarrage. Les erreurs
+# OAuth/OIDC renvoyées aux clients, les réponses API et les logs ne sont
+# jamais traduits (anglais des specs).
+default_locale = "fr"
+
 # Politique robots.txt servie sur /robots.txt (deny-by-default : un site
 # d'authentification n'a pas besoin d'être indexé). robots_allow /
 # robots_disallow : chemins absolus séparés par des virgules (ex. "/public,/blog").

@@ -85,6 +85,7 @@ from puridentityserver.domain.jwks import SYMMETRIC_ALGORITHMS, JWTAlgorithm, Ke
 from puridentityserver.domain.password_policy import PasswordPolicy
 from puridentityserver.domain.ssf import SCOPE_SSF_MANAGE, SCOPE_SSF_READ
 from puridentityserver.domain.userinfo import UserClaims
+from puridentityserver.i18n import LocaleMiddleware
 from puridentityserver.identity.config import (
     auth_router,
     configure_identity,
@@ -166,6 +167,7 @@ from puridentityserver.interfaces.api.federation import federation_router
 from puridentityserver.interfaces.api.introspect import introspect_router
 from puridentityserver.interfaces.api.jwks import jwk_set_router
 from puridentityserver.interfaces.api.landing import landing_router
+from puridentityserver.interfaces.api.lang import lang_router
 from puridentityserver.interfaces.api.logout import logout_router
 from puridentityserver.interfaces.api.oid4vci import oid4vci_router
 from puridentityserver.interfaces.api.oid4vp import oid4vp_router
@@ -588,7 +590,9 @@ class ProtocolDependencies:
         # Marque blanche + politique robots.txt : validation fail-fast au
         # démarrage (un réglage invalide lève une erreur claire, jamais une
         # 500 à l'exécution).
-        self.renderer = Renderer(Branding.from_settings(settings))
+        self.renderer = Renderer(
+            Branding.from_settings(settings), default_locale=settings.default_locale
+        )
         self.robots = RobotsPolicy.from_settings(settings)
 
         self.key_manager = DefaultKeyManager(stores.key_pair)
@@ -1097,6 +1101,14 @@ class ProtocolDependencies:
                 robots=self.robots,
             )
         )
+        # Sélecteur de langue des pages HTML (issue #381) : pose le cookie
+        # de préférence puis revient à la page courante (next assaini).
+        app.include_router(
+            lang_router(
+                cookie_secure=self.settings.cookie_secure,
+                default_locale=self.settings.default_locale,
+            )
+        )
         app.include_router(discovery_router(self.discovery_usecase))
         app.include_router(jwk_set_router(self.jwks_usecase))
         if self.federation_usecase is not None:
@@ -1249,6 +1261,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         SameOriginFormGuardMiddleware,
         trust_proxy_headers=settings.trust_proxy_headers,
     )
+    # Langue des pages HTML (issue #381) : pose request.state.locale/next_path
+    # avant les handlers (le contexte est lu par le renderer).
+    app.add_middleware(LocaleMiddleware, default_locale=settings.default_locale)
     # Ajouté en dernier donc le plus externe (Starlette) : couvre aussi les
     # réponses des middlewares CORS et same-origin (issues #332/#396).
     app.add_middleware(

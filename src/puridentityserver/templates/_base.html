@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="{{ locale }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,6 +12,11 @@
   {% if logo_svg %}
   <div class="branding-logo">{{ logo_svg }}</div>
   {% endif %}
+  <div class="lang-selector">
+{% for code, label in [('fr', 'FR'), ('en', 'EN'), ('es', 'ES')] %}
+  <a href="/lang/{{ code }}?next={{ next_path | urlencode }}"{% if locale == code %} class="active"{% endif %}>{{ label }}</a>{% if not loop.last %} | {% endif %}
+{% endfor %}
+  </div>
   {% block content %}{% endblock %}
   {% if footer %}
   <footer class="branding-footer">{{ footer }}</footer>

@@ -634,6 +634,16 @@ def _safe_next(next_url: str) -> str:
     return "/"
 
 
+def safe_next(next_url: str) -> str:
+    """Assainit une URL de retour (anti open-redirect) — voir :func:`_safe_next`.
+
+    Exposé pour le sélecteur de langue (``interfaces/api/lang.py``, issue
+    #381), qui redirige vers la page courante après pose du cookie de langue
+    avec la même garantie que les formulaires ``/login`` et ``/signup``.
+    """
+    return _safe_next(next_url)
+
+
 def _login_client_key(request: Request) -> str:
     """Clé d'adresse du client pour le throttle de ``POST /login``.
 

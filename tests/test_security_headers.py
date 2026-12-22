@@ -124,7 +124,10 @@ def test_form_pages_admit_flow_rp_origin(path: str) -> None:
     redirection** d'une soumission, en intersection avec la politique du
     document de départ : la page de départ doit lister l'origine du
     ``redirect_uri`` portée par ``next``, sinon la finale
-    cross-origin est annulée (``net::ERR_ABORTED``, issues #396/#400).
+    cross-origin est annulée (``net::ERR_ABORTED``, issues #396/#400),
+    ainsi que l'origine du ``next`` lui-même quand l'URL d'autorisation
+    absolue porte un hôte différent de celui de navigation (harness
+    local : issuer ``op:9443``, navigateur ``localhost:9443``, #406).
     """
     next_url = (
         "https://id.example/authorize?response_type=code"
@@ -135,7 +138,9 @@ def test_form_pages_admit_flow_rp_origin(path: str) -> None:
         response = client.get(path, params={"next": next_url}, follow_redirects=False)
 
     policy = response.headers["content-security-policy"]
-    assert "form-action 'self' https://rp.example;" in policy
+    form_action = policy.split("form-action")[1].split(";")[0]
+    assert "https://id.example" in form_action
+    assert "https://rp.example" in form_action
 
 
 def test_login_page_without_next_keeps_form_action_self() -> None:
