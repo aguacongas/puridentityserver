@@ -321,7 +321,8 @@ def test_catalogs_in_parity_and_french_is_identity() -> None:
     placeholders = re.compile(r"%\([^)]+\)s")
     for msgid, fr_string in fr.items():
         assert fr_string == msgid, f"fr non-identité : {msgid!r}"
-        assert "\ufffd" not in msgid and "\ufffd" not in fr_string
+        assert "\ufffd" not in msgid
+        assert "\ufffd" not in fr_string
         for translated in (en[msgid], es[msgid]):
             assert placeholders.findall(msgid) == placeholders.findall(translated), msgid
             assert "\ufffd" not in translated

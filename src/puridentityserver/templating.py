@@ -262,7 +262,7 @@ def _load_translations(locale: str) -> gettext.GNUTranslations:
             languages=[locale],
             fallback=False,
         )
-    except (FileNotFoundError, OSError) as exc:
+    except OSError as exc:
         raise ValueError(
             f"Catalogue de traduction introuvable ou illisible pour la langue {locale!r} "
             f"(attendu : {_LOCALE_DIR}/{locale}/LC_MESSAGES/puridentityserver.mo)"

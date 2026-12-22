@@ -81,6 +81,7 @@ def lang_router(
             path="/",
             samesite="lax",
             secure=cookie_secure,
+            httponly=True,
         )
         return response
 
