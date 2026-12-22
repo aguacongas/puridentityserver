@@ -897,9 +897,14 @@ def capture_all(
         # ignore_https_errors : le harness local (certification-local.yml)
         # expose l'OP sur un certificat auto-signé (nginx mTLS) — sans effet
         # sur l'instance Render, dont le certificat est valide.
+        # locale="fr-FR" : les marqueurs attendus (_LOGIN_TITLE, « manquants : … »,
+        # « Presentation acceptee ») sont en français. Depuis l'i18n (#381/#405)
+        # les pages suivent l'Accept-Language du navigateur — sans locale
+        # explicite, Chromium envoie en-US et les captures de login échouent.
         context = browser.new_context(
             viewport={"width": 1024, "height": 768},
             ignore_https_errors=True,
+            locale="fr-FR",
         )
         page = context.new_page()
         issuer = _resolve_issuer(context.request, base_url)

@@ -277,6 +277,41 @@ def test_renderer_variable_headings_translated(renderer: Renderer) -> None:
     assert ">ok<" in decision
 
 
+def test_missing_parameters_marker_spacing(renderer: Renderer) -> None:
+    # Marqueur exact attendu par capture_screenshots.py (issue #406) : le bloc
+    # trans trimmed ne doit pas manger l'espace avant la liste des paramètres.
+    fr = renderer.render(
+        "missing_parameters.html",
+        {"title_label": "x", "missing": ["redirect_uri"]},
+        locale="fr",
+    )
+    assert "manquants : redirect_uri" in fr
+    en = renderer.render(
+        "missing_parameters.html",
+        {"title_label": "x", "missing": ["redirect_uri"]},
+        locale="en",
+    )
+    assert "missing: redirect_uri" in en
+
+
+def test_oid4vp_result_empty_detail_does_not_crash(renderer: Renderer) -> None:
+    # `_(detail)` sur chaîne vide résoudrait l'en-tête du catalogue (issue #406) :
+    # le paragraphe est omis, comme sur status_page.
+    for locale in ("fr", "en"):
+        page = renderer.render(
+            "oid4vp_result.html",
+            {
+                "title_label": "résultat",
+                "heading": "Presentation acceptee",
+                "detail": "",
+                "claims_html": "",
+                "request_id": "r1",
+            },
+            locale=locale,
+        )
+        assert "<h1>Presentation acceptee</h1>" in page or "Presentation accepted" in page
+
+
 def test_consent_page_scope_labels_translated() -> None:
     request = AuthorizeRequest(
         response_type="code",
