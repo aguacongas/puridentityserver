@@ -29,6 +29,7 @@ from puridentityserver.application.claim_authorizer import (
 from puridentityserver.application.client_admin import ClientUseCase
 from puridentityserver.application.identity_resource import IdentityResourceUseCase
 from puridentityserver.application.jwks import JWKSetConfig, JWKSetUseCase
+from puridentityserver.application.language import LanguageUseCase
 from puridentityserver.application.openid20_migration import OpenID20MigrationUseCase
 from puridentityserver.domain.jwks import KeyUse
 from puridentityserver.infrastructure.bearer import build_bearer_verifier
@@ -47,6 +48,7 @@ from puridentityserver.interfaces.api.api_resources import api_resources_router
 from puridentityserver.interfaces.api.clients import clients_router
 from puridentityserver.interfaces.api.cors import DynamicCORSMiddleware
 from puridentityserver.interfaces.api.identity_resources import identity_resources_router
+from puridentityserver.interfaces.api.languages import languages_router
 from puridentityserver.interfaces.api.openid20_identifiers import openid20_identifiers_router
 from puridentityserver.interfaces.api.security import swagger_oauth2_dependencies
 from puridentityserver.interfaces.api.security_headers import SecurityHeadersMiddleware
@@ -86,6 +88,7 @@ class AdminDependencies:
         )
         self.identity_resources_usecase = IdentityResourceUseCase(stores.identity_resource)
         self.api_resources_usecase = ApiResourceUseCase(stores.api_resource)
+        self.languages_usecase = LanguageUseCase(stores.language)
         # Chiffrement des secrets clients (même clé de scellement que le
         # protocole sur le store partagé) et cœur DCR partagé : la
         # validation des métadonnées est implémentée une seule fois
@@ -164,6 +167,10 @@ class AdminDependencies:
         )
         app.include_router(
             api_resources_router(self.api_resources_usecase, authorizer=self.admin_authorizer),
+            dependencies=oauth2,
+        )
+        app.include_router(
+            languages_router(self.languages_usecase, authorizer=self.admin_authorizer),
             dependencies=oauth2,
         )
         app.include_router(

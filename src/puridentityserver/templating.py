@@ -27,22 +27,29 @@ valide au constructeur que les gabarits connus existent et sont compilables.
 from __future__ import annotations
 
 import gettext
+import io
+import logging
 import re
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from babel.messages.pofile import read_po
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, Template
 from markupsafe import Markup
 
 from puridentityserver.i18n import (
     DEFAULT_LOCALE,
     SUPPORTED_LOCALES,
+    LanguageRegistry,
     current_locale,
     current_next_path,
     supported_locale,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 _LOCALE_DIR = Path(__file__).resolve().parent / "locale"
@@ -269,7 +276,41 @@ def _load_translations(locale: str) -> gettext.GNUTranslations:
         ) from exc
 
 
-def _make_env(translations: gettext.GNUTranslations) -> Environment:
+class _ChainedTranslations:
+    """Catalogue administré (issue #382) chaîné sur le catalogue livré de référence.
+
+    Une clé absente — ou à ``msgstr`` vide, exclue à la construction —
+    retombe sur la traduction de la langue par défaut livrée (`fr`) :
+    jamais la clé brute affichée, jamais de chaîne vide.
+    """
+
+    def __init__(self, primary: Mapping[str, str], fallback: gettext.GNUTranslations) -> None:
+        """Lie les traductions administrées primaires au catalogue de repli.
+
+        Args:
+            primary: ``msgid -> msgstr`` non vides du catalogue administré.
+            fallback: catalogue livré de référence (``fr``).
+        """
+        self._primary = dict(primary)
+        self._fallback = fallback
+
+    def gettext(self, msgid: str) -> str:
+        """Traduit ``msgid`` : administré d'abord, puis repli livré."""
+        if not msgid:
+            return msgid
+        translated = self._primary.get(msgid)
+        return translated if translated else self._fallback.gettext(msgid)
+
+    def ngettext(self, singular: str, plural: str, n: int) -> str:
+        """Pluriels : aucun catalogue livré n'en porte — repli intégral."""
+        return self._fallback.ngettext(singular, plural, n)
+
+    def info(self) -> dict[str, Any]:
+        """Métadonnées du catalogue de repli (compatibilité Jinja/gettext)."""
+        return self._fallback.info()
+
+
+def _make_env(translations: gettext.GNUTranslations | _ChainedTranslations) -> Environment:
     """Construit un environnement Jinja2 avec gettext installé.
 
     Le gettext est installé via l'extension ``jinja2.ext.i18n`` (mode
@@ -309,6 +350,75 @@ def _safe_get_template(env: Environment, name: str) -> Template | str:
         return f"{name}: {exc}"
 
 
+def _compile_templates(env: Environment, locale: str) -> dict[str, Template]:
+    """Compile tous les gabarits connus dans ``env`` (fail-fast par gabarit).
+
+    Args:
+        env: environnement Jinja2 de la langue.
+        locale: code de langue (pour le message d'erreur).
+
+    Returns:
+        ``{nom: gabarit}`` pour tous les gabarits connus.
+
+    Raises:
+        ValueError: si un gabarit est introuvable ou invalide.
+    """
+    templates: dict[str, Template] = {}
+    missing: list[str] = []
+    for name in KNOWN_TEMPLATES:
+        template = _safe_get_template(env, name)
+        if isinstance(template, Template):
+            templates[name] = template
+        else:
+            missing.append(template)
+    if missing:
+        raise ValueError(
+            f"Gabarit(s) de marque introuvable(s) ou invalide(s) "
+            f"(langue {locale!r}) : " + "; ".join(missing)
+        )
+    return templates
+
+
+def _build_dynamic_translations(
+    po_content: bytes,
+    *,
+    fallback: gettext.GNUTranslations,
+    reference_ids: frozenset[str],
+) -> _ChainedTranslations:
+    """Compile en mémoire un catalogue ``.po`` administré (issue #382).
+
+    Seules les entrées utiles sont retenues : ``msgid`` reconnus (ceux du
+    catalogue de référence livré), non ``fuzzy``, à ``msgstr`` non vide,
+    hors pluriels. Le reste retombe sur ``fallback`` au rendu.
+
+    Args:
+        po_content: octets sources du catalogue téléchargé.
+        fallback: catalogue livré de référence (`fr`).
+        reference_ids: ``msgid`` reconnus (clés du catalogue de référence).
+
+    Returns:
+        Traductions chaînées administré -> livré.
+
+    Raises:
+        ValueError: si le catalogue est illisible.
+    """
+    try:
+        catalog = read_po(io.BytesIO(po_content))
+    except Exception as exc:
+        raise ValueError(f"Catalogue administré illisible : {exc}") from exc
+    primary: dict[str, str] = {}
+    for message in catalog:
+        msgid = message.id
+        if not msgid or isinstance(msgid, tuple) or msgid not in reference_ids:
+            continue
+        if "fuzzy" in message.flags:
+            continue
+        value = message.string
+        if isinstance(value, str) and value:
+            primary[msgid] = value
+    return _ChainedTranslations(primary, fallback)
+
+
 def default_renderer() -> Renderer:
     """Rendu par défaut (marque vide) pour les routes construites sans injection."""
     return Renderer()
@@ -330,10 +440,12 @@ def safe_fragment(fragment: str) -> Markup:
 class Renderer:
     """Rend les gabarits de marque via l'environnement Jinja2 du package.
 
-    Chaque langue supportée possède son propre environnement Jinja2 (avec
+    Chaque langue livrée possède son propre environnement Jinja2 (avec
     le catalogue gettext correspondant installé), compilé au constructeur :
     un catalogue absent ou un gabarit invalide lève une ``ValueError``
-    explicite (jamais une 500 à l'exécution).
+    explicite (jamais une 500 à l'exécution). Les langues administrées
+    (issue #382) sont compilées à la demande depuis le registre partagé,
+    chaînées sur le catalogue français livré pour les clés absentes.
     """
 
     def __init__(
@@ -341,45 +453,95 @@ class Renderer:
         branding: Branding | None = None,
         *,
         default_locale: str = DEFAULT_LOCALE,
+        registry: LanguageRegistry | None = None,
     ) -> None:
-        """Compile tous les gabarits connus pour chaque langue (fail-fast).
+        """Compile tous les gabarits connus pour chaque langue livrée (fail-fast).
 
         Un catalogue de traduction absent, un gabarit absent ou invalide
         lève une ``ValueError`` explicite portant le nom des gabarits
-        concernés.
+        concernés. Les langues administrées (issue #382) ne sont pas
+        compilées ici : elles le sont à la demande, quand le registre
+        partagé avec le middleware signale un catalogue nouveau ou une
+        version supérieure (cache invalidé à l'écriture, sans redémarrage).
 
         Args:
             branding: marque à injecter (vide par défaut).
             default_locale: langue de repli quand ``locale`` est absent ou
                 non supporté à la requête (``Settings.default_locale``).
+            registry: registre des langues administrées (vide = livrées seules).
         """
         self.branding = branding if branding is not None else Branding()
         self.default_locale = supported_locale(default_locale, fallback=DEFAULT_LOCALE)
+        self._registry = registry if registry is not None else LanguageRegistry()
         self._templates: dict[str, dict[str, Template]] = {}
         self._translations: dict[str, gettext.GNUTranslations] = {}
+        self._dynamic_templates: dict[str, dict[str, Template]] = {}
+        self._dynamic_translations: dict[str, _ChainedTranslations] = {}
+        self._dynamic_versions: dict[str, int] = {}
+        self._dynamic_lock = threading.Lock()
         for locale in SUPPORTED_LOCALES:
             translations = _load_translations(locale)
             self._translations[locale] = translations
-            env = _make_env(translations)
-            templates: dict[str, Template] = {}
-            missing: list[str] = []
-            for name in KNOWN_TEMPLATES:
-                template = _safe_get_template(env, name)
-                if isinstance(template, Template):
-                    templates[name] = template
-                else:
-                    missing.append(template)
-            if missing:
-                raise ValueError(
-                    f"Gabarit(s) de marque introuvable(s) ou invalide(s) "
-                    f"(langue {locale!r}) : " + "; ".join(missing)
-                )
-            self._templates[locale] = templates
+            self._templates[locale] = _compile_templates(_make_env(translations), locale)
+        reference = self._translations[DEFAULT_LOCALE]
+        catalog = getattr(reference, "_catalog", {})
+        self._reference_ids = frozenset(key for key in catalog if isinstance(key, str) and key)
 
     def _resolve_locale(self, locale: str | None) -> str:
         """Langue effective : explicite, sinon contexte de requête, sinon repli."""
         candidate = locale if locale is not None else current_locale()
-        return supported_locale(candidate, fallback=self.default_locale)
+        return supported_locale(
+            candidate,
+            fallback=self.default_locale,
+            supported=self._registry.supported_codes(),
+        )
+
+    def _sync_dynamic(self) -> None:
+        """(Re)compile les environnements administrés dont la version a bougé.
+
+        Un catalogue devenu illisible (store altéré hors API) est journalisé
+        et ignoré : l'environnement précédent, s'il existe, reste servi ;
+        sinon la résolution retombe sur la langue par défaut livrée.
+        """
+        snapshot = self._registry.snapshot()
+        with self._dynamic_lock:
+            stale = [code for code in self._dynamic_versions if code not in snapshot]
+            for code in stale:
+                self._dynamic_versions.pop(code, None)
+                self._dynamic_templates.pop(code, None)
+                self._dynamic_translations.pop(code, None)
+            for code, (version, po_content) in snapshot.items():
+                if self._dynamic_versions.get(code) == version:
+                    continue
+                try:
+                    chained = _build_dynamic_translations(
+                        po_content,
+                        fallback=self._translations[DEFAULT_LOCALE],
+                        reference_ids=self._reference_ids,
+                    )
+                    templates = _compile_templates(_make_env(chained), code)
+                except Exception:
+                    _LOGGER.warning(
+                        "Catalogue administré %r illisible, repli livré", code, exc_info=True
+                    )
+                    continue
+                self._dynamic_versions[code] = version
+                self._dynamic_templates[code] = templates
+                self._dynamic_translations[code] = chained
+
+    def _effective_locale(
+        self, locale: str | None
+    ) -> tuple[str, dict[str, Template], gettext.GNUTranslations | _ChainedTranslations]:
+        """Langue effective et son environnement compilé (repli livré si besoin)."""
+        resolved = self._resolve_locale(locale)
+        if resolved in SUPPORTED_LOCALES:
+            return resolved, self._templates[resolved], self._translations[resolved]
+        self._sync_dynamic()
+        templates = self._dynamic_templates.get(resolved)
+        if templates is None:
+            fallback = self.default_locale
+            return fallback, self._templates[fallback], self._translations[fallback]
+        return resolved, templates, self._dynamic_translations[resolved]
 
     def gettext(self, text: str, *, locale: str | None = None) -> str:
         """Traduit ``text`` via le catalogue de la langue effective.
@@ -396,9 +558,11 @@ class Renderer:
                 ``LocaleMiddleware``, sinon ``default_locale``).
 
         Returns:
-            Traduction, ou ``text`` inchangé si absent du catalogue.
+            Traduction, ou ``text`` inchangé si absent du catalogue (repli
+            `fr` livré pour une langue administrée — issue #382).
         """
-        return self._translations[self._resolve_locale(locale)].gettext(text)
+        _code, _templates, translations = self._effective_locale(locale)
+        return translations.gettext(text)
 
     def render(
         self,
@@ -424,20 +588,22 @@ class Renderer:
         Args:
             template_name: nom du gabarit à rendre.
             context: contexte de rendu (``title_label``/``page_title`` consommés).
-            locale: langue de rendu (``fr``/``en``/``es``), ou ``None``.
+            locale: langue de rendu (livrée ou administrée), ou ``None``.
 
         Returns:
             HTML rendu.
         """
-        resolved = self._resolve_locale(locale)
+        resolved, locale_templates, translations = self._effective_locale(locale)
         try:
-            template = self._templates[resolved][template_name]
+            template = locale_templates[template_name]
         except KeyError as exc:
             raise ValueError(f"Gabarit inconnu : {template_name!r} (langue {resolved!r})") from exc
         ctx = dict(context or {})
         ctx["locale"] = resolved
+        ctx["supported_languages"] = [
+            (code, code.upper()) for code in self._registry.supported_codes()
+        ]
         ctx["next_path"] = str(ctx.get("next_path") or current_next_path() or "/").strip() or "/"
-        translations = self._translations[resolved]
         page_title = str(ctx.pop("page_title", "") or "").strip()
         if page_title:
             page_title = translations.gettext(page_title)

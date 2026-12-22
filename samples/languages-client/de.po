@@ -1,0 +1,17 @@
+msgid ""
+msgstr ""
+"Language: de\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Connexion à %(service_name)s"
+msgstr "Anmeldung bei %(service_name)s"
+
+msgid "Mot de passe"
+msgstr "Passwort"
+
+msgid "Se connecter"
+msgstr "Anmelden"
+
+msgid "Email"
+msgstr "E-Mail"

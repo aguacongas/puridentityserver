@@ -36,6 +36,7 @@ from puridentityserver.interfaces.repositories.identity_resource_repository impo
     IdentityResourceRepository,
 )
 from puridentityserver.interfaces.repositories.key_pair_repository import KeyPairRepository
+from puridentityserver.interfaces.repositories.language_repository import LanguageRepository
 from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
 from puridentityserver.interfaces.repositories.openid20_identifier_repository import (
     OpenID20IdentifierRepository,
@@ -167,6 +168,23 @@ def build_mfa_repository(settings: Settings) -> MfaRepository:
         from puridentityserver.infrastructure.persistence.sql.mfa import SQLMfaRepository
 
         return SQLMfaRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
+    raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
+
+
+def build_language_repository(settings: Settings) -> LanguageRepository:
+    """Retourne le repository des langues administrées selon ``storage_type``."""
+    if settings.storage_type == "memory":
+        from puridentityserver.infrastructure.persistence.memory.languages import (
+            InMemoryLanguageRepository,
+        )
+
+        return InMemoryLanguageRepository()
+    if settings.storage_type == "sql":
+        from puridentityserver.infrastructure.persistence.sql.languages import (
+            SQLLanguageRepository,
+        )
+
+        return SQLLanguageRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 

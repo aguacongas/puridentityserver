@@ -461,6 +461,10 @@ branding_footer = ""
 # Une valeur hors fr/en/es lève une erreur claire au démarrage. Les erreurs
 # OAuth/OIDC renvoyées aux clients, les réponses API et les logs ne sont
 # jamais traduits (anglais des specs).
+# Langues supplémentaires à chaud (issue #382) : un administrateur les ajoute
+# via POST /languages (catalogue .po, serveur d'administration) — elles
+# rejoignent le sélecteur et la résolution immédiatement, sans redémarrage,
+# mais ne peuvent pas servir de default_locale au démarrage.
 default_locale = "fr"
 
 # Politique robots.txt servie sur /robots.txt (deny-by-default : un site

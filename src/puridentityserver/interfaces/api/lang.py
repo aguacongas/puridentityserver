@@ -26,6 +26,8 @@ from fastapi.responses import RedirectResponse
 from puridentityserver.i18n import (
     DEFAULT_LOCALE,
     LOCALE_COOKIE,
+    SUPPORTED_LOCALES,
+    LanguageRegistry,
     supported_locale,
 )
 from puridentityserver.identity.config import safe_next
@@ -46,6 +48,7 @@ def lang_router(
     *,
     cookie_secure: bool = True,
     default_locale: str = DEFAULT_LOCALE,
+    registry: LanguageRegistry | None = None,
 ) -> APIRouter:
     """Construit le routeur du sélecteur de langue (``GET /lang/<code>``).
 
@@ -54,6 +57,9 @@ def lang_router(
             ``Settings.cookie_secure``, comme le cookie de session).
         default_locale: langue de repli pour un ``<code>`` non supporté
             (réglage ``Settings.default_locale``).
+        registry: registre des langues administrées (issue #382) — un
+            code administré est accepté tel quel ; sans registre, seules
+            les langues livrées sont acceptées.
 
     Returns:
         Routeur FastAPI à monter sur l'application.
@@ -72,7 +78,8 @@ def lang_router(
         next_url: Annotated[str, Query(alias="next")] = "/",
     ) -> RedirectResponse:
         """Pose le cookie de langue puis redirige vers la page courante."""
-        resolved = supported_locale(code, fallback=fallback)
+        supported = registry.supported_codes() if registry is not None else SUPPORTED_LOCALES
+        resolved = supported_locale(code, fallback=fallback, supported=supported)
         response = RedirectResponse(_lang_target(next_url), status_code=302)
         response.set_cookie(
             key=LOCALE_COOKIE,

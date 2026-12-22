@@ -1,6 +1,6 @@
 """Conteneur des stores partagés et cycle de vie des stockages.
 
-``Stores`` regroupe les dix-sept repositories de persistance du serveur,
+``Stores`` regroupe les dix-huit repositories de persistance du serveur,
 construits une seule fois par ``build_stores`` depuis les ``Settings``.
 Le serveur ``full`` partage ces instances entre l'administration et le
 protocole ; les serveurs ``admin`` et ``protocol`` isolés les construisent
@@ -31,6 +31,7 @@ from puridentityserver.infrastructure.persistence.factory import (
     build_dpop_replay_repository,
     build_identity_resource_repository,
     build_key_pair_repository,
+    build_language_repository,
     build_mfa_repository,
     build_openid20_identifier_repository,
     build_pushed_authorization_repository,
@@ -64,6 +65,7 @@ from puridentityserver.interfaces.repositories.identity_resource_repository impo
     IdentityResourceRepository,
 )
 from puridentityserver.interfaces.repositories.key_pair_repository import KeyPairRepository
+from puridentityserver.interfaces.repositories.language_repository import LanguageRepository
 from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
 from puridentityserver.interfaces.repositories.openid20_identifier_repository import (
     OpenID20IdentifierRepository,
@@ -104,10 +106,11 @@ class Stores:
     openid20_identifier: OpenID20IdentifierRepository
     ssf_stream: SsfStreamRepository
     mfa: MfaRepository
+    language: LanguageRepository
 
 
 def build_stores(settings: Settings) -> Stores:
-    """Construit les dix-sept repositories selon ``STORAGE_TYPE``/``STORAGE_DSN``."""
+    """Construit les dix-huit repositories selon ``STORAGE_TYPE``/``STORAGE_DSN``."""
     return Stores(
         key_pair=build_key_pair_repository(settings),
         client=build_client_repository(settings),
@@ -126,6 +129,7 @@ def build_stores(settings: Settings) -> Stores:
         openid20_identifier=build_openid20_identifier_repository(settings),
         ssf_stream=build_ssf_stream_repository(settings),
         mfa=build_mfa_repository(settings),
+        language=build_language_repository(settings),
     )
 
 
@@ -146,6 +150,7 @@ async def initialise_resources(stores: Stores, settings: Settings) -> None:
     await stores.client.initialise()
     await stores.identity_resource.initialise()
     await stores.api_resource.initialise()
+    await stores.language.initialise()
     for resource in settings.seed_identity_resources:
         await stores.identity_resource.save(resource)
     for api_resource in settings.seed_api_resources:
@@ -181,6 +186,7 @@ async def close_resources(stores: Stores) -> None:
     await stores.client.close()
     await stores.identity_resource.close()
     await stores.api_resource.close()
+    await stores.language.close()
 
 
 async def close_protocol_stores(stores: Stores) -> None:
