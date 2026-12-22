@@ -10,7 +10,10 @@ durcissement réclamés par les scans OWASP ZAP baseline/full :
   soumission, en intersection avec la politique du document de départ :
   sur les chemins formulaire (``/login``, ``/signup``, ``/mfa``) le
   middleware ajoute donc l'origine du RP portée par le paramètre
-  ``next`` (issues #396/#400/#403) ; Swagger UI (``/docs``) reçoit sa
+  ``next`` (issues #396/#400/#403) ainsi que l'origine du ``next``
+  lui-même — URL absolue de l'OP quand l'issuer diffère de l'hôte de
+  navigation (harness local de certification : issuer ``op:9443``,
+  navigateur sur ``localhost:9443``, issue #406) ; Swagger UI (``/docs``) reçoit sa
   propre politique compatible CDN ; une page peut porter **sa propre**
   CSP (``form_post``, ``session_state`` et ``consent``, qui ciblent le
   RP et conservent leur ``form-action`` précis) : le middleware ne
@@ -109,26 +112,36 @@ _FORM_PATHS = frozenset({"/login", "/signup", "/mfa"})
 _IFRAME_PATH = "/session_state"
 
 
-def _rp_origin_from_query(query_string: bytes) -> str:
-    """Origine du RP déclarée dans le paramètre ``next`` d'une requête.
+def _form_action_origins(query_string: bytes) -> tuple[str, ...]:
+    """Origines à admettre dans ``form-action`` d'une page formulaire.
 
-    Extrait ``redirect_uri`` de l'URL de retour du flux (généralement
-    ``/authorize?…&redirect_uri=…``) pour l'ajouter à ``form-action``
-    de la page de formulaire servie (issue #403).
+    Deux origines, dédoublonnées dans l'ordre : celle du paramètre
+    ``next`` lui-même (URL absolue de l'OP quand l'issuer diffère de
+    l'hôte de navigation — harness local : ``https://op:9443/authorize``
+    depuis un navigateur sur ``localhost:9443`` ; sans elle, Chromium
+    avorte la chaîne ``POST /login → authorize → RP`` dès le premier
+    saut cross-origin, issue #406) et celle du ``redirect_uri`` qu'il
+    porte (la finale vers le RP, issue #403). Une URL relative ne
+    fournit que la seconde.
 
     Args:
         query_string: query string ASGI de la requête (sans ``?``).
 
     Returns:
-        L'origine (schéma + hôte + port non par défaut) du
-        ``redirect_uri``, ou la chaîne vide si ``next`` est absent ou
-        sans redirection exploitable.
+        Tuple d'origines (schéma + hôte + port non par défaut), vide
+        si ``next`` est absent ou sans origine exploitable.
     """
     if not query_string:
-        return ""
+        return ()
     next_url = parse_qs(query_string.decode("latin-1")).get("next", [""])[0]
+    if not next_url:
+        return ()
     redirect_uri = parse_qs(urlparse(next_url).query).get("redirect_uri", [""])[0]
-    return origin_of_url(redirect_uri)
+    origins: list[str] = []
+    for candidate in (origin_of_url(next_url), origin_of_url(redirect_uri)):
+        if candidate and candidate not in origins:
+            origins.append(candidate)
+    return tuple(origins)
 
 
 class SecurityHeadersMiddleware:
@@ -161,9 +174,10 @@ class SecurityHeadersMiddleware:
         """Relaie la requête en enveloppant ``send`` des en-têtes ajoutés.
 
         Sur les chemins formulaire (``/login``, ``/signup``, ``/mfa``),
-        la CSP de réponse admet en plus l'origine du RP portée par le
-        paramètre ``next`` (issue #403) : la chaîne de redirection
-        finale vers le RP reste ainsi autorisée par Chromium.
+        la CSP de réponse admet en plus les origines portées par le
+        paramètre ``next`` (sa propre origine et celle du RP, issues
+        #403/#406) : la chaîne de redirection finale vers le RP reste
+        ainsi autorisée par Chromium.
 
         Args:
             scope: scope ASGI de la requête.
@@ -177,7 +191,7 @@ class SecurityHeadersMiddleware:
         policy = self.strict_policy
         if path in _FORM_PATHS:
             policy = strict_content_security_policy(
-                _rp_origin_from_query(scope.get("query_string", b""))
+                *_form_action_origins(scope.get("query_string", b""))
             )
         wrapped = _inject_headers(send, path, self.docs_enabled, policy)
         await self.app(scope, receive, wrapped)
