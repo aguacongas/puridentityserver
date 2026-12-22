@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-from babel.messages.catalog import Catalog
+from babel.messages.catalog import Catalog, Message
 from babel.messages.pofile import read_po
 
 from puridentityserver.domain.language import LanguageCatalog, normalize_language_code
@@ -215,26 +215,41 @@ class LanguageUseCase:
         accepted: dict[str, str] = {}
         discarded = 0
         for message in catalog:
-            msgid = message.id
-            if not msgid:
-                continue
-            if not isinstance(msgid, str):
+            outcome = self._collect_one(message, strict=strict)
+            if isinstance(outcome, LanguageError):
+                return outcome
+            kind, msgid, value = outcome
+            if kind == "discarded":
                 discarded += 1
-                continue
-            if msgid not in self._reference:
-                discarded += 1
-                continue
-            if "fuzzy" in message.flags or not isinstance(message.string, str):
-                discarded += 1
-                continue
-            if not message.string:
-                continue
-            if strict:
-                error = _placeholder_error(msgid, message.string)
-                if error is not None:
-                    return _invalid(error)
-            accepted[msgid] = message.string
+            elif kind == "accepted":
+                accepted[msgid] = value
         return _ParsedPo(accepted=accepted, discarded_unknown=discarded)
+
+    def _collect_one(
+        self, message: Message, *, strict: bool
+    ) -> tuple[str, str, str] | LanguageError:
+        """Classe un message : ``(genre, msgid, msgstr)`` ou erreur stricte.
+
+        Genres : ``accepted`` (retenu), ``discarded`` (inconnu/pluriel/
+        fuzzy, rapporté), ``skipped`` (en-tête ou clé absente, silencieux).
+        """
+        msgid = message.id
+        if not msgid:
+            return ("skipped", "", "")
+        if (
+            not isinstance(msgid, str)
+            or msgid not in self._reference
+            or "fuzzy" in message.flags
+            or not isinstance(message.string, str)
+        ):
+            return ("discarded", msgid if isinstance(msgid, str) else "", "")
+        if not message.string:
+            return ("skipped", msgid, "")
+        if strict:
+            error = _placeholder_error(msgid, message.string)
+            if error is not None:
+                return _invalid(error)
+        return ("accepted", msgid, message.string)
 
     def _coverage(self, entries: Mapping[str, str]) -> tuple[int, int]:
         """``(traduites, manquantes)`` d'un catalogue sur la référence."""

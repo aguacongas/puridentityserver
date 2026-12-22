@@ -505,11 +505,11 @@ class Renderer:
         """
         snapshot = self._registry.snapshot()
         with self._dynamic_lock:
-            for code in list(self._dynamic_versions):
-                if code not in snapshot:
-                    self._dynamic_versions.pop(code, None)
-                    self._dynamic_templates.pop(code, None)
-                    self._dynamic_translations.pop(code, None)
+            stale = [code for code in self._dynamic_versions if code not in snapshot]
+            for code in stale:
+                self._dynamic_versions.pop(code, None)
+                self._dynamic_templates.pop(code, None)
+                self._dynamic_translations.pop(code, None)
             for code, (version, po_content) in snapshot.items():
                 if self._dynamic_versions.get(code) == version:
                     continue

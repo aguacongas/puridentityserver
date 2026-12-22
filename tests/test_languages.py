@@ -117,7 +117,7 @@ def test_normalize_language_code(value: str, expected: str | None) -> None:
     assert normalize_language_code(value) == expected
 
 
-@pytest.fixture()
+@pytest.fixture
 def usecase() -> LanguageUseCase:
     return LanguageUseCase(InMemoryLanguageRepository())
 
@@ -251,7 +251,8 @@ def test_sql_repository_roundtrip(tmp_path: Path) -> None:
             assert [item.code for item in await repo.find_all()] == ["de"]
             await repo.save(LanguageCatalog(code="de", po_content=b"po-de-2", version=2))
             replaced = await repo.find_by_code("de")
-            assert replaced is not None and replaced.version == 2
+            assert replaced is not None
+            assert replaced.version == 2
             await repo.delete("de")
             assert await repo.find_by_code("de") is None
         finally:
