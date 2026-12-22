@@ -86,7 +86,7 @@ from puridentityserver.domain.jwks import SYMMETRIC_ALGORITHMS, JWTAlgorithm, Ke
 from puridentityserver.domain.password_policy import PasswordPolicy
 from puridentityserver.domain.ssf import SCOPE_SSF_MANAGE, SCOPE_SSF_READ
 from puridentityserver.domain.userinfo import UserClaims
-from puridentityserver.i18n import LocaleMiddleware
+from puridentityserver.i18n import LanguageRegistry, LocaleMiddleware
 from puridentityserver.identity.config import (
     auth_router,
     configure_identity,
@@ -600,11 +600,17 @@ class ProtocolDependencies:
         """Construit les manifestes, lecteurs et usecases pour ``settings``."""
         self.settings = settings
         self.stores = stores
+        # Registre des langues administrées (issue #382) : partagé entre le
+        # middleware (rafraîchi depuis le store à chaque requête) et le
+        # renderer (environnements compilés à la demande, sans redémarrage).
+        self.locale_registry = LanguageRegistry()
         # Marque blanche + politique robots.txt : validation fail-fast au
         # démarrage (un réglage invalide lève une erreur claire, jamais une
         # 500 à l'exécution).
         self.renderer = Renderer(
-            Branding.from_settings(settings), default_locale=settings.default_locale
+            Branding.from_settings(settings),
+            default_locale=settings.default_locale,
+            registry=self.locale_registry,
         )
         self.robots = RobotsPolicy.from_settings(settings)
 
@@ -1135,6 +1141,7 @@ class ProtocolDependencies:
             lang_router(
                 cookie_secure=self.settings.cookie_secure,
                 default_locale=self.settings.default_locale,
+                registry=self.locale_registry,
             )
         )
         app.include_router(discovery_router(self.discovery_usecase))
@@ -1291,7 +1298,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # Langue des pages HTML (issue #381) : pose request.state.locale/next_path
     # avant les handlers (le contexte est lu par le renderer).
-    app.add_middleware(LocaleMiddleware, default_locale=settings.default_locale)
+    app.add_middleware(
+        LocaleMiddleware,
+        default_locale=settings.default_locale,
+        registry=deps.locale_registry,
+        store=deps.stores.language,
+    )
     # Ajouté en dernier donc le plus externe (Starlette) : couvre aussi les
     # réponses des middlewares CORS et same-origin (issues #332/#396).
     app.add_middleware(

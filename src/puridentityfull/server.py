@@ -61,7 +61,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # Langue des pages HTML (issue #381) : pose request.state.locale/next_path
     # avant les handlers (le contexte est lu par le renderer).
-    app.add_middleware(LocaleMiddleware, default_locale=settings.default_locale)
+    app.add_middleware(
+        LocaleMiddleware,
+        default_locale=settings.default_locale,
+        registry=protocol.locale_registry,
+        store=protocol.stores.language,
+    )
     # Ajouté en dernier donc le plus externe (Starlette) : couvre aussi les
     # réponses des middlewares CORS et same-origin (issues #332/#396).
     app.add_middleware(

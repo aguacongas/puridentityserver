@@ -830,3 +830,36 @@ Les chaînes fixes construites côté Python et affichées sur les pages
 (`title_label`, libellés de scopes du consentement, titres de résultat)
 suivent le même catalogue : elles sont traduites via
 `Renderer.gettext(...)` et doivent être ajoutées aux trois `.po`.
+
+### Langues administrées à chaud (issue #382)
+
+Un administrateur (même authorizer Bearer claim que les autres routes du
+serveur d'administration) peut ajouter une langue propre à un déploiement
+sans modification de code ni redémarrage, par téléversement d'un catalogue
+gettext `.po` :
+
+| Route | Effet |
+| --- | --- |
+| `GET /languages` | Langues livrées et administrées (origine, statut, version, couverture) |
+| `POST /languages` | Ajout (`code` + fichier `.po`, multipart) — 201 ; code pris → 409 ; invalide → 400 |
+| `GET /languages/{code}` | Métadonnées et couverture d'une langue |
+| `PUT /languages/{code}` | Remplacement du catalogue (version incrémentée) |
+| `DELETE /languages/{code}` | Suppression à chaud — langue livrée → 409 |
+
+Format attendu du `.po` : mêmes `msgid` que le catalogue français livré
+(source de vérité ci-dessus), en-tête `Language` cohérent avec le code
+(forme BCP 47 restreinte : `^[a-z]{2,3}(-[A-Za-z0-9]+)*$`, canonique
+`pt-BR`), placeholders `%(name)s` identiques au `msgid`. Les clés
+inconnues, plurielles ou marquées `fuzzy` sont écartées et rapportées
+(`discarded_unknown`) ; un `msgstr` vide vaut clé absente. Le catalogue
+est stocké tel quel dans le store SQL dédié (`language_catalogs`) et
+compilé en mémoire au rendu : une clé absente retombe sur le texte
+français livré (jamais la clé brute).
+
+L'activation est immédiate : le middleware de langue rafraîchit le
+registre depuis le store à chaque requête, le renderer recompile les
+environnements dont la version a bougé, et la langue rejoint le sélecteur
+et la résolution (cookie > `Accept-Language` > `default_locale`) — y
+compris en déploiement séparé (admin + protocole sur magasin SQL commun).
+`default_locale` reste une langue livrée (validée au démarrage, avant
+toute langue administrée).
