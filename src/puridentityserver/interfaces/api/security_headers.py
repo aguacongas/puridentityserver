@@ -85,14 +85,19 @@ def strict_content_security_policy(*extra_form_actions: str) -> str:
     return f"{_POLICY_PREFIX}{action} {_POLICY_SUFFIX}"
 
 
-# Politique de Swagger UI (FastAPI) : bundle servé depuis jsdelivr,
-# bootstrapping inline du panneau — `docs_enabled` n'est pas censé être
+# Politique de Swagger UI (FastAPI) : bundle + CSS servis depuis jsdelivr,
+# bootstrapping inline du panneau ; ReDoc charge ses polices depuis Google
+# Fonts et les gabarits FastAPI leur favicon depuis fastapi.tiangolo.com —
+# chaque directive doit admettre l'origine de ses assets, sinon le panneau
+# se charge sans styles (issue #412). `docs_enabled` n'est pas censé être
 # actif en production (recommandation tracée en #388).
 _CONTENT_SECURITY_POLICY_DOCS = (
     "default-src 'self' https://cdn.jsdelivr.net; "
     "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-    "font-src 'self' data:; connect-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+    "img-src 'self' data: https://cdn.jsdelivr.net https://fastapi.tiangolo.com; "
+    "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; "
+    "connect-src 'self'; "
     "frame-ancestors 'none'; object-src 'none'"
 )
 
