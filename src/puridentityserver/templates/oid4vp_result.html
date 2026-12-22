@@ -1,7 +1,7 @@
 {% extends "_base.html" %}
 {% block content %}
   <h1>{{ _(heading) }}</h1>
-  <p>{{ _(detail) }}</p>
+  {% if detail %}<p>{{ _(detail) }}</p>{% endif %}
   {# claims_html est pré-construit (échappement HTML appliqué) : injecté tel quel. #}
   {{ claims_html }}
   {% trans request_id=request_id %}
