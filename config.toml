@@ -92,6 +92,14 @@
 # - backchannel_client_notification_endpoint : URI notifiée en mode ping
 #                                       (POST JSON {"auth_req_id": ...},
 #                                       Authorization: Bearer)
+#
+# Ce seed est insert-if-absent (issue #384) : un client déjà présent dans le
+# store — créé ou modifié via l'API d'administration (`GET/POST /clients`,
+# `GET/PUT/DELETE /clients/{client_id}`, mêmes rôles `admin`/`full` que les
+# autres CRUD) ou via la Dynamic Client Registration (`/register`) — n'est
+# jamais écrasé au redémarrage ; le store reste la source de vérité à
+# l'exécution, et `DELETE /clients/{client_id}` retire définitivement le
+# client (ses codes et refresh tokens émis deviennent invalides).
 
 [settings]
 

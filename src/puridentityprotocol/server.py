@@ -72,7 +72,6 @@ from puridentityserver.application.protected_resource import (
     ProtectedResourceConfig,
     ProtectedResourceUseCase,
 )
-from puridentityserver.application.registration import RegistrationConfig, RegistrationUseCase
 from puridentityserver.application.request_object import RequestObjectConfig, RequestObjectResolver
 from puridentityserver.application.revocation import RevocationConfig, RevocationUseCase
 from puridentityserver.application.scope_registry import ScopeRegistry
@@ -134,6 +133,11 @@ from puridentityserver.infrastructure.persistence.stores import (
     close_resources,
     initialise_protocol_stores,
     initialise_resources,
+)
+from puridentityserver.infrastructure.registration import (
+    build_registration_usecase,
+    client_attestation_enabled,
+    registration_extra_scopes,
 )
 from puridentityserver.infrastructure.request_object import (
     HTTPRequestObjectFetcher,
@@ -281,11 +285,6 @@ def _oid4vp_usecase(
     )
 
 
-def _client_attestation_enabled(settings: Settings) -> bool:
-    """L'attestation client est-elle configurée (issuer + clés attester) ?"""
-    return bool(settings.client_attestation_issuer) and bool(settings.client_attestation_jwks)
-
-
 def _client_attestation_algs(settings: Settings) -> tuple[str, ...]:
     """Algorithmes d'attestation client publiés au discovery (§10.1).
 
@@ -294,7 +293,7 @@ def _client_attestation_algs(settings: Settings) -> tuple[str, ...]:
     sont annoncées. Renvoie ``()`` sans attester configuré — la méthode
     ``attest_jwt_client_auth`` n'est alors pas publiée non plus.
     """
-    if not _client_attestation_enabled(settings):
+    if not client_attestation_enabled(settings):
         return ()
     algorithms = sorted(
         {str(key["alg"]) for key in settings.client_attestation_jwks if key.get("alg")}
@@ -306,7 +305,7 @@ def _client_attestation_verifier(
     settings: Settings, replays: DpopReplayRepository
 ) -> PyJWTClientAttestationVerifier | None:
     """Vérificateur des en-têtes d'attestation client, ou ``None`` si non configuré."""
-    if not _client_attestation_enabled(settings):
+    if not client_attestation_enabled(settings):
         return None
     return PyJWTClientAttestationVerifier(
         issuer=settings.client_attestation_issuer,
@@ -496,18 +495,6 @@ def _mount_authorization_routers(
         app.include_router(par_router(par.usecase, par.client_certificate_headers))
 
 
-def _ssf_extra_scopes(settings: Settings) -> frozenset[Scope]:
-    """Scopes additionnels du registre selon les features activées (issue #326).
-
-    ``ssf.read`` / ``ssf.manage`` ne sont enregistrés que si le
-    transmitter Shared Signals est monté — sinon ``/token`` les refuserait
-    comme scopes non enregistrés.
-    """
-    if not settings.ssf_enabled:
-        return frozenset()
-    return frozenset({Scope(SCOPE_SSF_READ), Scope(SCOPE_SSF_MANAGE)})
-
-
 def _ssf_transmitter(
     settings: Settings,
     stores: Stores,
@@ -687,11 +674,7 @@ class ProtocolDependencies:
         self.scope_registry = ScopeRegistry(
             self.readers.identity_resource,
             self.readers.api_resource,
-            extra_scopes=(
-                frozenset({Scope.OPENID20}) if settings.openid20_migration_enabled else frozenset()
-            )
-            | (frozenset({Scope.OID4VCI}) if settings.oid4vci_enabled else frozenset())
-            | _ssf_extra_scopes(settings),
+            extra_scopes=registration_extra_scopes(settings),
         )
         self.openid20_migration = OpenID20MigrationUseCase(
             stores.openid20_identifier,
@@ -933,27 +916,12 @@ class ProtocolDependencies:
             self.token_manager,
             HTTPBackchannelNotifier(),
         )
-        self.registration_usecase = RegistrationUseCase(
-            RegistrationConfig(
-                issuer=settings.issuer,
-                base_url=settings.base_url,
-                requires_initial_access_token=settings.registration_requires_initial_access_token,
-                initial_access_token_hashes=settings.registration_initial_access_token_hashes,
-                initial_access_token_mode=settings.registration_initial_access_token_mode,
-                subject_seed=settings.subject_pairwise_seed,
-                dcr_allow_full_grants=settings.dcr_allow_full_grants,
-                pkce_required_for_public_clients=settings.pkce_required_for_public_clients,
-                client_attestation_enabled=_client_attestation_enabled(settings),
-            ),
-            stores.client,
-            self.scope_registry,
-            self.registration_authorizer,
-            self.secret_cipher,
-            sector_fetcher=HTTPRequestObjectFetcher(
-                allow_local_targets=loopback_bind(settings.host)
-                or settings.request_uri_allow_local_targets,
-                content_type="application/json",
-            ),
+        self.registration_usecase = build_registration_usecase(
+            settings,
+            stores,
+            secret_cipher=self.secret_cipher,
+            initial_access_authorizer=self.registration_authorizer,
+            scope_registry=self.scope_registry,
         )
         self.par_usecase = PushedAuthorizationUseCase(
             PushedAuthorizationConfig(
@@ -983,7 +951,7 @@ class ProtocolDependencies:
         doivent alors l'accompagner, exigées par la suite de certification).
         """
         methods = tuple(method.value for method in TokenEndpointAuthMethod)
-        if _client_attestation_enabled(settings):
+        if client_attestation_enabled(settings):
             return methods
         return tuple(
             method
@@ -1020,7 +988,11 @@ class ProtocolDependencies:
             await close_protocol_stores(self.stores)
 
     async def _start_protocol(self) -> None:
-        """Alimente clients + user store et génère les clés (protocole/full)."""
+        """Alimente le user store et génère les clés (protocole/full).
+
+        Les clients seedés sont appliqués par ``initialise_resources``
+        (insert-if-absent, issue #384).
+        """
         identity_users = await seed_users(self.settings.identity_seed_users)
         await initialise_protocol_stores(self.stores, self.settings)
         if self.federation_usecase is not None:
