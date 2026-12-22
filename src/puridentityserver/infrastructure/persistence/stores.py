@@ -139,7 +139,12 @@ async def initialise_resources(stores: Stores, settings: Settings) -> None:
     Commun à l'administration, au protocole et au serveur ``full`` : initialise
     le backend identité (``memory`` sans driver SQL, ``sql`` avec la table
     ``user``), initialise les stores clients et resources, puis alimente les
-    IdentityResources/ApiResources seedées.
+    IdentityResources/ApiResources seedées et les clients seedés.
+
+    Le seed clients est **insert-if-absent** (issue #384) : un client déjà
+    présent dans le store — créé ou modifié via l'API d'administration ou le
+    DCR — n'est jamais écrasé au redémarrage. Le store reste la source de
+    vérité à l'exécution.
     """
     await apply_schema(settings.identity_storage_type)
     await stores.client.initialise()
@@ -150,10 +155,13 @@ async def initialise_resources(stores: Stores, settings: Settings) -> None:
         await stores.identity_resource.save(resource)
     for api_resource in settings.seed_api_resources:
         await stores.api_resource.save(api_resource)
+    for client in settings.seed_clients:
+        if await stores.client.find_by_id(client.client_id) is None:
+            await stores.client.save(client)
 
 
 async def initialise_protocol_stores(stores: Stores, settings: Settings) -> None:
-    """Ouvre les stockages privés du protocole et seeder les clients."""
+    """Ouvre les stockages privés du protocole (clés, jetons, sessions)."""
     await stores.key_pair.initialise()
     await stores.code.initialise()
     await stores.user.initialise()
@@ -171,8 +179,6 @@ async def initialise_protocol_stores(stores: Stores, settings: Settings) -> None
         # Authentification forte (issue #286) : le store MFA n'est ouvert
         # que si la feature est activée — flag off = aucune table créée.
         await stores.mfa.initialise()
-    for client in settings.seed_clients:
-        await stores.client.save(client)
 
 
 async def close_resources(stores: Stores) -> None:
