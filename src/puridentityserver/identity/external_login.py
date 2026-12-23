@@ -1,0 +1,343 @@
+"""Routes de connexion externe OIDC (départ + callback, issue #391).
+
+``GET /auth/external/{name}/login`` démarre le flux authorization code + PKCE
+vers le provider configuré (actif uniquement), en mémorisant la transaction
+(`state` à usage unique lié au cookie du navigateur, TTL court). Le callback
+échange le code, vérifie l'`id_token`, puis résout le compte local selon la
+règle du cœur #391 : identité déjà liée -> ce compte ; sinon email vérifié
+exigé — compte existant lié, ou compte créé (auto-provisioning, mot de passe
+aléatoire donc inutilisable en local) — et la session locale est ouverte en
+`loa1` (MFA/step-up inchangés ensuite).
+"""
+
+from __future__ import annotations
+
+import secrets
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+from typing import Annotated
+from urllib.parse import quote
+
+from fastapi import APIRouter, Path, Query, Request
+from fastapi.responses import RedirectResponse
+
+from puridentityserver.application.external_login import (
+    REASON_DISCOVERY_FAILED,
+    REASON_EXCHANGE_FAILED,
+    REASON_INVALID_IDENTITY,
+    REASON_USERINFO_FAILED,
+    ExternalClaims,
+    ExternalLoginError,
+    ExternalOidcFlow,
+    pkce_challenge,
+)
+from puridentityserver.domain.authorization import URN_LOA1
+from puridentityserver.domain.identity_provider import (
+    ExternalIdentity,
+    ExternalLoginTransaction,
+    IdentityProvider,
+)
+from puridentityserver.identity.config import (
+    UserManager,
+    _client_id_from_next,
+    _cookie_lifetime_seconds,
+    _resolve_cookie_lifetime,
+    _session_strategy,
+    _SessionCookieTransport,
+    _user_db,
+    reauth_context,
+    safe_next,
+)
+from puridentityserver.identity.user import User
+from puridentityserver.interfaces.domain.secrets import SecretCipher
+from puridentityserver.interfaces.repositories.identity_provider_repository import (
+    ExternalIdentityRepository,
+    ExternalLoginTransactionRepository,
+    IdentityProviderRepository,
+)
+
+#: Cookie de liaison du flux (porte le `state`, comparé au callback).
+FLOW_COOKIE_NAME = "puridentityserver_external_state"
+_FLOW_COOKIE_PATH = "/auth/external"
+_FLOW_TTL_SECONDS = 600
+
+_MSG_UNAVAILABLE = "Connexion externe impossible pour le moment"
+_MSG_REFUSED = "Connexion externe refusée par le fournisseur"
+_MSG_STATE = "Lien de connexion externe invalide ou expiré"
+_MSG_EMAIL = "Email non vérifié par le fournisseur"
+
+_REASON_MESSAGES = {
+    REASON_DISCOVERY_FAILED: _MSG_UNAVAILABLE,
+    REASON_EXCHANGE_FAILED: _MSG_UNAVAILABLE,
+    REASON_USERINFO_FAILED: _MSG_UNAVAILABLE,
+}
+
+
+class _RefusedError(Exception):
+    """Refus métier du callback (message affiché par le formulaire de login)."""
+
+    def __init__(self, message: str) -> None:
+        """Enregistre le message de refus."""
+        super().__init__(message)
+        self.message = message
+
+
+def external_login_router(
+    providers: IdentityProviderRepository,
+    external_identities: ExternalIdentityRepository,
+    transactions: ExternalLoginTransactionRepository,
+    *,
+    cipher: SecretCipher,
+    base_url: str,
+    resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None,
+    cookie_secure: bool = True,
+    flow: ExternalOidcFlow | None = None,
+) -> APIRouter:
+    """Construit le routeur des flux de connexion externe (départ + callback).
+
+    Args:
+        providers: configurations administrables (lues à chaque requête —
+            hot reload sans redémarrage).
+        external_identities: liens `(provider, sub)` vers les comptes locaux.
+        transactions: états éphémères des flux en cours (usage unique).
+        cipher: chiffrement des secrets provider (scellement du store).
+        base_url: base publique de l'OP (construction du `redirect_uri`).
+        resolve_session_lifetime: durée de session par client du flow
+            (même contrat que `login_router`).
+        cookie_secure: drapeau `Secure` du cookie de flux.
+        flow: flux OIDC injectable (tests) ; défaut : client HTTP réel.
+    """
+    oidc_flow = flow if flow is not None else ExternalOidcFlow()
+    router = APIRouter(tags=["identity"])
+
+    @router.get("/auth/external/{name}/login", name="external_oidc_start", include_in_schema=False)
+    async def external_start(
+        name: Annotated[str, Path()],
+        next_url: Annotated[str, Query(alias="next")] = "/",
+    ) -> RedirectResponse:
+        """Démarre le flux vers le provider (provider inconnu/désactivé : refus)."""
+        provider = await providers.find_by_name(name)
+        if provider is None or not provider.enabled:
+            return _login_error(_MSG_UNAVAILABLE)
+        try:
+            discovery = await oidc_flow.discover(provider)
+        except ExternalLoginError:
+            return _login_error(_MSG_UNAVAILABLE)
+        state = secrets.token_urlsafe(32)
+        nonce = secrets.token_urlsafe(32)
+        verifier = secrets.token_urlsafe(48)
+        redirect_uri = _redirect_uri(base_url, provider.name)
+        await transactions.save(
+            ExternalLoginTransaction(
+                state=state,
+                provider=provider.name,
+                code_verifier=verifier,
+                nonce=nonce,
+                next_url=safe_next(next_url),
+                expires_at=int(time.time()) + _FLOW_TTL_SECONDS,
+            )
+        )
+        url = oidc_flow.authorization_url(
+            provider,
+            discovery,
+            redirect_uri=redirect_uri,
+            state=state,
+            nonce=nonce,
+            code_challenge=pkce_challenge(verifier),
+        )
+        response = RedirectResponse(url, status_code=302)
+        response.set_cookie(
+            FLOW_COOKIE_NAME,
+            state,
+            max_age=_FLOW_TTL_SECONDS,
+            path=_FLOW_COOKIE_PATH,
+            httponly=True,
+            samesite="lax",
+            secure=cookie_secure,
+        )
+        return response
+
+    @router.get(
+        "/auth/external/{name}/callback", name="external_oidc_callback", include_in_schema=False
+    )
+    async def external_callback(
+        request: Request,
+        name: Annotated[str, Path()],
+        code: Annotated[str, Query()] = "",
+        state: Annotated[str, Query()] = "",
+        error: Annotated[str, Query()] = "",
+    ) -> RedirectResponse:
+        """Callback provider : vérifie, lie/provisionne, ouvre la session locale."""
+        provider = await providers.find_by_name(name)
+        if provider is None or not provider.enabled:
+            return _login_error(_MSG_UNAVAILABLE)
+        transaction = await _consume_transaction(transactions, request, provider.name, state)
+        if transaction is None:
+            return _login_error(_MSG_STATE)
+        if error or not code:
+            return _login_error(_MSG_REFUSED)
+        try:
+            claims = await _claims_from_callback(
+                oidc_flow, provider, cipher, transaction, code, base_url
+            )
+            user = await _resolve_user(provider.name, claims, external_identities)
+        except ExternalLoginError as failure:
+            return _login_error(_message_for_reason(failure.reason))
+        except _RefusedError as refused:
+            return _login_error(refused.message)
+        response = await _session_redirect(user, transaction.next_url, resolve_session_lifetime)
+        response.delete_cookie(FLOW_COOKIE_NAME, path=_FLOW_COOKIE_PATH)
+        return response
+
+    return router
+
+
+def _redirect_uri(base_url: str, provider_name: str) -> str:
+    """URI de callback absolue du provider (base publique configurée)."""
+    return f"{base_url.rstrip('/')}/auth/external/{quote(provider_name, safe='')}/callback"
+
+
+def _login_error(message: str) -> RedirectResponse:
+    """Retour au formulaire de connexion avec le message (erreur inline)."""
+    response = RedirectResponse(f"/login?error={quote(message)}", status_code=302)
+    response.delete_cookie(FLOW_COOKIE_NAME, path=_FLOW_COOKIE_PATH)
+    return response
+
+
+def _message_for_reason(reason: str) -> str:
+    """Message utilisateur d'un échec de flux (cause détaillée jamais affichée)."""
+    if reason in _REASON_MESSAGES:
+        return _REASON_MESSAGES[reason]
+    return _MSG_REFUSED
+
+
+async def _consume_transaction(
+    transactions: ExternalLoginTransactionRepository,
+    request: Request,
+    provider_name: str,
+    state: str,
+) -> ExternalLoginTransaction | None:
+    """Valide puis consomme la transaction du callback (usage unique).
+
+    Le `state` de query doit égaler celui porté par le cookie du navigateur
+    et correspondre à une transaction non expirée du même provider. Dès que
+    le cookie concorde, la transaction est supprimée — tout rejeu échoue.
+    """
+    if not state or request.cookies.get(FLOW_COOKIE_NAME) != state:
+        return None
+    transaction = await transactions.find_by_state(state)
+    if transaction is None:
+        return None
+    await transactions.delete(state)
+    if transaction.provider != provider_name or transaction.expires_at < int(time.time()):
+        return None
+    return transaction
+
+
+async def _claims_from_callback(
+    flow: ExternalOidcFlow,
+    provider: IdentityProvider,
+    cipher: SecretCipher,
+    transaction: ExternalLoginTransaction,
+    code: str,
+    base_url: str,
+) -> ExternalClaims:
+    """Échange + vérification + claims du callback (échecs typés du flux)."""
+    discovery = await flow.discover(provider)
+    try:
+        secret = await cipher.decrypt(provider.client_secret_ciphertext)
+    except ValueError as error:
+        raise ExternalLoginError(REASON_DISCOVERY_FAILED) from error
+    tokens = await flow.exchange_code(
+        provider,
+        discovery,
+        code=code,
+        redirect_uri=_redirect_uri(base_url, provider.name),
+        code_verifier=transaction.code_verifier,
+        client_secret=secret,
+    )
+    id_token = tokens.get("id_token")
+    if not isinstance(id_token, str) or not id_token:
+        raise ExternalLoginError(REASON_INVALID_IDENTITY)
+    jwks = await flow.fetch_jwks(discovery)
+    id_claims = flow.verify_id_token(
+        id_token,
+        jwks,
+        issuer=discovery.issuer,
+        client_id=provider.client_id,
+        nonce=transaction.nonce,
+    )
+    userinfo: dict[str, object] | None = None
+    if not id_claims.get("email") and discovery.userinfo_endpoint:
+        access_token = str(tokens.get("access_token", ""))
+        userinfo = await flow.fetch_userinfo(discovery, access_token)
+    return flow.extract_claims(id_claims, userinfo)
+
+
+async def _resolve_user(
+    provider_name: str,
+    claims: ExternalClaims,
+    external_identities: ExternalIdentityRepository,
+) -> User:
+    """Résout le compte local : lien existant, linking, ou auto-provisioning.
+
+    Jamais de lien ni de compte sans email vérifié par le provider. Un
+    compte créé ici reçoit un mot de passe aléatoire haché (inutilisable :
+    l'authentification locale par mot de passe lui est fermée).
+    """
+    linked = await external_identities.find_by_provider_sub(provider_name, claims.sub)
+    async with _user_db() as user_db:
+        if linked is not None:
+            user = await user_db.get(uuid.UUID(linked.user_id))
+            if user is None or not user.is_active:
+                raise _RefusedError(_MSG_REFUSED)
+            return user
+        if not claims.email or not claims.email_verified:
+            raise _RefusedError(_MSG_EMAIL)
+        user = await user_db.get_by_email(claims.email)
+        if user is None:
+            hashed = UserManager(user_db).password_helper.hash(secrets.token_urlsafe(48))
+            user = await user_db.create(
+                {"email": claims.email, "hashed_password": hashed, "is_verified": True}
+            )
+        if not user.is_active:
+            raise _RefusedError(_MSG_REFUSED)
+        await external_identities.save(
+            ExternalIdentity(
+                provider=provider_name,
+                sub=claims.sub,
+                user_id=str(user.id),
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+        )
+        return user
+
+
+async def _session_redirect(
+    user: User,
+    next_url: str,
+    resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None,
+) -> RedirectResponse:
+    """Ouvre la session locale `loa1` (mêmes réglages que le login par mot de passe)."""
+    target = safe_next(next_url)
+    lifetime = await _resolve_cookie_lifetime(
+        _client_id_from_next(target), target, resolve_session_lifetime, _cookie_lifetime_seconds
+    )
+    strategy = _session_strategy(lifetime_seconds=lifetime)
+    token = await strategy.write_token(
+        user,
+        sid=uuid.uuid4().hex,
+        reauth=reauth_context(target),
+        acr=URN_LOA1,
+        amr=("external",),
+    )
+    login_response = await _SessionCookieTransport(cookie_max_age=lifetime).get_login_response(
+        token
+    )
+    redirect = RedirectResponse(target or "/", status_code=302)
+    cookie = login_response.headers.get("set-cookie")
+    if cookie:
+        redirect.headers["set-cookie"] = cookie
+    return redirect

@@ -588,6 +588,9 @@ birthdate = "1990-04-12"
 # comptes de connexion (email + password) pour le login navigateur. La clé
 # (subject) réutilise celle de `users_seed` pour le pont identité ⊕ user store.
 # Surchargeables en bloc via `PURIDENTITYSERVER_IDENTITY_SEED_USERS` (JSON).
+# Providers d'identité externes (Google, Keycloak…) : aucun réglage fichier —
+# ils s'ajoutent à chaud via l'API d'administration `/identity-providers`
+# (issue #391, voir docs/configuration.md).
 
 [settings.identity_seed_users.alice]
 email = "alice@example.com"

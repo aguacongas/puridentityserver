@@ -32,6 +32,11 @@ from puridentityserver.interfaces.repositories.device_authorization_repository i
 from puridentityserver.interfaces.repositories.dpop_replay_repository import (
     DpopReplayRepository,
 )
+from puridentityserver.interfaces.repositories.identity_provider_repository import (
+    ExternalIdentityRepository,
+    ExternalLoginTransactionRepository,
+    IdentityProviderRepository,
+)
 from puridentityserver.interfaces.repositories.identity_resource_repository import (
     IdentityResourceRepository,
 )
@@ -185,6 +190,65 @@ def build_language_repository(settings: Settings) -> LanguageRepository:
         )
 
         return SQLLanguageRepository(settings.storage_dsn, settings.storage_lock_wait_timeout_ms)
+    raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
+
+
+def build_identity_provider_repository(settings: Settings) -> IdentityProviderRepository:
+    """Retourne le repository des providers externes selon ``storage_type``."""
+    if settings.storage_type == "memory":
+        from puridentityserver.infrastructure.persistence.memory.identity_providers import (
+            InMemoryIdentityProviderRepository,
+        )
+
+        return InMemoryIdentityProviderRepository()
+    if settings.storage_type == "sql":
+        from puridentityserver.infrastructure.persistence.sql.identity_providers import (
+            SQLIdentityProviderRepository,
+        )
+
+        return SQLIdentityProviderRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
+    raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
+
+
+def build_external_identity_repository(settings: Settings) -> ExternalIdentityRepository:
+    """Retourne le repository des identités liées selon ``storage_type``."""
+    if settings.storage_type == "memory":
+        from puridentityserver.infrastructure.persistence.memory.identity_providers import (
+            InMemoryExternalIdentityRepository,
+        )
+
+        return InMemoryExternalIdentityRepository()
+    if settings.storage_type == "sql":
+        from puridentityserver.infrastructure.persistence.sql.identity_providers import (
+            SQLExternalIdentityRepository,
+        )
+
+        return SQLExternalIdentityRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
+    raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
+
+
+def build_external_login_transaction_repository(
+    settings: Settings,
+) -> ExternalLoginTransactionRepository:
+    """Retourne le repository des transactions de flux selon ``storage_type``."""
+    if settings.storage_type == "memory":
+        from puridentityserver.infrastructure.persistence.memory.identity_providers import (
+            InMemoryExternalLoginTransactionRepository,
+        )
+
+        return InMemoryExternalLoginTransactionRepository()
+    if settings.storage_type == "sql":
+        from puridentityserver.infrastructure.persistence.sql.identity_providers import (
+            SQLExternalLoginTransactionRepository,
+        )
+
+        return SQLExternalLoginTransactionRepository(
+            settings.storage_dsn, settings.storage_lock_wait_timeout_ms
+        )
     raise ValueError(f"Type de stockage non supporté : {settings.storage_type}")
 
 

@@ -867,3 +867,43 @@ et la résolution (cookie > `Accept-Language` > `default_locale`) — y
 compris en déploiement séparé (admin + protocole sur magasin SQL commun).
 `default_locale` reste une langue livrée (validée au démarrage, avant
 toute langue administrée).
+
+## Providers d'identité externes — login délégué (issue #391)
+
+Un administrateur peut déclarer des providers d'identité externes
+(Google, Microsoft, Keycloak, Auth0…) dont les boutons s'affichent sur
+`/login` et délèguent l'authentification au provider (OIDC dans cette
+première tranche). Aucune configuration fichier : tout vit dans le store
+SQL partagé `identity_providers`, administrable à chaud.
+
+| Route | Effet |
+| --- | --- |
+| `GET /identity-providers` | Liste des providers (secret jamais renvoyé : seul `client_secret_configured`) |
+| `POST /identity-providers` | Création (`name`, `type: "oidc"`, `issuer`, `client_id`, `client_secret`, `scopes`, `button_label`…) — 201 ; doublon → 409 |
+| `GET /identity-providers/{name}` | Lecture d'un provider |
+| `PUT /identity-providers/{name}` | Remplacement complet (`client_secret` vide = secret conservé) |
+| `DELETE /identity-providers/{name}` | Suppression (+ liens d'identités purgés) — bouton et flux retirés immédiatement |
+
+Le secret client est scellé au repos par le `SecretCipher` existant (RSA-OAEP
+sur la clé `KeyUse.SECRET` du store) et n'est déchiffré qu'au moment de
+l'échange de code. Un provider désactivé (`enabled: false`) disparaît de
+`/login` et ses callbacks sont refusés. L'`issuer` (et l'URL de discovery
+éventuelle) doit être en HTTPS, sauf boucle locale (`localhost`/`127.0.0.1`)
+pour la démo et les tests ; enregistrez comme `redirect_uri` côté provider :
+`https://<votre-op>/auth/external/{name}/callback`.
+
+**Flux.** `GET /auth/external/{name}/login` démarre un authorization code +
+PKCE + `state`/`nonce` (transaction serveur à usage unique, TTL 10 min,
+`state` lié au cookie du navigateur). Le callback vérifie l'`id_token`
+(signature JWKS du provider, `iss`, `aud`, `exp`, `nonce`) et fusionne
+l'`userinfo` si l'email n'y figure pas. La session locale ouverte est en
+`loa1` ; le step-up MFA `loa2` s'applique ensuite sans changement.
+
+**Comptes.** `(provider, sub)` déjà lié → ce compte. Sinon, un email
+**vérifié** par le provider est exigé : compte existant de cet email lié,
+ou compte créé d'office (auto-provisioning) avec un mot de passe local
+aléatoire inutilisable — la connexion par mot de passe reste fermée à un
+compte créé par provider. Email non vérifié → refus explicite, aucun lien
+ni compte. En déploiement séparé (admin + protocole sur magasin SQL
+commun), un provider ajouté est visible du protocole dès la requête
+suivante, sans redémarrage.

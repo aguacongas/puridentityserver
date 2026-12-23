@@ -75,6 +75,9 @@ from puridentityserver.identity.totp import (
 from puridentityserver.identity.user import Base, User
 from puridentityserver.interfaces.domain.jwks import KeyManager
 from puridentityserver.interfaces.domain.secrets import SecretCipher
+from puridentityserver.interfaces.repositories.identity_provider_repository import (
+    IdentityProviderRepository,
+)
 from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
 from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
@@ -684,10 +687,34 @@ async def _resolve_cookie_lifetime(
     return lifetime
 
 
+async def _external_provider_buttons(
+    providers: IdentityProviderRepository | None,
+) -> list[dict[str, object]]:
+    """Boutons des providers externes actifs pour la page de login (issue #391).
+
+    Lus à chaque requête dans le store : un provider ajouté/désactivé par
+    l'administration apparaît/disparaît immédiatement, sans redémarrage.
+    Sans repository injecté (tests historiques), aucun bouton.
+    """
+    if providers is None:
+        return []
+    rows = await providers.find_all()
+    enabled = sorted((provider for provider in rows if provider.enabled), key=lambda p: p.name)
+    return [
+        {
+            "name": provider.name,
+            "label": provider.button_label or provider.name,
+            "icon": safe_fragment(provider.button_icon),
+        }
+        for provider in enabled
+    ]
+
+
 def login_router(
     resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None,
     *,
     renderer: Renderer | None = None,
+    identity_providers: IdentityProviderRepository | None = None,
 ) -> APIRouter:
     """Construit le routeur ``/login`` (formulaire HTML de démonstration).
 
@@ -697,6 +724,9 @@ def login_router(
     présent dans l'URL de retour) et reconduit par le formulaire.
     ``renderer`` rend la page via le gabarit ``login.html`` (marque blanche
     et gabarits versionnés) ; défaut : ``default_renderer()``.
+    ``identity_providers`` (issue #391), quand il est fourni, alimente les
+    boutons de connexion externe des providers actifs — lus à chaque
+    requête, donc visibles immédiatement après un ajout administratif.
     """
     router = APIRouter(tags=["identity"])
     rendered = renderer if renderer is not None else default_renderer()
@@ -724,7 +754,9 @@ def login_router(
                 "title_label": "connexion",
                 "error": _error_block(error),
                 "next": safe_fragment(html.escape(next_url, quote=True)),
+                "next_url": next_url,
                 "client_hidden": safe_fragment(hidden),
+                "external_providers": await _external_provider_buttons(identity_providers),
             },
         )
 

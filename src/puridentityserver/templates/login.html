@@ -10,4 +10,11 @@
     <label>{{ _("Mot de passe") }} <input type="password" name="password" required></label>
     <button type="submit">{{ _("Se connecter") }}</button>
   </form>
+  {% if external_providers %}
+  <div class="external-login">
+  {% for provider in external_providers %}
+    <p><a href="/auth/external/{{ provider.name }}/login?next={{ next_url | urlencode }}">{{ provider.icon }}{{ provider.label }}</a></p>
+  {% endfor %}
+  </div>
+  {% endif %}
 {% endblock %}
