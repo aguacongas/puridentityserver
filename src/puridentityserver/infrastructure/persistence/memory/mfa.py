@@ -37,6 +37,11 @@ class InMemoryMfaRepository:
         async with self._lock:
             self._credentials[credential.user_id] = _copy(credential)
 
+    async def delete(self, user_id: str) -> None:
+        """Révoque l'enrollment de ``user_id`` (idempotent si absent)."""
+        async with self._lock:
+            self._credentials.pop(user_id, None)
+
 
 def _copy(credential: MfaCredential) -> MfaCredential:
     """Copie indépendante du credential (le domaine est mutable)."""

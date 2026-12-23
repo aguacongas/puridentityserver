@@ -1,12 +1,12 @@
 """Composition root du serveur administration — gestion des resources.
 
 Assemble l'application FastAPI du serveur **administration** : les
-endpoints CRUD des IdentityResources, des ApiResources et des clients
-OAuth/OIDC (issue #384), protégés par un JWT portant le claim
-administrateur configuré. Ce serveur écrit dans les stores des
-resources (partagés avec le protocole en déploiement ``full``, ou un
-magasin commun en déploiement séparé) ; il n'expose **aucun** endpoint
-OIDC/OAuth.
+endpoints CRUD des IdentityResources, des ApiResources, des clients
+OAuth/OIDC (issue #384) et des comptes utilisateurs (issue #385),
+protégés par un JWT portant le claim administrateur configuré. Ce
+serveur écrit dans les stores des resources (partagés avec le
+protocole en déploiement ``full``, ou un magasin commun en déploiement
+séparé) ; il n'expose **aucun** endpoint OIDC/OAuth.
 
 Déployé seul (``puridentityadmin.server:app``), il construit ses propres
 stores depuis la configuration ; le serveur ``full`` le compose
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from fastapi import FastAPI
 
@@ -30,13 +31,17 @@ from puridentityserver.application.client_admin import ClientUseCase
 from puridentityserver.application.identity_resource import IdentityResourceUseCase
 from puridentityserver.application.jwks import JWKSetConfig, JWKSetUseCase
 from puridentityserver.application.openid20_migration import OpenID20MigrationUseCase
+from puridentityserver.application.user_admin import UserAdminUseCase
 from puridentityserver.domain.jwks import KeyUse
+from puridentityserver.infrastructure.accounts import IdentityAccountRepository
 from puridentityserver.infrastructure.bearer import build_bearer_verifier
 from puridentityserver.infrastructure.jwks import DefaultKeyManager
 from puridentityserver.infrastructure.persistence.stores import (
     Stores,
     build_stores,
+    close_admin_stores,
     close_resources,
+    initialise_admin_stores,
     initialise_resources,
 )
 from puridentityserver.infrastructure.registration import build_registration_usecase
@@ -51,6 +56,7 @@ from puridentityserver.interfaces.api.openid20_identifiers import openid20_ident
 from puridentityserver.interfaces.api.security import swagger_oauth2_dependencies
 from puridentityserver.interfaces.api.security_headers import SecurityHeadersMiddleware
 from puridentityserver.interfaces.api.signing_keys import signing_keys_router
+from puridentityserver.interfaces.api.users import users_router
 
 _PACKAGE_VERSION = "0.1.0"
 
@@ -99,6 +105,21 @@ class AdminDependencies:
             secret_cipher=self.secret_cipher,
         )
         self.clients_usecase = ClientUseCase(self.registration_usecase, stores.client)
+        # Administration des comptes (issue #385) : comptes fastapi-users,
+        # profils (rôles), consentements, MFA, refresh tokens et denylist.
+        # Le store MFA n'est branché que si la fonction est activée (révocation
+        # refusée sinon, listes avec ``mfa_enabled = False``) ; la fenêtre de
+        # révocation des sessions suit ``access_token_ttl_seconds`` (« login
+        # ni token » à la désactivation, pattern SSF issue #327).
+        self.users_usecase = UserAdminUseCase(
+            IdentityAccountRepository(),
+            stores.user,
+            stores.consent,
+            stores.mfa if settings.mfa_enabled else None,
+            stores.refresh,
+            stores.revoked,
+            timedelta(seconds=settings.access_token_ttl_seconds),
+        )
         # Rotation à la demande des clés de signature : le magasin de clés est
         # partagé avec l'OP, la rotation est visible à sa prochaine
         # publication du JWKS.
@@ -119,10 +140,12 @@ class AdminDependencies:
     async def lifespan(self, _app: FastAPI) -> AsyncGenerator[None, None]:
         """Prépare les stores des resources puis les libère à l'arrêt."""
         await initialise_resources(self.stores, self.settings)
+        await initialise_admin_stores(self.stores, self.settings)
         await self._initialise_seal_key()
         try:
             yield
         finally:
+            await close_admin_stores(self.stores)
             await close_resources(self.stores)
             await self.stores.key_pair.close()
 
@@ -168,6 +191,10 @@ class AdminDependencies:
         )
         app.include_router(
             clients_router(self.clients_usecase, authorizer=self.admin_authorizer),
+            dependencies=oauth2,
+        )
+        app.include_router(
+            users_router(self.users_usecase, authorizer=self.admin_authorizer),
             dependencies=oauth2,
         )
         if self.settings.openid20_migration_enabled:

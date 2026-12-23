@@ -45,6 +45,11 @@ class InMemoryUserRepository:
         async with self._lock:
             return list(self._users.values())
 
+    async def delete(self, subject: str) -> None:
+        """Supprime le profil identifié par ``subject`` (idempotent si absent)."""
+        async with self._lock:
+            self._users.pop(subject, None)
+
     async def initialise(self) -> None:
         """Rien à préparer : le magasin existe dès la construction."""
 

@@ -66,6 +66,14 @@ class SQLMfaRepository:
             await session.merge(_to_row(credential))
             await session.commit()
 
+    async def delete(self, user_id: str) -> None:
+        """Révoque l'enrollment de ``user_id`` (idempotent si absent)."""
+        async with self._session_factory() as session:
+            row = await session.get(MfaCredentialRow, user_id)
+            if row is not None:
+                await session.delete(row)
+                await session.commit()
+
 
 def _to_row(credential: MfaCredential) -> MfaCredentialRow:
     """Projette un credential domaine sur sa ligne de persistance."""

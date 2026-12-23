@@ -9,8 +9,9 @@ lecture.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any, cast
 
-from sqlalchemy import JSON, DateTime, String, text
+from sqlalchemy import JSON, CursorResult, DateTime, String, delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -80,6 +81,30 @@ class SQLConsentRepository:
             if row is not None:
                 await session.delete(row)
                 await session.commit()
+
+    async def list_by_subject(self, subject: str) -> list[Consent]:
+        """Retourne tous les consentements de ``subject`` (triés par client)."""
+        async with self._session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(ConsentRow)
+                        .where(ConsentRow.subject == subject)
+                        .order_by(ConsentRow.client_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        return [_from_row(row) for row in rows]
+
+    async def delete_by_subject(self, subject: str) -> int:
+        """Supprime tous les consentements de ``subject`` ; retourne le compte."""
+        async with self._session_factory() as session:
+            result = await session.execute(delete(ConsentRow).where(ConsentRow.subject == subject))
+            count = cast(CursorResult[Any], result).rowcount
+            await session.commit()
+        return int(count or 0)
 
 
 def _to_row(consent: Consent) -> ConsentRow:

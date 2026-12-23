@@ -17,11 +17,8 @@ from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import Response
 
 from puridentityserver.application.claim_authorizer import BearerClaimAuthorizer
-from puridentityserver.application.client_admin import (
-    DEFAULT_PAGE_SIZE,
-    MAX_PAGE_SIZE,
-    ClientUseCase,
-)
+from puridentityserver.application.client_admin import ClientUseCase
+from puridentityserver.application.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from puridentityserver.application.registration import ClientRegistration, RegistrationError
 from puridentityserver.interfaces.api.registration import (
     registration_error_response,

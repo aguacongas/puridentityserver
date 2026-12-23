@@ -30,3 +30,7 @@ class MfaRepository(Protocol):
     async def save(self, credential: MfaCredential) -> None:
         """Insère ou remplace le credential (clé ``user_id``)."""
         ...
+
+    async def delete(self, user_id: str) -> None:
+        """Révoque l'enrollment de ``user_id`` (idempotent si absent, issue #385)."""
+        ...

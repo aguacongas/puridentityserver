@@ -30,6 +30,14 @@ class ConsentRepository(Protocol):
         """Supprime le consentement (idempotent si absent)."""
         ...
 
+    async def list_by_subject(self, subject: str) -> list[Consent]:
+        """Retourne tous les consentements de ``subject`` (issue #385)."""
+        ...
+
+    async def delete_by_subject(self, subject: str) -> int:
+        """Supprime tous les consentements de ``subject`` ; retourne le compte (issue #385)."""
+        ...
+
     async def initialise(self) -> None:
         """Prépare le stockage (crée le schéma si nécessaire)."""
         ...

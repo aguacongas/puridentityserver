@@ -39,6 +39,20 @@ class InMemoryConsentRepository:
         async with self._lock:
             self._consents.pop((subject, client_id), None)
 
+    async def list_by_subject(self, subject: str) -> list[Consent]:
+        """Retourne tous les consentements de ``subject`` (triés par client)."""
+        async with self._lock:
+            stored = [c for (owner, _), c in self._consents.items() if owner == subject]
+        return sorted(stored, key=lambda consent: consent.client_id)
+
+    async def delete_by_subject(self, subject: str) -> int:
+        """Supprime tous les consentements de ``subject`` ; retourne le compte."""
+        async with self._lock:
+            targets = [key for key in self._consents if key[0] == subject]
+            for key in targets:
+                del self._consents[key]
+        return len(targets)
+
     async def initialise(self) -> None:
         """Rien à préparer : le magasin existe dès la construction."""
 

@@ -71,6 +71,14 @@ class SQLUserRepository:
             rows = (await session.execute(select(UserRow))).scalars().all()
         return [_from_row(row) for row in rows]
 
+    async def delete(self, subject: str) -> None:
+        """Supprime le profil identifié par ``subject`` (idempotent si absent)."""
+        async with self._session_factory() as session:
+            row = await session.get(UserRow, subject)
+            if row is not None:
+                await session.delete(row)
+                await session.commit()
+
 
 def _to_row(user: UserClaims) -> UserRow:
     """Convertit un UserClaims domaine en ligne de persistance."""
