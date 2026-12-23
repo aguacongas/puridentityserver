@@ -10,7 +10,7 @@ en clair par cette API — les réponses exposent seulement
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from puridentityserver.domain.identity_provider import (
@@ -170,9 +170,22 @@ def _error(description: str, status_code: int = 400) -> IdentityProviderError:
 
 def _with_ciphertext(provider: IdentityProvider, ciphertext: str) -> IdentityProvider:
     """Copie le provider avec son secret scellé."""
-    return replace(
-        provider, client_secret_ciphertext=ciphertext
-    )  # NOSONAR(S5886) — replace préserve le type
+    return IdentityProvider(
+        name=provider.name,
+        provider_type=provider.provider_type,
+        issuer=provider.issuer,
+        discovery_url=provider.discovery_url,
+        client_id=provider.client_id,
+        client_secret_ciphertext=ciphertext,
+        scopes=provider.scopes,
+        requested_claims=provider.requested_claims,
+        enabled=provider.enabled,
+        button_label=provider.button_label,
+        button_icon=provider.button_icon,
+        authorization_endpoint=provider.authorization_endpoint,
+        token_endpoint=provider.token_endpoint,
+        userinfo_endpoint=provider.userinfo_endpoint,
+    )
 
 
 def _to_data(provider: IdentityProvider) -> IdentityProviderData:
