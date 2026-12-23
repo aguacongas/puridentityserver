@@ -748,6 +748,91 @@ def _direct_provider_redirect(
     )
 
 
+async def _render_login_page(
+    rendered: Renderer,
+    identity_providers: IdentityProviderRepository | None,
+    client_reader: ClientReader | None,
+    next_url: str,
+    error: str,
+) -> str | RedirectResponse:
+    """Affiche le formulaire de connexion filtré par client (issue #391)."""
+    next_url = _safe_next(next_url)
+    client_id = _client_id_from_next(next_url)
+    client = await _client_for_flow(client_id, client_reader)
+    buttons = await _external_provider_buttons(identity_providers, client)
+    local_enabled = client.local_login_enabled if client is not None else True
+    direct = _direct_provider_redirect(client, buttons, next_url)
+    if direct is not None:
+        return direct
+    hidden = (
+        f'<input type="hidden" name="client_id" value="{html.escape(client_id)}">'
+        if client_id
+        else ""
+    )
+    return rendered.render(
+        "login.html",
+        {
+            "title_label": "connexion",
+            "error": _error_block(error),
+            "next": safe_fragment(html.escape(next_url, quote=True)),
+            "next_url": next_url,
+            "client_hidden": safe_fragment(hidden),
+            "external_providers": buttons,
+            "local_login_enabled": local_enabled,
+        },
+    )
+
+
+async def _submit_login(
+    *,
+    username: str,
+    password: str,
+    next_url: str,
+    client_id: str,
+    client_key: str,
+    resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None,
+    client_reader: ClientReader | None,
+) -> RedirectResponse:
+    """Authentifie, pose le cookie de session puis redirige vers ``next``."""
+    next_url = _safe_next(next_url)
+    if await _local_login_disabled(client_id, next_url, client_reader):
+        return _login_error_redirect(next_url, "Connexion locale désactivée pour ce client")
+    throttle_key = f"{client_key}|{username.strip().lower()}"
+    if await _login_throttle.locked(throttle_key):
+        return _login_error_redirect(
+            next_url, "trop de tentatives : connexion temporairement bloquée"
+        )
+    credentials = OAuth2PasswordRequestForm(username=username, password=password)
+    async with _user_db() as user_db:
+        user = await UserManager(user_db).authenticate(credentials)
+        if user is None or not user.is_active:
+            if await _login_throttle.record_failure(throttle_key):
+                return _login_error_redirect(
+                    next_url, "trop de tentatives : connexion temporairement bloquée"
+                )
+            return _login_error_redirect(next_url, "identifiants invalides")
+        await _login_throttle.reset(throttle_key)
+        lifetime = await _resolve_cookie_lifetime(
+            client_id, next_url, resolve_session_lifetime, _cookie_lifetime_seconds
+        )
+        strategy = _session_strategy(lifetime_seconds=lifetime)
+        token = await strategy.write_token(
+            user,
+            sid=uuid.uuid4().hex,
+            reauth=reauth_context(next_url),
+            acr=URN_LOA1,
+            amr=("pwd",),
+        )
+        login_response = await _SessionCookieTransport(cookie_max_age=lifetime).get_login_response(
+            token
+        )
+        redirect = RedirectResponse(next_url or "/", status_code=302)
+        cookie = login_response.headers.get("set-cookie")
+        if cookie:
+            redirect.headers["set-cookie"] = cookie
+        return redirect
+
+
 def login_router(
     resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None,
     *,
@@ -788,30 +873,8 @@ def login_router(
         local désactivé avec un seul provider autorisé, redirection directe
         vers le départ de ce provider (pas de page de login affichée).
         """
-        next_url = _safe_next(next_url)
-        client_id = _client_id_from_next(next_url)
-        client = await _client_for_flow(client_id, client_reader)
-        buttons = await _external_provider_buttons(identity_providers, client)
-        local_enabled = client.local_login_enabled if client is not None else True
-        direct = _direct_provider_redirect(client, buttons, next_url)
-        if direct is not None:
-            return direct
-        hidden = (
-            f'<input type="hidden" name="client_id" value="{html.escape(client_id)}">'
-            if client_id
-            else ""
-        )
-        return rendered.render(
-            "login.html",
-            {
-                "title_label": "connexion",
-                "error": _error_block(error),
-                "next": safe_fragment(html.escape(next_url, quote=True)),
-                "next_url": next_url,
-                "client_hidden": safe_fragment(hidden),
-                "external_providers": buttons,
-                "local_login_enabled": local_enabled,
-            },
+        return await _render_login_page(
+            rendered, identity_providers, client_reader, next_url, error
         )
 
     @router.post("/login")
@@ -831,45 +894,15 @@ def login_router(
         (adresse + identifiant) est verrouillée temporairement et le
         formulaire est renvoyé avec un message explicite (issue #343).
         """
-        next_url = _safe_next(next_url)
-        if await _local_login_disabled(client_id, next_url, client_reader):
-            return _login_error_redirect(next_url, "Connexion locale désactivée pour ce client")
-        throttle_key = f"{client_key}|{username.strip().lower()}"
-        if await _login_throttle.locked(throttle_key):
-            return _login_error_redirect(
-                next_url, "trop de tentatives : connexion temporairement bloquée"
-            )
-        credentials = OAuth2PasswordRequestForm(username=username, password=password)
-        async with _user_db() as user_db:
-            user = await UserManager(user_db).authenticate(credentials)
-            if user is None or not user.is_active:
-                if await _login_throttle.record_failure(throttle_key):
-                    return _login_error_redirect(
-                        next_url, "trop de tentatives : connexion temporairement bloquée"
-                    )
-                return _login_error_redirect(next_url, "identifiants invalides")
-
-            await _login_throttle.reset(throttle_key)
-            lifetime = await _resolve_cookie_lifetime(
-                client_id, next_url, resolve_session_lifetime, _cookie_lifetime_seconds
-            )
-
-            strategy = _session_strategy(lifetime_seconds=lifetime)
-            token = await strategy.write_token(
-                user,
-                sid=uuid.uuid4().hex,
-                reauth=reauth_context(next_url),
-                acr=URN_LOA1,
-                amr=("pwd",),
-            )
-            login_response = await _SessionCookieTransport(
-                cookie_max_age=lifetime
-            ).get_login_response(token)
-            redirect = RedirectResponse(next_url or "/", status_code=302)
-            cookie = login_response.headers.get("set-cookie")
-            if cookie:
-                redirect.headers["set-cookie"] = cookie
-            return redirect
+        return await _submit_login(
+            username=username,
+            password=password,
+            next_url=next_url,
+            client_id=client_id,
+            client_key=client_key,
+            resolve_session_lifetime=resolve_session_lifetime,
+            client_reader=client_reader,
+        )
 
     return router
 
