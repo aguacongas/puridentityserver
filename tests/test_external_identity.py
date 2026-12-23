@@ -590,8 +590,9 @@ def test_oauth2_flow_configured_endpoints_and_userinfo_claims() -> None:
         token_endpoint="http://idp.example/token",
         userinfo_endpoint="https://idp.example/userinfo",
     )
+    insecure_coro = flow.discover(insecure)
     with pytest.raises(ExternalLoginError) as caught_insecure:
-        run(flow.discover(insecure))
+        run(insecure_coro)
     assert caught_insecure.value.reason == REASON_DISCOVERY_FAILED
 
 

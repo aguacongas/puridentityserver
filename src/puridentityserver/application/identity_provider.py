@@ -170,7 +170,9 @@ def _error(description: str, status_code: int = 400) -> IdentityProviderError:
 
 def _with_ciphertext(provider: IdentityProvider, ciphertext: str) -> IdentityProvider:
     """Copie le provider avec son secret scellé."""
-    return replace(provider, client_secret_ciphertext=ciphertext)
+    return replace(
+        provider, client_secret_ciphertext=ciphertext
+    )  # NOSONAR(S5886) — replace préserve le type
 
 
 def _to_data(provider: IdentityProvider) -> IdentityProviderData:
