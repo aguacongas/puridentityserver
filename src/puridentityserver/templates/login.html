@@ -2,14 +2,14 @@
 {% block content %}
   <h1>{% trans service_name=service_name %}Connexion à {{ service_name }}{% endtrans %}</h1>
   {# error est pré-construit (lignes échappées) : injecté tel quel, jamais d'utilisateur brut. #}
-  {{ error }}<form method="post" action="/login">
+  {{ error }}{% if local_login_enabled %}<form method="post" action="/login">
     {# next est pré-échappé par html.escape (attribut) : injecté tel quel. #}
     <input type="hidden" name="next" value="{{ next }}">
     {# client_hidden est pré-construit (attribut échappé) : injecté tel quel. #}
     {{ client_hidden }}<label>{{ _("Email") }} <input type="email" name="username" required></label>
     <label>{{ _("Mot de passe") }} <input type="password" name="password" required></label>
     <button type="submit">{{ _("Se connecter") }}</button>
-  </form>
+  </form>{% endif %}
   {% if external_providers %}
   <div class="external-login">
   {% for provider in external_providers %}

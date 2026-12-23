@@ -55,7 +55,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from puridentityserver.domain.authorization import URN_LOA1, URN_LOA2
+from puridentityserver.domain.authorization import URN_LOA1, URN_LOA2, Client
 from puridentityserver.domain.mfa import MfaCredential
 from puridentityserver.domain.password_policy import PasswordPolicy
 from puridentityserver.identity.backup_codes import (
@@ -79,6 +79,7 @@ from puridentityserver.interfaces.repositories.identity_provider_repository impo
     IdentityProviderRepository,
 )
 from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
+from puridentityserver.interfaces.repositories.readers import ClientReader
 from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
 # ── configuration d'exécution (injectée par ``configure_identity``) ─────────
@@ -687,19 +688,37 @@ async def _resolve_cookie_lifetime(
     return lifetime
 
 
+async def _client_for_flow(client_id: str, reader: ClientReader | None) -> Client | None:
+    """Client du flow désigné par ``client_id`` (``None`` si inconnu/non injecté)."""
+    if reader is None or not client_id:
+        return None
+    return await reader.find_by_id(client_id)
+
+
 async def _external_provider_buttons(
     providers: IdentityProviderRepository | None,
+    client: Client | None = None,
 ) -> list[dict[str, object]]:
     """Boutons des providers externes actifs pour la page de login (issue #391).
 
     Lus à chaque requête dans le store : un provider ajouté/désactivé par
     l'administration apparaît/disparaît immédiatement, sans redémarrage.
-    Sans repository injecté (tests historiques), aucun bouton.
+    Sans repository injecté (tests historiques), aucun bouton. Quand un
+    client du flow est résolu, seuls les providers qu'il autorise
+    (``Client.allows_external_provider``) sont proposés.
     """
     if providers is None:
         return []
     rows = await providers.find_all()
-    enabled = sorted((provider for provider in rows if provider.enabled), key=lambda p: p.name)
+    enabled = sorted(
+        (
+            provider
+            for provider in rows
+            if provider.enabled
+            and (client is None or client.allows_external_provider(provider.name))
+        ),
+        key=lambda p: p.name,
+    )
     return [
         {
             "name": provider.name,
@@ -715,6 +734,7 @@ def login_router(
     *,
     renderer: Renderer | None = None,
     identity_providers: IdentityProviderRepository | None = None,
+    client_reader: ClientReader | None = None,
 ) -> APIRouter:
     """Construit le routeur ``/login`` (formulaire HTML de démonstration).
 
@@ -727,22 +747,39 @@ def login_router(
     ``identity_providers`` (issue #391), quand il est fourni, alimente les
     boutons de connexion externe des providers actifs — lus à chaque
     requête, donc visibles immédiatement après un ajout administratif.
+    ``client_reader``, quand il est fourni, filtre ces boutons par client
+    du flow (``Client.external_providers``) et masque le formulaire local
+    si ``Client.local_login_enabled`` est faux ; login local désactivé +
+    un seul provider autorisé -> redirection directe vers ce provider.
     """
     router = APIRouter(tags=["identity"])
     rendered = renderer if renderer is not None else default_renderer()
 
-    @router.get("/login", response_class=HTMLResponse)
+    @router.get("/login", response_class=HTMLResponse, response_model=None)
     async def login_page(
         next_url: Annotated[str, Query(alias="next")] = "/",
         error: Annotated[str, Query()] = "",
-    ) -> str:
+    ) -> str | RedirectResponse:
         """Affiche le formulaire de connexion (client_id du flow en champ caché).
 
         ``next`` est assaini (anti open-redirect, issue #343) avant d'être
-        réfléchi dans le champ caché et le lien d'annulation.
+        réfléchi dans le champ caché et le lien d'annulation. Filtrage par
+        client (issue #391) : boutons limités aux providers autorisés du
+        client du flow, formulaire local masqué si désactivé — et, login
+        local désactivé avec un seul provider autorisé, redirection directe
+        vers le départ de ce provider (pas de page de login affichée).
         """
         next_url = _safe_next(next_url)
         client_id = _client_id_from_next(next_url)
+        client = await _client_for_flow(client_id, client_reader)
+        buttons = await _external_provider_buttons(identity_providers, client)
+        local_enabled = client.local_login_enabled if client is not None else True
+        if not local_enabled and len(buttons) == 1:
+            only = buttons[0]
+            return RedirectResponse(
+                f"/auth/external/{only['name']}/login?next={quote(next_url, safe='')}",
+                status_code=302,
+            )
         hidden = (
             f'<input type="hidden" name="client_id" value="{html.escape(client_id)}">'
             if client_id
@@ -756,7 +793,8 @@ def login_router(
                 "next": safe_fragment(html.escape(next_url, quote=True)),
                 "next_url": next_url,
                 "client_hidden": safe_fragment(hidden),
-                "external_providers": await _external_provider_buttons(identity_providers),
+                "external_providers": buttons,
+                "local_login_enabled": local_enabled,
             },
         )
 
@@ -778,6 +816,11 @@ def login_router(
         formulaire est renvoyé avec un message explicite (issue #343).
         """
         next_url = _safe_next(next_url)
+        flow_client = await _client_for_flow(
+            client_id or _client_id_from_next(next_url), client_reader
+        )
+        if flow_client is not None and not flow_client.local_login_enabled:
+            return _login_error_redirect(next_url, "Connexion locale désactivée pour ce client")
         throttle_key = f"{client_key}|{username.strip().lower()}"
         if await _login_throttle.locked(throttle_key):
             return _login_error_redirect(

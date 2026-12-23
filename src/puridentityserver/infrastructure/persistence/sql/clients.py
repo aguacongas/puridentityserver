@@ -139,6 +139,12 @@ class ClientRow(PersistenceBase):
     sse_transmitter: Mapped[dict[str, object]] = mapped_column(
         JSON, default=dict, server_default=text("'{}'")
     )
+    #: Providers externes autorisés pour ce client (issue #391) : liste JSON
+    #: de noms, ``NULL`` = tous les providers actifs (défaut historique).
+    external_providers: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    local_login_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("1")
+    )
 
 
 class SQLClientRepository:
@@ -255,6 +261,10 @@ def _to_row(client: Client) -> ClientRow:
         subject_type=client.subject_type.value,
         sector_identifier_uri=client.sector_identifier_uri,
         sse_transmitter=_sse_to_row(client.sse_transmitter),
+        external_providers=(
+            list(client.external_providers) if client.external_providers is not None else None
+        ),
+        local_login_enabled=client.local_login_enabled,
     )
 
 
@@ -368,4 +378,10 @@ def _from_row(row: ClientRow) -> Client:
         subject_type=_subject_type(row.subject_type),
         sector_identifier_uri=_text(row.sector_identifier_uri),
         sse_transmitter=_sse_from_row(row.sse_transmitter),
+        external_providers=(
+            tuple(row.external_providers) if row.external_providers is not None else None
+        ),
+        local_login_enabled=(
+            bool(row.local_login_enabled) if row.local_login_enabled is not None else True
+        ),
     )

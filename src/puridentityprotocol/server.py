@@ -1129,6 +1129,7 @@ class ProtocolDependencies:
                 self.resolve_session_lifetime,
                 renderer=self.renderer,
                 identity_providers=self.stores.identity_provider,
+                client_reader=self.readers.client,
             )
         )
         # Connexion externe OIDC (issue #391) : providers lus à chaud dans le
@@ -1142,6 +1143,7 @@ class ProtocolDependencies:
                 base_url=self.settings.base_url or self.settings.issuer,
                 resolve_session_lifetime=self.resolve_session_lifetime,
                 cookie_secure=self.settings.cookie_secure,
+                client_reader=self.readers.client,
             )
         )
         if self.settings.mfa_enabled:

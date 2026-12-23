@@ -232,6 +232,11 @@ class RegistrationMetadata:
     fapi2_enabled: bool = False
     backchannel_user_code_parameter: bool = False
     sse_transmitter: SseTransmitter = field(default_factory=SseTransmitter)
+    #: Providers externes autorisés pour ce client (issue #391) : ``None`` =
+    #: tous les providers actifs, ``()`` = aucun, sinon seuls ces noms.
+    external_providers: tuple[str, ...] | None = None
+    #: Login local autorisé pour ce client (défaut ``True``, issue #391).
+    local_login_enabled: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,6 +325,11 @@ class ClientRegistration:
     fapi_enabled: bool = False
     fapi2_enabled: bool = False
     sse_transmitter: dict[str, object] = field(default_factory=dict)
+    #: Providers externes autorisés (issue #391) : ``None`` = tous les actifs
+    #: (champ omis de la réponse), liste = restriction déclarée.
+    external_providers: list[str] | None = None
+    #: Login local autorisé ; ``False`` seulement est échoé dans la réponse.
+    local_login_enabled: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,6 +456,8 @@ class RegistrationUseCase:
             require_consent=metadata.require_consent,
             require_mfa=metadata.require_mfa,
             default_acr_values=metadata.default_acr_values,
+            external_providers=metadata.external_providers,
+            local_login_enabled=metadata.local_login_enabled,
             require_dpop=metadata.dpop_bound_access_tokens,
             tls_client_certificate_bound_access_tokens=(
                 metadata.tls_client_certificate_bound_access_tokens
@@ -576,6 +588,8 @@ class RegistrationUseCase:
             require_consent=metadata.require_consent,
             require_mfa=metadata.require_mfa,
             default_acr_values=metadata.default_acr_values,
+            external_providers=metadata.external_providers,
+            local_login_enabled=metadata.local_login_enabled,
             require_dpop=metadata.dpop_bound_access_tokens,
             tls_client_certificate_bound_access_tokens=(
                 metadata.tls_client_certificate_bound_access_tokens
@@ -1079,6 +1093,10 @@ class RegistrationUseCase:
             require_consent=client.require_consent,
             require_mfa=client.require_mfa,
             default_acr_values=list(client.default_acr_values),
+            external_providers=(
+                list(client.external_providers) if client.external_providers is not None else None
+            ),
+            local_login_enabled=client.local_login_enabled,
             dpop_bound_access_tokens=client.require_dpop,
             tls_client_certificate_bound_access_tokens=(
                 client.tls_client_certificate_bound_access_tokens
@@ -1182,6 +1200,8 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
         backchannel_token_delivery_mode,
         backchannel_client_notification_endpoint,
         backchannel_authentication_request_signing_alg,
+        external_providers,
+        local_login_enabled,
     ) = extras
 
     client_type = ClientType.PUBLIC if auth_method == "none" else ClientType.CONFIDENTIAL
@@ -1232,6 +1252,8 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
         grant_types=grant_types,
         backchannel_user_code_parameter=backchannel_user_code_parameter,
         sse_transmitter=sse_transmitter,
+        external_providers=external_providers,
+        local_login_enabled=local_login_enabled,
     )
 
 
@@ -1265,6 +1287,8 @@ def _parse_metadata_extras(
         str,
         str,
         str,
+        tuple[str, ...] | None,
+        bool,
     ]
     | RegistrationError
 ):
@@ -1342,6 +1366,8 @@ def _parse_metadata_extras(
             lambda raw, _known: _parse_ciba_request_signing_alg(raw),
         ),
         ("backchannel_user_code_parameter", lambda raw, _known: _parse_ciba_user_code(raw)),
+        ("external_providers", lambda raw, _known: _parse_external_providers(raw)),
+        ("local_login_enabled", lambda raw, _known: _parse_local_login_enabled(raw)),
     )
     results: dict[str, object] = {}
     for name, parser in parsers:
@@ -1378,6 +1404,8 @@ def _assemble_extras(
     str,
     str,
     str,
+    tuple[str, ...] | None,
+    bool,
 ]:
     """Recompose le tuple de métadonnées extraites (types garantis par les parseurs)."""
     return (
@@ -1404,6 +1432,8 @@ def _assemble_extras(
         cast(str, results["backchannel_token_delivery_mode"]),
         cast(str, results["backchannel_client_notification_endpoint"]),
         cast(str, results["backchannel_authentication_request_signing_alg"]),
+        cast("tuple[str, ...] | None", results["external_providers"]),
+        cast(bool, results["local_login_enabled"]),
     )
 
 
@@ -1765,6 +1795,41 @@ def _parse_require_mfa(raw: dict[str, object]) -> bool | RegistrationError:
     ``Settings.mfa_enabled`` est éteint (interrupteur maître).
     """
     return _parse_bool_flag(raw, "require_mfa", default=False)
+
+
+def _parse_local_login_enabled(raw: dict[str, object]) -> bool | RegistrationError:
+    """Lit ``local_login_enabled`` (login par mot de passe autorisé, défaut true — issue #391)."""
+    return _parse_bool_flag(raw, "local_login_enabled", default=True)
+
+
+_PROVIDER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _parse_external_providers(
+    raw: dict[str, object],
+) -> tuple[str, ...] | RegistrationError | None:
+    """Lit ``external_providers`` (restriction par client, issue #391).
+
+    Absent ou ``null`` -> ``None`` (tous les providers actifs) ; tableau de
+    noms -> restriction (vide = aucun provider externe pour ce client).
+    """
+    value = raw.get("external_providers")
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        return RegistrationError(
+            "invalid_client_metadata",
+            "external_providers doit être un tableau de chaînes ou null",
+            400,
+        )
+    names = tuple(item.strip() for item in value if item.strip())
+    if any(_PROVIDER_NAME_PATTERN.fullmatch(name) is None for name in names):
+        return RegistrationError(
+            "invalid_client_metadata",
+            "external_providers : noms de providers invalides",
+            400,
+        )
+    return names
 
 
 def _parse_default_acr_values(raw: dict[str, object]) -> tuple[str, ...] | RegistrationError:

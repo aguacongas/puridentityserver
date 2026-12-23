@@ -495,13 +495,46 @@ def mini_idp() -> Iterator[tuple[FastAPI, str]]:
         thread.join(timeout=5)
 
 
+_EXTERNAL_ONLY_CLIENT = {
+    "client_id": "ext-only",
+    "redirect_uris": ["https://app.example/callback"],
+    "scopes": "openid profile",
+    "grant_types": ["authorization_code"],
+    "client_type": "public",
+    "external_providers": ["mini"],
+    "local_login_enabled": False,
+}
+_LOCAL_ONLY_CLIENT = {
+    "client_id": "local-only",
+    "redirect_uris": ["https://app.example/callback"],
+    "scopes": "openid profile",
+    "grant_types": ["authorization_code"],
+    "client_type": "public",
+    "external_providers": [],
+}
+_MULTI_PROVIDER_CLIENT = {
+    "client_id": "multi",
+    "redirect_uris": ["https://app.example/callback"],
+    "scopes": "openid profile",
+    "grant_types": ["authorization_code"],
+    "client_type": "public",
+    "external_providers": ["mini", "mini2"],
+    "local_login_enabled": False,
+}
+
+
 def _settings(mini_issuer: str, **overrides: object) -> Settings:
     base: dict[str, object] = {
         "issuer": _ISSUER,
         "base_url": _ISSUER,
         "cookie_secure": False,
         "mfa_enabled": True,
-        "clients_seed": (_ADMIN_CLIENT,),
+        "clients_seed": (
+            _ADMIN_CLIENT,
+            _EXTERNAL_ONLY_CLIENT,
+            _LOCAL_ONLY_CLIENT,
+            _MULTI_PROVIDER_CLIENT,
+        ),
         "api_resources_seed": (_MANAGEMENT_RESOURCE,),
         "identity_seed_users": {"alice": {"email": "alice@example.com", "password": "password"}},
     }
@@ -763,3 +796,106 @@ def test_separate_deployment_provider_visible_from_protocol(
         callback = _external_login(client_b, name="mini-separe")
         assert callback.status_code == 302, callback.text
         assert client_b.get("/mfa").status_code == 200
+
+
+def _authorize_next(client_id: str) -> str:
+    """URL ``/authorize`` de test pour un client (le login n'en lit que ``client_id``)."""
+    return (
+        f"/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Fapp.example%2Fcb"
+        "&response_type=code&scope=openid&state=st"
+    )
+
+
+def _ensure_provider(client: TestClient, token: str, issuer: str, name: str) -> None:
+    """(Re)crée un provider de test dans un état propre."""
+    client.delete(f"/identity-providers/{name}", headers=_auth(token))
+    created = _create_provider(client, token, issuer, name=name)
+    assert created.status_code == 201, created.text
+
+
+def test_login_page_filters_by_client(op_client: TestClient, mini_idp: tuple[FastAPI, str]) -> None:
+    """Filtrage par client : boutons autorisés, login local, redirection directe."""
+    token = _token(op_client)
+    _mini_app, issuer = mini_idp
+    _ensure_provider(op_client, token, issuer, _PROVIDER_NAME)
+    _ensure_provider(op_client, token, issuer, "mini2")
+    try:
+        # ext-only : login local désactivé + un seul provider -> redirection directe.
+        direct = op_client.get(
+            "/login", params={"next": _authorize_next("ext-only")}, follow_redirects=False
+        )
+        assert direct.status_code == 302
+        assert direct.headers["location"].startswith(f"/auth/external/{_PROVIDER_NAME}/login?next=")
+        # local-only : formulaire local présent, aucun bouton externe.
+        local_only = op_client.get("/login", params={"next": _authorize_next("local-only")})
+        assert local_only.status_code == 200
+        assert 'action="/login"' in local_only.text
+        assert "/auth/external/" not in local_only.text
+        # multi : pas de formulaire local, les deux boutons autorisés.
+        multi = op_client.get("/login", params={"next": _authorize_next("multi")})
+        assert multi.status_code == 200
+        assert 'action="/login"' not in multi.text
+        assert f"/auth/external/{_PROVIDER_NAME}/login" in multi.text
+        assert "/auth/external/mini2/login" in multi.text
+        # Sans client (next générique) : défaut historique, tout est proposé.
+        generic = op_client.get("/login", params={"next": "/consent"})
+        assert 'action="/login"' in generic.text
+        assert f"/auth/external/{_PROVIDER_NAME}/login" in generic.text
+    finally:
+        op_client.delete("/identity-providers/mini2", headers=_auth(token))
+
+
+def test_local_login_post_refused_when_disabled_for_client(op_client: TestClient) -> None:
+    """POST /login refusé pour un client sans login local (même mot de passe valide)."""
+    op_client.cookies.jar.clear()
+    refused = op_client.post(
+        "/login",
+        data={
+            "username": "alice@example.com",
+            "password": "password",
+            "next": _authorize_next("ext-only"),
+            "client_id": "ext-only",
+        },
+        follow_redirects=False,
+    )
+    assert refused.status_code == 302
+    assert "/login?next=" in refused.headers["location"]
+    assert "locale" in refused.headers["location"]
+    assert _anonymous_status(op_client, "/mfa") == 302
+
+
+def test_external_start_refused_when_provider_not_allowed_for_client(
+    op_client: TestClient, mini_idp: tuple[FastAPI, str]
+) -> None:
+    """Départ externe refusé si le provider n'est pas autorisé pour le client du flow."""
+    token = _token(op_client)
+    _mini_app, issuer = mini_idp
+    _ensure_provider(op_client, token, issuer, "mini2")
+    try:
+        refused = op_client.get(
+            "/auth/external/mini2/login",
+            params={"next": _authorize_next("ext-only")},
+            follow_redirects=False,
+        )
+        assert refused.status_code == 302
+        assert refused.headers["location"].startswith("/login?error=")
+        allowed = op_client.get(
+            "/auth/external/mini2/login",
+            params={"next": _authorize_next("multi")},
+            follow_redirects=False,
+        )
+        assert allowed.status_code == 302
+        assert allowed.headers["location"].startswith(f"{issuer}/authorize?")
+    finally:
+        op_client.delete("/identity-providers/mini2", headers=_auth(token))
+
+
+def test_external_flow_completes_for_filtered_client(
+    op_client: TestClient, mini_idp: tuple[FastAPI, str]
+) -> None:
+    """Flux complet pour ext-only : la redirection directe mène à la session locale."""
+    op_client.cookies.jar.clear()
+    callback = _external_login(op_client, next_url=_authorize_next("ext-only"))
+    assert callback.status_code == 302, callback.text
+    assert callback.headers["location"].startswith("/authorize?client_id=ext-only")
+    assert op_client.get("/mfa").status_code == 200

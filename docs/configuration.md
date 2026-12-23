@@ -907,3 +907,15 @@ compte créé par provider. Email non vérifié → refus explicite, aucun lien
 ni compte. En déploiement séparé (admin + protocole sur magasin SQL
 commun), un provider ajouté est visible du protocole dès la requête
 suivante, sans redémarrage.
+
+**Filtrage par client.** Chaque client peut restreindre les providers
+proposés à ses utilisateurs et désactiver le login local
+(`external_providers` : absent/`null` = tous les providers actifs, `[]` =
+aucun, liste = seuls ces noms ; `local_login_enabled: false` = formulaire
+local masqué et `POST /login` refusé pour ce client — réglages seed,
+registration DCR ou CRUD admin des clients). Sur `/login`, seuls les
+boutons autorisés pour le client du flow (`next`) s'affichent ; si le
+login local est désactivé et qu'un seul provider est autorisé, la page
+n'est pas affichée : redirection directe vers le départ de ce provider.
+Le départ et le callback externes revérifient l'autorisation du provider
+pour le client du flow.

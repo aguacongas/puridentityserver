@@ -604,6 +604,7 @@ class Renderer:
             (code, code.upper()) for code in self._registry.supported_codes()
         ]
         ctx.setdefault("external_providers", [])
+        ctx.setdefault("local_login_enabled", True)
         ctx["next_path"] = str(ctx.get("next_path") or current_next_path() or "/").strip() or "/"
         page_title = str(ctx.pop("page_title", "") or "").strip()
         if page_title:

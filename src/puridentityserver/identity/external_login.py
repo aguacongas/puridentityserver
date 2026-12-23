@@ -42,6 +42,7 @@ from puridentityserver.domain.identity_provider import (
 )
 from puridentityserver.identity.config import (
     UserManager,
+    _client_for_flow,
     _client_id_from_next,
     _cookie_lifetime_seconds,
     _resolve_cookie_lifetime,
@@ -58,6 +59,7 @@ from puridentityserver.interfaces.repositories.identity_provider_repository impo
     ExternalLoginTransactionRepository,
     IdentityProviderRepository,
 )
+from puridentityserver.interfaces.repositories.readers import ClientReader
 
 #: Cookie de liaison du flux (porte le `state`, comparé au callback).
 FLOW_COOKIE_NAME = "puridentityserver_external_state"
@@ -97,6 +99,7 @@ class _ExternalLoginDeps:
     resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None
     cookie_secure: bool = True
     flow: ExternalOidcFlow = field(default_factory=ExternalOidcFlow)
+    client_reader: ClientReader | None = None
 
 
 def external_login_router(
@@ -109,6 +112,7 @@ def external_login_router(
     resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None,
     cookie_secure: bool = True,
     flow: ExternalOidcFlow | None = None,
+    client_reader: ClientReader | None = None,
 ) -> APIRouter:
     """Construit le routeur des flux de connexion externe (départ + callback).
 
@@ -123,6 +127,8 @@ def external_login_router(
             (même contrat que `login_router`).
         cookie_secure: drapeau `Secure` du cookie de flux.
         flow: flux OIDC injectable (tests) ; défaut : client HTTP réel.
+        client_reader: lecture des clients pour le filtrage par client
+            (providers autorisés du client du flow, issue #391).
     """
     deps = _ExternalLoginDeps(
         providers=providers,
@@ -133,6 +139,7 @@ def external_login_router(
         resolve_session_lifetime=resolve_session_lifetime,
         cookie_secure=cookie_secure,
         flow=flow if flow is not None else ExternalOidcFlow(),
+        client_reader=client_reader,
     )
     router = APIRouter(tags=["identity"])
 
@@ -165,6 +172,10 @@ async def _start(deps: _ExternalLoginDeps, name: str, next_url: str) -> Redirect
     provider = await deps.providers.find_by_name(name)
     if provider is None or not provider.enabled:
         return _login_error(_MSG_UNAVAILABLE)
+    sanitized_next = safe_next(next_url)
+    client = await _client_for_flow(_client_id_from_next(sanitized_next), deps.client_reader)
+    if client is not None and not client.allows_external_provider(provider.name):
+        return _login_error(_MSG_UNAVAILABLE)
     try:
         discovery = await deps.flow.discover(provider)
     except ExternalLoginError:
@@ -179,7 +190,7 @@ async def _start(deps: _ExternalLoginDeps, name: str, next_url: str) -> Redirect
             provider=provider.name,
             code_verifier=verifier,
             nonce=nonce,
-            next_url=safe_next(next_url),
+            next_url=sanitized_next,
             expires_at=int(time.time()) + _FLOW_TTL_SECONDS,
         )
     )
@@ -219,6 +230,9 @@ async def _callback(
     transaction = await _consume_transaction(deps.transactions, request, provider.name, state)
     if transaction is None:
         return _login_error(_MSG_STATE)
+    client = await _client_for_flow(_client_id_from_next(transaction.next_url), deps.client_reader)
+    if client is not None and not client.allows_external_provider(provider.name):
+        return _login_error(_MSG_UNAVAILABLE)
     if error or not code:
         return _login_error(_MSG_REFUSED)
     try:
