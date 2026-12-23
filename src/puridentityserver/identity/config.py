@@ -729,6 +729,25 @@ async def _external_provider_buttons(
     ]
 
 
+async def _local_login_disabled(client_id: str, next_url: str, reader: ClientReader | None) -> bool:
+    """Indique si le client du flow interdit le login local (issue #391)."""
+    client = await _client_for_flow(client_id or _client_id_from_next(next_url), reader)
+    return client is not None and not client.local_login_enabled
+
+
+def _direct_provider_redirect(
+    client: Client | None, buttons: list[dict[str, object]], next_url: str
+) -> RedirectResponse | None:
+    """Redirection directe vers l'unique provider autorisé (login local désactivé)."""
+    if client is None or client.local_login_enabled or len(buttons) != 1:
+        return None
+    only = buttons[0]
+    return RedirectResponse(
+        f"/auth/external/{only['name']}/login?next={quote(next_url, safe='')}",
+        status_code=302,
+    )
+
+
 def login_router(
     resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None,
     *,
@@ -774,12 +793,9 @@ def login_router(
         client = await _client_for_flow(client_id, client_reader)
         buttons = await _external_provider_buttons(identity_providers, client)
         local_enabled = client.local_login_enabled if client is not None else True
-        if not local_enabled and len(buttons) == 1:
-            only = buttons[0]
-            return RedirectResponse(
-                f"/auth/external/{only['name']}/login?next={quote(next_url, safe='')}",
-                status_code=302,
-            )
+        direct = _direct_provider_redirect(client, buttons, next_url)
+        if direct is not None:
+            return direct
         hidden = (
             f'<input type="hidden" name="client_id" value="{html.escape(client_id)}">'
             if client_id
@@ -816,10 +832,7 @@ def login_router(
         formulaire est renvoyé avec un message explicite (issue #343).
         """
         next_url = _safe_next(next_url)
-        flow_client = await _client_for_flow(
-            client_id or _client_id_from_next(next_url), client_reader
-        )
-        if flow_client is not None and not flow_client.local_login_enabled:
+        if await _local_login_disabled(client_id, next_url, client_reader):
             return _login_error_redirect(next_url, "Connexion locale désactivée pour ce client")
         throttle_key = f"{client_key}|{username.strip().lower()}"
         if await _login_throttle.locked(throttle_key):
