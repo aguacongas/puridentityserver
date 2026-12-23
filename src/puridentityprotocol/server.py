@@ -95,6 +95,7 @@ from puridentityserver.identity.config import (
     seed_users,
     signup_router,
 )
+from puridentityserver.identity.external_login import external_login_router
 from puridentityserver.infrastructure.backchannel import (
     HTTPBackchannelNotifier,
     HTTPCibaPingNotifier,
@@ -1123,7 +1124,28 @@ class ProtocolDependencies:
             # l'OP. Les routes ne sont montées que si le support est activé —
             # sans lui, aucun chemin n'est exposé.
             app.include_router(federation_router(self.federation_usecase))
-        app.include_router(login_router(self.resolve_session_lifetime, renderer=self.renderer))
+        app.include_router(
+            login_router(
+                self.resolve_session_lifetime,
+                renderer=self.renderer,
+                identity_providers=self.stores.identity_provider,
+                client_reader=self.readers.client,
+            )
+        )
+        # Connexion externe OIDC (issue #391) : providers lus à chaud dans le
+        # store partagé, même session locale loa1 que le login par mot de passe.
+        app.include_router(
+            external_login_router(
+                self.stores.identity_provider,
+                self.stores.external_identity,
+                self.stores.external_login_transaction,
+                cipher=self.secret_cipher,
+                base_url=self.settings.base_url or self.settings.issuer,
+                resolve_session_lifetime=self.resolve_session_lifetime,
+                cookie_secure=self.settings.cookie_secure,
+                client_reader=self.readers.client,
+            )
+        )
         if self.settings.mfa_enabled:
             # Authentification forte (issue #286) : enrollment TOTP + codes
             # de secours. Les routes ne sont montées que si la feature est

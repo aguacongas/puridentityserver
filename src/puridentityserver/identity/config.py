@@ -55,7 +55,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from puridentityserver.domain.authorization import URN_LOA1, URN_LOA2
+from puridentityserver.domain.authorization import URN_LOA1, URN_LOA2, Client
 from puridentityserver.domain.mfa import MfaCredential
 from puridentityserver.domain.password_policy import PasswordPolicy
 from puridentityserver.identity.backup_codes import (
@@ -75,7 +75,11 @@ from puridentityserver.identity.totp import (
 from puridentityserver.identity.user import Base, User
 from puridentityserver.interfaces.domain.jwks import KeyManager
 from puridentityserver.interfaces.domain.secrets import SecretCipher
+from puridentityserver.interfaces.repositories.identity_provider_repository import (
+    IdentityProviderRepository,
+)
 from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
+from puridentityserver.interfaces.repositories.readers import ClientReader
 from puridentityserver.templating import Renderer, default_renderer, safe_fragment
 
 # ── configuration d'exécution (injectée par ``configure_identity``) ─────────
@@ -684,10 +688,157 @@ async def _resolve_cookie_lifetime(
     return lifetime
 
 
+async def _client_for_flow(client_id: str, reader: ClientReader | None) -> Client | None:
+    """Client du flow désigné par ``client_id`` (``None`` si inconnu/non injecté)."""
+    if reader is None or not client_id:
+        return None
+    return await reader.find_by_id(client_id)
+
+
+async def _external_provider_buttons(
+    providers: IdentityProviderRepository | None,
+    client: Client | None = None,
+) -> list[dict[str, object]]:
+    """Boutons des providers externes actifs pour la page de login (issue #391).
+
+    Lus à chaque requête dans le store : un provider ajouté/désactivé par
+    l'administration apparaît/disparaît immédiatement, sans redémarrage.
+    Sans repository injecté (tests historiques), aucun bouton. Quand un
+    client du flow est résolu, seuls les providers qu'il autorise
+    (``Client.allows_external_provider``) sont proposés.
+    """
+    if providers is None:
+        return []
+    rows = await providers.find_all()
+    enabled = sorted(
+        (
+            provider
+            for provider in rows
+            if provider.enabled
+            and (client is None or client.allows_external_provider(provider.name))
+        ),
+        key=lambda p: p.name,
+    )
+    return [
+        {
+            "name": provider.name,
+            "label": provider.button_label or provider.name,
+            "icon": safe_fragment(provider.button_icon),
+        }
+        for provider in enabled
+    ]
+
+
+async def _local_login_disabled(client_id: str, next_url: str, reader: ClientReader | None) -> bool:
+    """Indique si le client du flow interdit le login local (issue #391)."""
+    client = await _client_for_flow(client_id or _client_id_from_next(next_url), reader)
+    return client is not None and not client.local_login_enabled
+
+
+def _direct_provider_redirect(
+    client: Client | None, buttons: list[dict[str, object]], next_url: str
+) -> RedirectResponse | None:
+    """Redirection directe vers l'unique provider autorisé (login local désactivé)."""
+    if client is None or client.local_login_enabled or len(buttons) != 1:
+        return None
+    only = buttons[0]
+    return RedirectResponse(
+        f"/auth/external/{only['name']}/login?next={quote(next_url, safe='')}",
+        status_code=302,
+    )
+
+
+async def _render_login_page(
+    rendered: Renderer,
+    identity_providers: IdentityProviderRepository | None,
+    client_reader: ClientReader | None,
+    next_url: str,
+    error: str,
+) -> str | RedirectResponse:
+    """Affiche le formulaire de connexion filtré par client (issue #391)."""
+    next_url = _safe_next(next_url)
+    client_id = _client_id_from_next(next_url)
+    client = await _client_for_flow(client_id, client_reader)
+    buttons = await _external_provider_buttons(identity_providers, client)
+    local_enabled = client.local_login_enabled if client is not None else True
+    direct = _direct_provider_redirect(client, buttons, next_url)
+    if direct is not None:
+        return direct
+    hidden = (
+        f'<input type="hidden" name="client_id" value="{html.escape(client_id)}">'
+        if client_id
+        else ""
+    )
+    return rendered.render(
+        "login.html",
+        {
+            "title_label": "connexion",
+            "error": _error_block(error),
+            "next": safe_fragment(html.escape(next_url, quote=True)),
+            "next_url": next_url,
+            "client_hidden": safe_fragment(hidden),
+            "external_providers": buttons,
+            "local_login_enabled": local_enabled,
+        },
+    )
+
+
+async def _submit_login(
+    *,
+    username: str,
+    password: str,
+    next_url: str,
+    client_id: str,
+    client_key: str,
+    resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None,
+    client_reader: ClientReader | None,
+) -> RedirectResponse:
+    """Authentifie, pose le cookie de session puis redirige vers ``next``."""
+    next_url = _safe_next(next_url)
+    if await _local_login_disabled(client_id, next_url, client_reader):
+        return _login_error_redirect(next_url, "Connexion locale désactivée pour ce client")
+    throttle_key = f"{client_key}|{username.strip().lower()}"
+    if await _login_throttle.locked(throttle_key):
+        return _login_error_redirect(
+            next_url, "trop de tentatives : connexion temporairement bloquée"
+        )
+    credentials = OAuth2PasswordRequestForm(username=username, password=password)
+    async with _user_db() as user_db:
+        user = await UserManager(user_db).authenticate(credentials)
+        if user is None or not user.is_active:
+            if await _login_throttle.record_failure(throttle_key):
+                return _login_error_redirect(
+                    next_url, "trop de tentatives : connexion temporairement bloquée"
+                )
+            return _login_error_redirect(next_url, "identifiants invalides")
+        await _login_throttle.reset(throttle_key)
+        lifetime = await _resolve_cookie_lifetime(
+            client_id, next_url, resolve_session_lifetime, _cookie_lifetime_seconds
+        )
+        strategy = _session_strategy(lifetime_seconds=lifetime)
+        token = await strategy.write_token(
+            user,
+            sid=uuid.uuid4().hex,
+            reauth=reauth_context(next_url),
+            acr=URN_LOA1,
+            amr=("pwd",),
+        )
+        login_response = await _SessionCookieTransport(cookie_max_age=lifetime).get_login_response(
+            token
+        )
+        redirect = RedirectResponse(next_url or "/", status_code=302)
+        cookie = login_response.headers.get("set-cookie")
+        if cookie:
+            redirect.headers["set-cookie"] = cookie
+        return redirect
+
+
 def login_router(
     resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None,
     *,
     renderer: Renderer | None = None,
+    identity_providers: IdentityProviderRepository | None = None,
+    client_reader: ClientReader | None = None,
 ) -> APIRouter:
     """Construit le routeur ``/login`` (formulaire HTML de démonstration).
 
@@ -697,35 +848,33 @@ def login_router(
     présent dans l'URL de retour) et reconduit par le formulaire.
     ``renderer`` rend la page via le gabarit ``login.html`` (marque blanche
     et gabarits versionnés) ; défaut : ``default_renderer()``.
+    ``identity_providers`` (issue #391), quand il est fourni, alimente les
+    boutons de connexion externe des providers actifs — lus à chaque
+    requête, donc visibles immédiatement après un ajout administratif.
+    ``client_reader``, quand il est fourni, filtre ces boutons par client
+    du flow (``Client.external_providers``) et masque le formulaire local
+    si ``Client.local_login_enabled`` est faux ; login local désactivé +
+    un seul provider autorisé -> redirection directe vers ce provider.
     """
     router = APIRouter(tags=["identity"])
     rendered = renderer if renderer is not None else default_renderer()
 
-    @router.get("/login", response_class=HTMLResponse)
+    @router.get("/login", response_class=HTMLResponse, response_model=None)
     async def login_page(
         next_url: Annotated[str, Query(alias="next")] = "/",
         error: Annotated[str, Query()] = "",
-    ) -> str:
+    ) -> str | RedirectResponse:
         """Affiche le formulaire de connexion (client_id du flow en champ caché).
 
         ``next`` est assaini (anti open-redirect, issue #343) avant d'être
-        réfléchi dans le champ caché et le lien d'annulation.
+        réfléchi dans le champ caché et le lien d'annulation. Filtrage par
+        client (issue #391) : boutons limités aux providers autorisés du
+        client du flow, formulaire local masqué si désactivé — et, login
+        local désactivé avec un seul provider autorisé, redirection directe
+        vers le départ de ce provider (pas de page de login affichée).
         """
-        next_url = _safe_next(next_url)
-        client_id = _client_id_from_next(next_url)
-        hidden = (
-            f'<input type="hidden" name="client_id" value="{html.escape(client_id)}">'
-            if client_id
-            else ""
-        )
-        return rendered.render(
-            "login.html",
-            {
-                "title_label": "connexion",
-                "error": _error_block(error),
-                "next": safe_fragment(html.escape(next_url, quote=True)),
-                "client_hidden": safe_fragment(hidden),
-            },
+        return await _render_login_page(
+            rendered, identity_providers, client_reader, next_url, error
         )
 
     @router.post("/login")
@@ -745,43 +894,15 @@ def login_router(
         (adresse + identifiant) est verrouillée temporairement et le
         formulaire est renvoyé avec un message explicite (issue #343).
         """
-        next_url = _safe_next(next_url)
-        throttle_key = f"{client_key}|{username.strip().lower()}"
-        if await _login_throttle.locked(throttle_key):
-            return _login_error_redirect(
-                next_url, "trop de tentatives : connexion temporairement bloquée"
-            )
-        credentials = OAuth2PasswordRequestForm(username=username, password=password)
-        async with _user_db() as user_db:
-            user = await UserManager(user_db).authenticate(credentials)
-            if user is None or not user.is_active:
-                if await _login_throttle.record_failure(throttle_key):
-                    return _login_error_redirect(
-                        next_url, "trop de tentatives : connexion temporairement bloquée"
-                    )
-                return _login_error_redirect(next_url, "identifiants invalides")
-
-            await _login_throttle.reset(throttle_key)
-            lifetime = await _resolve_cookie_lifetime(
-                client_id, next_url, resolve_session_lifetime, _cookie_lifetime_seconds
-            )
-
-            strategy = _session_strategy(lifetime_seconds=lifetime)
-            token = await strategy.write_token(
-                user,
-                sid=uuid.uuid4().hex,
-                reauth=reauth_context(next_url),
-                acr=URN_LOA1,
-                amr=("pwd",),
-            )
-            login_response = await _SessionCookieTransport(
-                cookie_max_age=lifetime
-            ).get_login_response(token)
-            redirect = RedirectResponse(next_url or "/", status_code=302)
-            cookie = login_response.headers.get("set-cookie")
-            if cookie:
-                redirect.headers["set-cookie"] = cookie
-            return redirect
+        return await _submit_login(
+            username=username,
+            password=password,
+            next_url=next_url,
+            client_id=client_id,
+            client_key=client_key,
+            resolve_session_lifetime=resolve_session_lifetime,
+            client_reader=client_reader,
+        )
 
     return router
 
