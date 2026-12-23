@@ -27,6 +27,7 @@ from jwt import PyJWKSet
 from puridentityserver.domain.identity_provider import IdentityProvider
 
 _ALLOWED_ALGORITHMS = ("RS256", "ES256", "PS256")
+_JSON_MEDIA_TYPE = "application/json"
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _HTTP_TIMEOUT = httpx.Timeout(10.0)
 
@@ -163,7 +164,7 @@ class ExternalOidcFlow:
                         "code_verifier": code_verifier,
                     },
                     auth=(provider.client_id, client_secret),
-                    headers={"Accept": "application/json"},
+                    headers={"Accept": _JSON_MEDIA_TYPE},
                 )
             except httpx.HTTPError as error:
                 raise ExternalLoginError(REASON_EXCHANGE_FAILED) from error
@@ -191,7 +192,7 @@ class ExternalOidcFlow:
                     discovery.userinfo_endpoint,
                     headers={
                         "Authorization": f"Bearer {access_token}",
-                        "Accept": "application/json",
+                        "Accept": _JSON_MEDIA_TYPE,
                     },
                 )
             except httpx.HTTPError as error:
@@ -269,7 +270,7 @@ class ExternalOidcFlow:
         """GET JSON utilitaire : tout écart devient un échec typé `reason`."""
         async with self._http_client_factory() as client:
             try:
-                response = await client.get(url, headers={"Accept": "application/json"})
+                response = await client.get(url, headers={"Accept": _JSON_MEDIA_TYPE})
             except httpx.HTTPError as error:
                 raise ExternalLoginError(reason) from error
         if response.status_code != 200:

@@ -16,6 +16,7 @@ import secrets
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Annotated
 from urllib.parse import quote
@@ -84,6 +85,20 @@ class _RefusedError(Exception):
         self.message = message
 
 
+@dataclass(frozen=True, slots=True)
+class _ExternalLoginDeps:
+    """Dépendances du routeur de connexion externe (handlers délégués, S3776)."""
+
+    providers: IdentityProviderRepository
+    external_identities: ExternalIdentityRepository
+    transactions: ExternalLoginTransactionRepository
+    cipher: SecretCipher
+    base_url: str
+    resolve_session_lifetime: Callable[[str], Awaitable[int | None]] | None = None
+    cookie_secure: bool = True
+    flow: ExternalOidcFlow = field(default_factory=ExternalOidcFlow)
+
+
 def external_login_router(
     providers: IdentityProviderRepository,
     external_identities: ExternalIdentityRepository,
@@ -109,7 +124,16 @@ def external_login_router(
         cookie_secure: drapeau `Secure` du cookie de flux.
         flow: flux OIDC injectable (tests) ; défaut : client HTTP réel.
     """
-    oidc_flow = flow if flow is not None else ExternalOidcFlow()
+    deps = _ExternalLoginDeps(
+        providers=providers,
+        external_identities=external_identities,
+        transactions=transactions,
+        cipher=cipher,
+        base_url=base_url,
+        resolve_session_lifetime=resolve_session_lifetime,
+        cookie_secure=cookie_secure,
+        flow=flow if flow is not None else ExternalOidcFlow(),
+    )
     router = APIRouter(tags=["identity"])
 
     @router.get("/auth/external/{name}/login", name="external_oidc_start", include_in_schema=False)
@@ -118,46 +142,7 @@ def external_login_router(
         next_url: Annotated[str, Query(alias="next")] = "/",
     ) -> RedirectResponse:
         """Démarre le flux vers le provider (provider inconnu/désactivé : refus)."""
-        provider = await providers.find_by_name(name)
-        if provider is None or not provider.enabled:
-            return _login_error(_MSG_UNAVAILABLE)
-        try:
-            discovery = await oidc_flow.discover(provider)
-        except ExternalLoginError:
-            return _login_error(_MSG_UNAVAILABLE)
-        state = secrets.token_urlsafe(32)
-        nonce = secrets.token_urlsafe(32)
-        verifier = secrets.token_urlsafe(48)
-        redirect_uri = _redirect_uri(base_url, provider.name)
-        await transactions.save(
-            ExternalLoginTransaction(
-                state=state,
-                provider=provider.name,
-                code_verifier=verifier,
-                nonce=nonce,
-                next_url=safe_next(next_url),
-                expires_at=int(time.time()) + _FLOW_TTL_SECONDS,
-            )
-        )
-        url = oidc_flow.authorization_url(
-            provider,
-            discovery,
-            redirect_uri=redirect_uri,
-            state=state,
-            nonce=nonce,
-            code_challenge=pkce_challenge(verifier),
-        )
-        response = RedirectResponse(url, status_code=302)
-        response.set_cookie(
-            FLOW_COOKIE_NAME,
-            state,
-            max_age=_FLOW_TTL_SECONDS,
-            path=_FLOW_COOKIE_PATH,
-            httponly=True,
-            samesite="lax",
-            secure=cookie_secure,
-        )
-        return response
+        return await _start(deps, name, next_url)
 
     @router.get(
         "/auth/external/{name}/callback", name="external_oidc_callback", include_in_schema=False
@@ -170,28 +155,84 @@ def external_login_router(
         error: Annotated[str, Query()] = "",
     ) -> RedirectResponse:
         """Callback provider : vérifie, lie/provisionne, ouvre la session locale."""
-        provider = await providers.find_by_name(name)
-        if provider is None or not provider.enabled:
-            return _login_error(_MSG_UNAVAILABLE)
-        transaction = await _consume_transaction(transactions, request, provider.name, state)
-        if transaction is None:
-            return _login_error(_MSG_STATE)
-        if error or not code:
-            return _login_error(_MSG_REFUSED)
-        try:
-            claims = await _claims_from_callback(
-                oidc_flow, provider, cipher, transaction, code, base_url
-            )
-            user = await _resolve_user(provider.name, claims, external_identities)
-        except ExternalLoginError as failure:
-            return _login_error(_message_for_reason(failure.reason))
-        except _RefusedError as refused:
-            return _login_error(refused.message)
-        response = await _session_redirect(user, transaction.next_url, resolve_session_lifetime)
-        response.delete_cookie(FLOW_COOKIE_NAME, path=_FLOW_COOKIE_PATH)
-        return response
+        return await _callback(deps, request, name, code, state, error)
 
     return router
+
+
+async def _start(deps: _ExternalLoginDeps, name: str, next_url: str) -> RedirectResponse:
+    """Démarre le flux : découverte, transaction serveur, redirection provider."""
+    provider = await deps.providers.find_by_name(name)
+    if provider is None or not provider.enabled:
+        return _login_error(_MSG_UNAVAILABLE)
+    try:
+        discovery = await deps.flow.discover(provider)
+    except ExternalLoginError:
+        return _login_error(_MSG_UNAVAILABLE)
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(48)
+    redirect_uri = _redirect_uri(deps.base_url, provider.name)
+    await deps.transactions.save(
+        ExternalLoginTransaction(
+            state=state,
+            provider=provider.name,
+            code_verifier=verifier,
+            nonce=nonce,
+            next_url=safe_next(next_url),
+            expires_at=int(time.time()) + _FLOW_TTL_SECONDS,
+        )
+    )
+    url = deps.flow.authorization_url(
+        provider,
+        discovery,
+        redirect_uri=redirect_uri,
+        state=state,
+        nonce=nonce,
+        code_challenge=pkce_challenge(verifier),
+    )
+    response = RedirectResponse(url, status_code=302)
+    response.set_cookie(
+        FLOW_COOKIE_NAME,
+        state,
+        max_age=_FLOW_TTL_SECONDS,
+        path=_FLOW_COOKIE_PATH,
+        httponly=True,
+        samesite="lax",
+        secure=deps.cookie_secure,
+    )
+    return response
+
+
+async def _callback(
+    deps: _ExternalLoginDeps,
+    request: Request,
+    name: str,
+    code: str,
+    state: str,
+    error: str,
+) -> RedirectResponse:
+    """Callback : consomme la transaction, vérifie, résout le compte, ouvre la session."""
+    provider = await deps.providers.find_by_name(name)
+    if provider is None or not provider.enabled:
+        return _login_error(_MSG_UNAVAILABLE)
+    transaction = await _consume_transaction(deps.transactions, request, provider.name, state)
+    if transaction is None:
+        return _login_error(_MSG_STATE)
+    if error or not code:
+        return _login_error(_MSG_REFUSED)
+    try:
+        claims = await _claims_from_callback(
+            deps.flow, provider, deps.cipher, transaction, code, deps.base_url
+        )
+        user = await _resolve_user(provider.name, claims, deps.external_identities)
+    except ExternalLoginError as failure:
+        return _login_error(_message_for_reason(failure.reason))
+    except _RefusedError as refused:
+        return _login_error(refused.message)
+    response = await _session_redirect(user, transaction.next_url, deps.resolve_session_lifetime)
+    response.delete_cookie(FLOW_COOKIE_NAME, path=_FLOW_COOKIE_PATH)
+    return response
 
 
 def _redirect_uri(base_url: str, provider_name: str) -> str:

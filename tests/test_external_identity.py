@@ -110,7 +110,7 @@ def _request(**overrides: object) -> IdentityProviderRequest:
     return IdentityProviderRequest(**base)  # type: ignore[arg-type]
 
 
-@pytest.fixture()
+@pytest.fixture
 def provider_usecase() -> IdentityProviderUseCase:
     return IdentityProviderUseCase(
         InMemoryIdentityProviderRepository(),
@@ -337,8 +337,9 @@ def test_flow_discovery_and_authorization_url() -> None:
     assert params["nonce"] == ["no"]
 
     wrong_issuer = _provider("http://autre-idp")
+    discovery_coro = flow.discover(wrong_issuer)
     with pytest.raises(ExternalLoginError) as caught:
-        run(flow.discover(wrong_issuer))
+        run(discovery_coro)
     assert caught.value.reason == REASON_DISCOVERY_FAILED
 
 
@@ -516,7 +517,7 @@ def op_client(mini_idp: tuple[FastAPI, str]) -> Iterator[TestClient]:
 
 
 @pytest.fixture(autouse=True)
-def _reset_mini_claims(mini_idp: tuple[FastAPI, str]) -> Iterator[None]:
+def _reset_mini_claims(mini_idp: tuple[FastAPI, str]) -> None:
     app, _issuer = mini_idp
     app.state.claims = {
         "sub": "mini-sub-1",
@@ -526,7 +527,6 @@ def _reset_mini_claims(mini_idp: tuple[FastAPI, str]) -> Iterator[None]:
     }
     app.state.omit_email_in_id_token = False
     app.state.userinfo_sub = None
-    yield
 
 
 def _token(client: TestClient) -> str:
