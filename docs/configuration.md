@@ -872,14 +872,16 @@ toute langue administrée).
 
 Un administrateur peut déclarer des providers d'identité externes
 (Google, Microsoft, Keycloak, Auth0…) dont les boutons s'affichent sur
-`/login` et délèguent l'authentification au provider (OIDC dans cette
-première tranche). Aucune configuration fichier : tout vit dans le store
-SQL partagé `identity_providers`, administrable à chaud.
+`/login` et délèguent l'authentification au provider : OIDC (type
+`"oidc"`, issue #391) ou OAuth2 userinfo (type `"oauth2"`, issue #392,
+pour les providers sans `id_token` signé). Aucune configuration fichier :
+tout vit dans le store SQL partagé `identity_providers`, administrable à
+chaud.
 
 | Route | Effet |
 | --- | --- |
 | `GET /identity-providers` | Liste des providers (secret jamais renvoyé : seul `client_secret_configured`) |
-| `POST /identity-providers` | Création (`name`, `type: "oidc"`, `issuer`, `client_id`, `client_secret`, `scopes`, `button_label`…) — 201 ; doublon → 409 |
+| `POST /identity-providers` | Création (`name`, `type: "oidc"` ou `"oauth2"`, `issuer` en OIDC, les trois endpoints explicites en OAuth2, `client_id`, `client_secret`, `scopes`, `button_label`…) — 201 ; doublon → 409 |
 | `GET /identity-providers/{name}` | Lecture d'un provider |
 | `PUT /identity-providers/{name}` | Remplacement complet (`client_secret` vide = secret conservé) |
 | `DELETE /identity-providers/{name}` | Suppression (+ liens d'identités purgés) — bouton et flux retirés immédiatement |
@@ -898,6 +900,23 @@ PKCE + `state`/`nonce` (transaction serveur à usage unique, TTL 10 min,
 (signature JWKS du provider, `iss`, `aud`, `exp`, `nonce`) et fusionne
 l'`userinfo` si l'email n'y figure pas. La session locale ouverte est en
 `loa1` ; le step-up MFA `loa2` s'applique ensuite sans changement.
+
+**OAuth2 userinfo (#392).** Un provider `type: "oauth2"` n'a ni discovery
+ni `id_token` : `authorization_endpoint`, `token_endpoint` et
+`userinfo_endpoint` sont configurés explicitement (HTTPS exigé hors boucle
+locale, comme l'`issuer` OIDC ; `issuer` lui-même est facultatif), les
+scopes par défaut sont `profile`/`email` et le scope `openid` est retiré
+(sans signification sans `id_token`). Le départ n'envoie ni `nonce` ni
+paramètre `claims` OIDC — le `state` lié à la transaction serveur reste la
+protection anti-CSRF. Après l'échange du code, les claims (`sub`
+**obligatoire**, `email`, `email_verified`, `name`) viennent uniquement de
+la réponse `userinfo` obtenue avec le jeton d'accès du provider : la
+garantie est donc plus faible qu'en OIDC (pas de signature vérifiable —
+la confiance repose sur le transport HTTPS vers les endpoints configurés
+et authentifiés), ce qui est documenté ici plutôt que masqué. Le modèle
+de compte est inchangé : email vérifié exigé, linking/auto-provisioning,
+session `loa1`, et les boutons OAuth2 rejoignent ceux des providers OIDC
+sur `/login` (filtrage par client inclus).
 
 **Comptes.** `(provider, sub)` déjà lié → ce compte. Sinon, un email
 **vérifié** par le provider est exigé : compte existant de cet email lié,
