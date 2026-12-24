@@ -322,7 +322,9 @@ subject_pairwise_seed = "change-me-subject-seed-dev-only"
 # Séparation administration / protocole et protection des endpoints de gestion.
 # - role : "full" (défaut) expose protocole OIDC/OAuth + administration ;
 #   "protocol" n'expose que le protocole ; "admin" n'expose que la gestion des
-#   resources (CRUD /identity-resources et /api-resources). Deux processus
+#   resources (CRUD /identity-resources et /api-resources), des clients
+#   (/clients, issue #384) et des comptes utilisateurs (/users, issue #385).
+#   Deux processus
 #   séparés partagent le même état via `storage_type = "sql"`.
 # - management_jwt_issuer : issuer de confiance des jetons de gestion ; vide =
 #   l'issuer du serveur (validation locale). Une valeur différente active la

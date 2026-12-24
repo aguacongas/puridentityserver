@@ -90,8 +90,8 @@ son propre point d'entrée :
 - `role = "protocol"` → `puridentityprotocol.server:app` : endpoints OIDC/OAuth
   et identité, accès en **lecture seule** aux resources administrées ;
 - `role = "admin"` → `puridentityadmin.server:app` : CRUD des
-  IdentityResources/ApiResources et des clients OAuth/OIDC (`/clients`),
-  sans aucun endpoint OIDC/OAuth.
+  IdentityResources/ApiResources, des clients OAuth/OIDC (`/clients`) et des
+  comptes utilisateurs (`/users`), sans aucun endpoint OIDC/OAuth.
 
 En production, deux processus séparés (`protocol` + `admin`) partagent le même
 état via `storage_type = "sql"` ; on monte alors chaque point d'entrée explicite :

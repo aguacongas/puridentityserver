@@ -69,6 +69,10 @@ class InMemoryUserDatabase(BaseUserDatabase[User, uuid.UUID]):
         """Refuse la recherche par compte OAuth : aucune table OAuth n'existe."""
         raise NotImplementedError()
 
+    def all(self) -> list[User]:
+        """Retourne tous les comptes du dict (listage administratif, issue #385)."""
+        return list(self._users.values())
+
     async def create(self, create_dict: dict[str, Any]) -> User:
         """Crée un compte : dict fourni, puis défauts de colonnes (insertion SQL).
 

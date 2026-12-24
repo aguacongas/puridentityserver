@@ -12,17 +12,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from puridentityserver.application.pagination import DEFAULT_PAGE_SIZE
 from puridentityserver.application.registration import (
     ClientRegistration,
     RegistrationError,
     RegistrationUseCase,
 )
 from puridentityserver.interfaces.repositories.client_repository import ClientRepository
-
-#: Taille de page par défaut de ``GET /clients``.
-DEFAULT_PAGE_SIZE = 50
-#: Taille de page maximale de ``GET /clients`` (bornée côté route en 422).
-MAX_PAGE_SIZE = 100
 
 
 @dataclass(frozen=True, slots=True)

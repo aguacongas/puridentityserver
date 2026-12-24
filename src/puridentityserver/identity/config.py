@@ -13,6 +13,8 @@ Fournit l'identité utilisateur du serveur OIDC :
 - ``CurrentUserOptional``    : dependency d'utilisateur authentifié (facultatif)
 - ``apply_schema``           : initialise le backend identité (dict mémoire ou table ``user``)
 - ``seed_users``             : crée les comptes décrits par ``Settings.identity_seed_users``
+- ``user_manager``           : ``UserManager`` public pour l'administration des comptes (issue #385)
+- ``list_identity_users``    : liste des comptes pour ``GET /users`` (issue #385)
 - ``configure_identity``     : injecte les KeyManagers (config.toml / PURIDENTITYSERVER_* / .env)
 
 Aucun secret statique ne signe les jetons : cookies de session
@@ -52,6 +54,7 @@ from fastapi_users.manager import (
 from fastapi_users.schemas import BaseUser, BaseUserCreate
 from markupsafe import Markup
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -147,6 +150,18 @@ async def _user_db() -> AsyncIterator[BaseUserDatabase[User, uuid.UUID]]:
 
 async def _manager_dependency() -> AsyncGenerator[UserManager, None]:
     """Dependency FastAPI fournissant un user manager par requête."""
+    async with _user_db() as user_db:
+        yield UserManager(user_db)
+
+
+@asynccontextmanager
+async def user_manager() -> AsyncIterator[UserManager]:
+    """Fournit un ``UserManager`` sur le backend identité courant (issue #385).
+
+    Point d'entrée public pour l'administration des comptes (CRUD
+    ``/users``) : le manager vit le temps d'une opération, la session SQL
+    étant libérée avec le contexte comme pour ``_manager_dependency``.
+    """
     async with _user_db() as user_db:
         yield UserManager(user_db)
 
@@ -323,6 +338,18 @@ class UserManager(BaseUserManager[User, uuid.UUID]):
             violations.append("mot de passe déjà utilisé (historique récent)")
         if violations:
             raise exceptions.InvalidPasswordException(", ".join(violations))
+
+    async def set_password(self, user: User, password: str) -> User:
+        """Applique un mot de passe imposé par un opérateur (issue #385).
+
+        Réinitialisation administrative sans jeton (le projet n'envoie
+        aucun email) : la ``PasswordPolicy`` et l'historique sont appliqués
+        par ``validate_password`` via ``_update``, et l'empreinte quittant
+        l'actif rejoint ``password_history`` (décalage en tête, plafonné à
+        la profondeur configurée) — mêmes règles que ``reset_password``.
+        """
+        history = [user.hashed_password, *user.password_history][: _password_policy.history_depth]
+        return await self._update(user, {"password": password, "password_history": history})
 
 
 def configure_identity(
@@ -609,6 +636,22 @@ async def seed_users(seed: Mapping[str, Mapping[str, str]]) -> dict[str, User]:
             user = await user_db.create({"email": email, "hashed_password": hashed_password})
             result[subject] = user
     return result
+
+
+async def list_identity_users() -> list[User]:
+    """Retourne tous les comptes de connexion du backend courant (issue #385).
+
+    Alimente la liste paginée ``GET /users`` de l'administration : le
+    mode ``memory`` lit le dict du processus, le mode ``sql`` interroge la
+    table ``user`` triée par email (ordre stable pour la pagination).
+    """
+    async with _user_db() as user_db:
+        if isinstance(user_db, InMemoryUserDatabase):
+            return user_db.all()
+        if isinstance(user_db, SQLAlchemyUserDatabase):
+            result = await user_db.session.execute(select(User).order_by(User.email))
+            return list(result.scalars().all())
+        raise RuntimeError("list_identity_users() : backend identité inattendu")
 
 
 def _client_id_from_next(next_url: str) -> str:

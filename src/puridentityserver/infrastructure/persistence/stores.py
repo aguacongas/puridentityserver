@@ -209,6 +209,33 @@ async def close_resources(stores: Stores) -> None:
     await stores.external_login_transaction.close()
 
 
+async def initialise_admin_stores(stores: Stores, settings: Settings) -> None:
+    """Ouvre les stores nécessaires à l'administration des comptes (issue #385).
+
+    Le lifespan administration seule n'appelle pas
+    ``initialise_protocol_stores`` : comptes (profils), consentements,
+    refresh tokens et denylist doivent pourtant être lisibles pour le
+    CRUD ``/users`` (liste, cascade de suppression, listing des
+    consentements, révocation des sessions à la désactivation). Le store
+    MFA n'est ouvert que si la feature est activée, comme côté protocole.
+    """
+    await stores.user.initialise()
+    await stores.consent.initialise()
+    await stores.refresh.initialise()
+    await stores.revoked.initialise()
+    if settings.mfa_enabled:
+        await stores.mfa.initialise()
+
+
+async def close_admin_stores(stores: Stores) -> None:
+    """Ferme les stores ouverts par ``initialise_admin_stores``."""
+    await stores.user.close()
+    await stores.consent.close()
+    await stores.refresh.close()
+    await stores.revoked.close()
+    await stores.mfa.close()
+
+
 async def close_protocol_stores(stores: Stores) -> None:
     """Ferme les stockages privés du protocole."""
     await stores.key_pair.close()
