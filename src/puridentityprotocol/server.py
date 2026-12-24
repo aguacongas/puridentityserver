@@ -18,7 +18,7 @@ l'instanciant avec les mêmes instances qu'en déploiement séparé.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import cast
@@ -33,7 +33,6 @@ from puridentityserver.application.backchannel_authorize import (
     CibaApprovalUseCase,
 )
 from puridentityserver.application.claim_authorizer import (
-    AdminRoleAuthorizer,
     BearerClaimAuthorizer,
     ClaimRule,
 )
@@ -76,7 +75,6 @@ from puridentityserver.application.request_object import RequestObjectConfig, Re
 from puridentityserver.application.revocation import RevocationConfig, RevocationUseCase
 from puridentityserver.application.scope_registry import ScopeRegistry
 from puridentityserver.application.session_management import SessionManagementUseCase
-from puridentityserver.application.ssf import SsfConfig, SsfTransmitterUseCase
 from puridentityserver.application.ssf_receiver import SsfReceiverConfig, SsfReceiverUseCase
 from puridentityserver.application.token import TokenConfig, TokenDependencies, TokenUseCase
 from puridentityserver.application.userinfo import UserInfoConfig, UserInfoUseCase
@@ -149,8 +147,8 @@ from puridentityserver.infrastructure.settings import Settings
 from puridentityserver.infrastructure.signed_request_object import (
     PyJWTSignedRequestObjectVerifier,
 )
-from puridentityserver.infrastructure.ssf_delivery import HTTPSetPushNotifier
 from puridentityserver.infrastructure.ssf_receiver import HttpSsfMetadataFetcher, JwksSetVerifier
+from puridentityserver.infrastructure.ssf_transmitter import build_ssf_transmitter
 from puridentityserver.infrastructure.status_list import StatusListFetcher
 from puridentityserver.infrastructure.tokens import PyJWTTokenManager
 from puridentityserver.interfaces.api.authorize import _TrustChainRedirectResolver, authorize_router
@@ -184,7 +182,6 @@ from puridentityserver.interfaces.api.ssf import ssf_router
 from puridentityserver.interfaces.api.ssf_receiver import ssf_receiver_router
 from puridentityserver.interfaces.api.token import token_router
 from puridentityserver.interfaces.api.userinfo import userinfo_router
-from puridentityserver.interfaces.domain.bearer import BearerTokenVerifier
 from puridentityserver.interfaces.domain.dpop import DpopProofValidator
 from puridentityserver.interfaces.domain.tokens import TokenManager
 from puridentityserver.interfaces.repositories.dpop_replay_repository import DpopReplayRepository
@@ -496,48 +493,6 @@ def _mount_authorization_routers(
         app.include_router(par_router(par.usecase, par.client_certificate_headers))
 
 
-def _ssf_transmitter(
-    settings: Settings,
-    stores: Stores,
-    token_manager: TokenManager,
-    key_manager: DefaultKeyManager,
-    bearer_verifier: BearerTokenVerifier,
-    rotate_signing_keys: Callable[[], Awaitable[object]],
-) -> tuple[SsfTransmitterUseCase, BearerClaimAuthorizer | None]:
-    """Construit le transmitter SSF et son autorisateur d'administration (issue #326).
-
-    L'auteur ``/admin/ssf/events`` n'est fourni que si l'administration est
-    protégée (claim configuré) ; le route n'est alors jamais monté sans lui.
-    """
-    usecase = SsfTransmitterUseCase(
-        SsfConfig(issuer=settings.issuer, api_resources=stores.api_resource),
-        stores.ssf_stream,
-        token_manager,
-        stores.revoked,
-        key_manager,
-        push_notifier=HTTPSetPushNotifier(
-            allow_local_targets=loopback_bind(settings.host)
-            or settings.ssf_push_allow_local_targets
-        ),
-        rotate_signing_keys=rotate_signing_keys,
-    )
-    authorizer = (
-        BearerClaimAuthorizer(
-            bearer_verifier,
-            ClaimRule(
-                settings.admin_required_claim,
-                frozenset(settings.admin_required_claim_values),
-            ),
-            # Rôle utilisateur exigé en plus du claim pour un jeton émis à un
-            # compte (issue #345) ; le jeton machine reste sur le claim.
-            role_authorizer=AdminRoleAuthorizer(stores.user),
-        )
-        if settings.admin_protected
-        else None
-    )
-    return usecase, authorizer
-
-
 def _ssf_receiver_enabled(settings: Settings) -> bool:
     """Active le receiver si ``ssf_enabled`` et au moins un client le déclare (issue #327).
 
@@ -773,20 +728,17 @@ class ProtocolDependencies:
             openid20_migration=self.openid20_migration,
             identity_assurance=self.identity_assurance,
         )
-        self.ssf_usecase: SsfTransmitterUseCase | None = None
-        self.ssf_admin_authorizer: BearerClaimAuthorizer | None = None
-        if settings.ssf_enabled:
-            # Transmitter Shared Signals (issue #173, sous-issue #326) :
-            # monte uniquement si la feature est activée (désactivée par
-            # défaut) — sans elle, aucune route SSF n'existe.
-            self.ssf_usecase, self.ssf_admin_authorizer = _ssf_transmitter(
-                settings,
-                stores,
-                self.token_manager,
-                self.key_manager,
-                self.bearer_verifier,
-                self.jwks_usecase.rotate_signing_keys,
-            )
+        # Transmitter Shared Signals (issue #173, sous-issue #326) : monté
+        # uniquement si la feature est activée (désactivée par défaut) —
+        # sans elle, aucune route SSF n'existe. La route d'administration
+        # vit sur le serveur administration (issue #386).
+        self.ssf_usecase = build_ssf_transmitter(
+            settings,
+            stores,
+            self.token_manager,
+            self.key_manager,
+            self.jwks_usecase.rotate_signing_keys,
+        )
         self.ssf_receiver_usecase: SsfReceiverUseCase | None = None
         if _ssf_receiver_enabled(settings):
             # Receiver Shared Signals (issue #173, sous-issue #327) :
@@ -1091,9 +1043,7 @@ class ProtocolDependencies:
         ``sse_transmitter``) : sans feature, aucune route SSF n'existe.
         """
         if self.ssf_usecase is not None:
-            app.include_router(
-                ssf_router(self.ssf_usecase, admin_authorizer=self.ssf_admin_authorizer)
-            )
+            app.include_router(ssf_router(self.ssf_usecase))
         if self.ssf_receiver_usecase is not None:
             app.include_router(ssf_receiver_router(self.ssf_receiver_usecase))
 

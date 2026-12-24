@@ -1,15 +1,17 @@
 """Routes FastAPI du transmitter Shared Signals (SSF 1.0).
 
 Expose la metadata ``/.well-known/ssf-configuration``, le cycle de vie
-des streams sous ``/sse``, l'endpoint de vérification, le endpoint de
-poll unique par stream et l'endpoint d'administration de déclenchement.
-Les erreurs de corps rendent 400 avant toute lecture de ``Authorization``
-(OIDSSF-8.1.1.1) ; les réponses protégées portent le défi
-``WWW-Authenticate`` exigé par RFC 6750 §3. Chaque opération sur un
-stream exige que son ``audience`` soit le présentateur du jeton (issue
-#346) : un stream d'un autre client répond 404, sans révéler son
-existence ; la route d'administration, protégée par le claim
-d'administration, reste exempt.
+des streams sous ``/sse``, l'endpoint de vérification et le endpoint de
+poll unique par stream (routeur public, monté sur le serveur
+protocole). L'endpoint d'administration de déclenchement vit dans
+:func:`ssf_admin_router`, monté sur le serveur administration avec
+l'auteur commun (issue #386). Les erreurs de corps rendent 400 avant
+toute lecture de ``Authorization`` (OIDSSF-8.1.1.1) ; les réponses
+protégées portent le défi ``WWW-Authenticate`` exigé par RFC 6750 §3.
+Chaque opération sur un stream exige que son ``audience`` soit le
+présentateur du jeton (issue #346) : un stream d'un autre client répond
+404, sans révéler son existence ; la route d'administration, protégée
+par le claim d'administration, reste exempt.
 """
 
 from __future__ import annotations
@@ -36,12 +38,8 @@ _ADMIN_EVENT_CREDENTIAL_CHANGE = "credential-change"
 _ADMIN_EVENT_SESSION_REVOKED = "session-revoked"
 
 
-def ssf_router(
-    usecase: SsfTransmitterUseCase,
-    *,
-    admin_authorizer: BearerClaimAuthorizer | None = None,
-) -> APIRouter:
-    """Construit le routeur SSF ; l'endpoint d'administration exige l'auteur si fourni."""
+def ssf_router(usecase: SsfTransmitterUseCase) -> APIRouter:
+    """Construit le routeur public du transmitter (serveur protocole, issue #386)."""
     router = APIRouter(tags=["ssf"])
     _register_metadata(router, usecase)
     _register_stream_create(router, usecase)
@@ -50,8 +48,22 @@ def ssf_router(
     _register_stream_delete(router, usecase)
     _register_verification(router, usecase)
     _register_poll(router, usecase)
-    if admin_authorizer is not None:
-        _register_admin(router, usecase, admin_authorizer)
+    return router
+
+
+def ssf_admin_router(
+    usecase: SsfTransmitterUseCase,
+    *,
+    authorizer: BearerClaimAuthorizer,
+) -> APIRouter:
+    """Routeur d'administration SSF monté sur le serveur admin (issue #386).
+
+    ``authorizer`` est l'auteur au claim d'administration commun du
+    serveur administration : la route n'existe que protégée (401 sans
+    jeton, claim exigé), à l'image des autres CRUD d'administration.
+    """
+    router = APIRouter(tags=["ssf"])
+    _register_admin(router, usecase, authorizer)
     return router
 
 

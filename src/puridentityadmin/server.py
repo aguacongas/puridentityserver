@@ -49,6 +49,7 @@ from puridentityserver.infrastructure.persistence.stores import (
 from puridentityserver.infrastructure.registration import build_registration_usecase
 from puridentityserver.infrastructure.secrets import AsymmetricSecretCipher, load_seal_key_pair
 from puridentityserver.infrastructure.settings import Settings
+from puridentityserver.infrastructure.ssf_transmitter import build_ssf_transmitter
 from puridentityserver.infrastructure.tokens import PyJWTTokenManager
 from puridentityserver.interfaces.api.api_resources import api_resources_router
 from puridentityserver.interfaces.api.clients import clients_router
@@ -60,6 +61,7 @@ from puridentityserver.interfaces.api.openid20_identifiers import openid20_ident
 from puridentityserver.interfaces.api.security import swagger_oauth2_dependencies
 from puridentityserver.interfaces.api.security_headers import SecurityHeadersMiddleware
 from puridentityserver.interfaces.api.signing_keys import signing_keys_router
+from puridentityserver.interfaces.api.ssf import ssf_admin_router
 from puridentityserver.interfaces.api.users import users_router
 
 _PACKAGE_VERSION = "0.1.0"
@@ -78,7 +80,8 @@ class AdminDependencies:
         """Construit le vérificateur, l'autoriseur et les usecases CRUD."""
         self.settings = settings
         self.stores = stores
-        self.token_manager = PyJWTTokenManager(DefaultKeyManager(stores.key_pair))
+        self.key_manager = DefaultKeyManager(stores.key_pair)
+        self.token_manager = PyJWTTokenManager(self.key_manager)
         self.bearer_verifier = build_bearer_verifier(settings, self.token_manager, stores.revoked)
         self.admin_authorizer = (
             BearerClaimAuthorizer(
@@ -145,7 +148,18 @@ class AdminDependencies:
                 rotation_algorithms=settings.jwks_rotation_signing_algorithms,
                 retained_keys=settings.jwks_retained_keys,
             ),
-            DefaultKeyManager(stores.key_pair),
+            self.key_manager,
+        )
+        # Administration Shared Signals (issue #386) : le déclenchement
+        # d'événements CAEP vit sur ce serveur, avec l'auteur au claim
+        # commun — le transmitter n'est construit que si la feature est
+        # activée (la route n'existe alors jamais sans protection).
+        self.ssf_usecase = build_ssf_transmitter(
+            settings,
+            stores,
+            self.token_manager,
+            self.key_manager,
+            self.jwks_usecase.rotate_signing_keys,
         )
 
     @asynccontextmanager
@@ -234,6 +248,14 @@ class AdminDependencies:
             signing_keys_router(self.jwks_usecase, authorizer=self.admin_authorizer),
             dependencies=oauth2,
         )
+        if self.ssf_usecase is not None and self.admin_authorizer is not None:
+            # Déclenchement d'événements CAEP (issue #386) : monté avec
+            # l'auteur commun — jamais sans protection (identique au
+            # montage protocole d'avant le déplacement).
+            app.include_router(
+                ssf_admin_router(self.ssf_usecase, authorizer=self.admin_authorizer),
+                dependencies=oauth2,
+            )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
