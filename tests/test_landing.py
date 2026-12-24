@@ -38,6 +38,22 @@ def test_landing_page_serves_public_surface_with_demo_accounts() -> None:
     assert "bob@example.com" in body
 
 
+def test_landing_page_varies_by_locale_cookie_and_accept_language() -> None:
+    """La landing cacheable déclare ``Vary`` (issue #410).
+
+    Sans ``Vary``, un cache (navigateur ou partagé) ressert pendant 60 s la
+    variante rendue avant le clic du sélecteur FR | EN | ES : la nouvelle
+    langue semble inopérante. Les réponses indépendantes de la langue
+    (CSS) ne portent pas de ``Vary``.
+    """
+    with _client() as client:
+        landing = client.get("/", headers={"Accept-Language": "en"})
+        css = client.get("/static/css/base.css")
+
+    assert landing.headers["vary"] == "Cookie, Accept-Language"
+    assert "vary" not in css.headers
+
+
 def test_robots_txt_denies_by_default_and_declares_sitemap() -> None:
     with _client() as client:
         response = client.get("/robots.txt")

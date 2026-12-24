@@ -206,13 +206,24 @@ def test_form_post_page_carries_nonce_and_rp_form_action() -> None:
 
 
 def test_docs_paths_get_swagger_policy_when_enabled() -> None:
-    """``/docs`` reçoit la politique Swagger compatible CDN."""
+    """``/docs`` reçoit la politique Swagger compatible CDN.
+
+    Chaque directive admet l'origine des assets réellement référencés par
+    les gabarits FastAPI/ReDoc (issue #412) : `swagger-ui.css` jsdelivr en
+    `style-src` (sinon panneau sans styles), favicon fastapi.tiangolo.com
+    en `img-src`, polices Google Fonts en `style-src`/`font-src`.
+    """
     with TestClient(_app(docs_enabled=True)) as client:
         response = client.get("/docs")
 
     assert response.status_code == 200
     policy = response.headers["content-security-policy"]
-    assert "cdn.jsdelivr.net" in policy
+    directives = {part.strip().split(" ", 1)[0]: part for part in policy.split(";") if part.strip()}
+    assert "https://cdn.jsdelivr.net" in directives["script-src"]
+    assert "https://cdn.jsdelivr.net" in directives["style-src"]
+    assert "https://fonts.googleapis.com" in directives["style-src"]
+    assert "https://fastapi.tiangolo.com" in directives["img-src"]
+    assert "https://fonts.gstatic.com" in directives["font-src"]
     assert response.headers["x-frame-options"] == "DENY"
 
 

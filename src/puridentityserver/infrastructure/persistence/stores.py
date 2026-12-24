@@ -1,6 +1,6 @@
 """Conteneur des stores partagés et cycle de vie des stockages.
 
-``Stores`` regroupe les dix-sept repositories de persistance du serveur,
+``Stores`` regroupe les vingt-et-un repositories de persistance du serveur,
 construits une seule fois par ``build_stores`` depuis les ``Settings``.
 Le serveur ``full`` partage ces instances entre l'administration et le
 protocole ; les serveurs ``admin`` et ``protocol`` isolés les construisent
@@ -29,8 +29,12 @@ from puridentityserver.infrastructure.persistence.factory import (
     build_credential_offer_repository,
     build_device_authorization_repository,
     build_dpop_replay_repository,
+    build_external_identity_repository,
+    build_external_login_transaction_repository,
+    build_identity_provider_repository,
     build_identity_resource_repository,
     build_key_pair_repository,
+    build_language_repository,
     build_mfa_repository,
     build_openid20_identifier_repository,
     build_pushed_authorization_repository,
@@ -60,10 +64,16 @@ from puridentityserver.interfaces.repositories.device_authorization_repository i
 from puridentityserver.interfaces.repositories.dpop_replay_repository import (
     DpopReplayRepository,
 )
+from puridentityserver.interfaces.repositories.identity_provider_repository import (
+    ExternalIdentityRepository,
+    ExternalLoginTransactionRepository,
+    IdentityProviderRepository,
+)
 from puridentityserver.interfaces.repositories.identity_resource_repository import (
     IdentityResourceRepository,
 )
 from puridentityserver.interfaces.repositories.key_pair_repository import KeyPairRepository
+from puridentityserver.interfaces.repositories.language_repository import LanguageRepository
 from puridentityserver.interfaces.repositories.mfa_repository import MfaRepository
 from puridentityserver.interfaces.repositories.openid20_identifier_repository import (
     OpenID20IdentifierRepository,
@@ -104,10 +114,14 @@ class Stores:
     openid20_identifier: OpenID20IdentifierRepository
     ssf_stream: SsfStreamRepository
     mfa: MfaRepository
+    language: LanguageRepository
+    identity_provider: IdentityProviderRepository
+    external_identity: ExternalIdentityRepository
+    external_login_transaction: ExternalLoginTransactionRepository
 
 
 def build_stores(settings: Settings) -> Stores:
-    """Construit les dix-sept repositories selon ``STORAGE_TYPE``/``STORAGE_DSN``."""
+    """Construit les vingt-et-un repositories selon ``STORAGE_TYPE``/``STORAGE_DSN``."""
     return Stores(
         key_pair=build_key_pair_repository(settings),
         client=build_client_repository(settings),
@@ -126,6 +140,10 @@ def build_stores(settings: Settings) -> Stores:
         openid20_identifier=build_openid20_identifier_repository(settings),
         ssf_stream=build_ssf_stream_repository(settings),
         mfa=build_mfa_repository(settings),
+        language=build_language_repository(settings),
+        identity_provider=build_identity_provider_repository(settings),
+        external_identity=build_external_identity_repository(settings),
+        external_login_transaction=build_external_login_transaction_repository(settings),
     )
 
 
@@ -146,6 +164,10 @@ async def initialise_resources(stores: Stores, settings: Settings) -> None:
     await stores.client.initialise()
     await stores.identity_resource.initialise()
     await stores.api_resource.initialise()
+    await stores.language.initialise()
+    await stores.identity_provider.initialise()
+    await stores.external_identity.initialise()
+    await stores.external_login_transaction.initialise()
     for resource in settings.seed_identity_resources:
         await stores.identity_resource.save(resource)
     for api_resource in settings.seed_api_resources:
@@ -181,6 +203,10 @@ async def close_resources(stores: Stores) -> None:
     await stores.client.close()
     await stores.identity_resource.close()
     await stores.api_resource.close()
+    await stores.language.close()
+    await stores.identity_provider.close()
+    await stores.external_identity.close()
+    await stores.external_login_transaction.close()
 
 
 async def initialise_admin_stores(stores: Stores, settings: Settings) -> None:

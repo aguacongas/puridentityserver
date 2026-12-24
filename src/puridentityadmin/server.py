@@ -28,8 +28,10 @@ from puridentityserver.application.claim_authorizer import (
     ClaimRule,
 )
 from puridentityserver.application.client_admin import ClientUseCase
+from puridentityserver.application.identity_provider import IdentityProviderUseCase
 from puridentityserver.application.identity_resource import IdentityResourceUseCase
 from puridentityserver.application.jwks import JWKSetConfig, JWKSetUseCase
+from puridentityserver.application.language import LanguageUseCase
 from puridentityserver.application.openid20_migration import OpenID20MigrationUseCase
 from puridentityserver.application.user_admin import UserAdminUseCase
 from puridentityserver.domain.jwks import KeyUse
@@ -51,7 +53,9 @@ from puridentityserver.infrastructure.tokens import PyJWTTokenManager
 from puridentityserver.interfaces.api.api_resources import api_resources_router
 from puridentityserver.interfaces.api.clients import clients_router
 from puridentityserver.interfaces.api.cors import DynamicCORSMiddleware
+from puridentityserver.interfaces.api.identity_providers import identity_providers_router
 from puridentityserver.interfaces.api.identity_resources import identity_resources_router
+from puridentityserver.interfaces.api.languages import languages_router
 from puridentityserver.interfaces.api.openid20_identifiers import openid20_identifiers_router
 from puridentityserver.interfaces.api.security import swagger_oauth2_dependencies
 from puridentityserver.interfaces.api.security_headers import SecurityHeadersMiddleware
@@ -92,6 +96,7 @@ class AdminDependencies:
         )
         self.identity_resources_usecase = IdentityResourceUseCase(stores.identity_resource)
         self.api_resources_usecase = ApiResourceUseCase(stores.api_resource)
+        self.languages_usecase = LanguageUseCase(stores.language)
         # Chiffrement des secrets clients (même clé de scellement que le
         # protocole sur le store partagé) et cœur DCR partagé : la
         # validation des métadonnées est implémentée une seule fois
@@ -119,6 +124,13 @@ class AdminDependencies:
             stores.refresh,
             stores.revoked,
             timedelta(seconds=settings.access_token_ttl_seconds),
+        )
+        # Providers d'identité externes (issue #391) : secrets scellés avec la
+        # même clé que les secrets clients, suppression en cascade des liens.
+        self.identity_providers_usecase = IdentityProviderUseCase(
+            stores.identity_provider,
+            stores.external_identity,
+            cipher=self.secret_cipher,
         )
         # Rotation à la demande des clés de signature : le magasin de clés est
         # partagé avec l'OP, la rotation est visible à sa prochaine
@@ -190,11 +202,21 @@ class AdminDependencies:
             dependencies=oauth2,
         )
         app.include_router(
+            languages_router(self.languages_usecase, authorizer=self.admin_authorizer),
+            dependencies=oauth2,
+        )
+        app.include_router(
             clients_router(self.clients_usecase, authorizer=self.admin_authorizer),
             dependencies=oauth2,
         )
         app.include_router(
             users_router(self.users_usecase, authorizer=self.admin_authorizer),
+            dependencies=oauth2,
+        )
+        app.include_router(
+            identity_providers_router(
+                self.identity_providers_usecase, authorizer=self.admin_authorizer
+            ),
             dependencies=oauth2,
         )
         if self.settings.openid20_migration_enabled:

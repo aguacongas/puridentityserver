@@ -196,6 +196,13 @@ def registration_json(result: ClientRegistration) -> dict[str, object]:
         ("sse_transmitter", result.sse_transmitter),
     )
     data.update({name: value for name, value in optional_fields if value})
+    # Filtrage par client des providers externes (issue #391) : la
+    # restriction n'est échoée que si elle est déclarée (None = tous), et
+    # le login local désactivé seulement quand il l'est (False = omis).
+    if result.external_providers is not None:
+        data["external_providers"] = result.external_providers
+    if not result.local_login_enabled:
+        data["local_login_enabled"] = False
     return data
 
 

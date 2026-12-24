@@ -846,3 +846,107 @@ Les chaînes fixes construites côté Python et affichées sur les pages
 (`title_label`, libellés de scopes du consentement, titres de résultat)
 suivent le même catalogue : elles sont traduites via
 `Renderer.gettext(...)` et doivent être ajoutées aux trois `.po`.
+
+### Langues administrées à chaud (issue #382)
+
+Un administrateur (même authorizer Bearer claim que les autres routes du
+serveur d'administration) peut ajouter une langue propre à un déploiement
+sans modification de code ni redémarrage, par téléversement d'un catalogue
+gettext `.po` :
+
+| Route | Effet |
+| --- | --- |
+| `GET /languages` | Langues livrées et administrées (origine, statut, version, couverture) |
+| `POST /languages` | Ajout (`code` + fichier `.po`, multipart) — 201 ; code pris → 409 ; invalide → 400 |
+| `GET /languages/{code}` | Métadonnées et couverture d'une langue |
+| `PUT /languages/{code}` | Remplacement du catalogue (version incrémentée) |
+| `DELETE /languages/{code}` | Suppression à chaud — langue livrée → 409 |
+
+Format attendu du `.po` : mêmes `msgid` que le catalogue français livré
+(source de vérité ci-dessus), en-tête `Language` cohérent avec le code
+(forme BCP 47 restreinte : `^[a-z]{2,3}(-[A-Za-z0-9]+)*$`, canonique
+`pt-BR`), placeholders `%(name)s` identiques au `msgid`. Les clés
+inconnues, plurielles ou marquées `fuzzy` sont écartées et rapportées
+(`discarded_unknown`) ; un `msgstr` vide vaut clé absente. Le catalogue
+est stocké tel quel dans le store SQL dédié (`language_catalogs`) et
+compilé en mémoire au rendu : une clé absente retombe sur le texte
+français livré (jamais la clé brute).
+
+L'activation est immédiate : le middleware de langue rafraîchit le
+registre depuis le store à chaque requête, le renderer recompile les
+environnements dont la version a bougé, et la langue rejoint le sélecteur
+et la résolution (cookie > `Accept-Language` > `default_locale`) — y
+compris en déploiement séparé (admin + protocole sur magasin SQL commun).
+`default_locale` reste une langue livrée (validée au démarrage, avant
+toute langue administrée).
+
+## Providers d'identité externes — login délégué (issue #391)
+
+Un administrateur peut déclarer des providers d'identité externes
+(Google, Microsoft, Keycloak, Auth0…) dont les boutons s'affichent sur
+`/login` et délèguent l'authentification au provider : OIDC (type
+`"oidc"`, issue #391) ou OAuth2 userinfo (type `"oauth2"`, issue #392,
+pour les providers sans `id_token` signé). Aucune configuration fichier :
+tout vit dans le store SQL partagé `identity_providers`, administrable à
+chaud.
+
+| Route | Effet |
+| --- | --- |
+| `GET /identity-providers` | Liste des providers (secret jamais renvoyé : seul `client_secret_configured`) |
+| `POST /identity-providers` | Création (`name`, `type: "oidc"` ou `"oauth2"`, `issuer` en OIDC, les trois endpoints explicites en OAuth2, `client_id`, `client_secret`, `scopes`, `button_label`…) — 201 ; doublon → 409 |
+| `GET /identity-providers/{name}` | Lecture d'un provider |
+| `PUT /identity-providers/{name}` | Remplacement complet (`client_secret` vide = secret conservé) |
+| `DELETE /identity-providers/{name}` | Suppression (+ liens d'identités purgés) — bouton et flux retirés immédiatement |
+
+Le secret client est scellé au repos par le `SecretCipher` existant (RSA-OAEP
+sur la clé `KeyUse.SECRET` du store) et n'est déchiffré qu'au moment de
+l'échange de code. Un provider désactivé (`enabled: false`) disparaît de
+`/login` et ses callbacks sont refusés. L'`issuer` (et l'URL de discovery
+éventuelle) doit être en HTTPS, sauf boucle locale (`localhost`/`127.0.0.1`)
+pour la démo et les tests ; enregistrez comme `redirect_uri` côté provider :
+`https://<votre-op>/auth/external/{name}/callback`.
+
+**Flux.** `GET /auth/external/{name}/login` démarre un authorization code +
+PKCE + `state`/`nonce` (transaction serveur à usage unique, TTL 10 min,
+`state` lié au cookie du navigateur). Le callback vérifie l'`id_token`
+(signature JWKS du provider, `iss`, `aud`, `exp`, `nonce`) et fusionne
+l'`userinfo` si l'email n'y figure pas. La session locale ouverte est en
+`loa1` ; le step-up MFA `loa2` s'applique ensuite sans changement.
+
+**OAuth2 userinfo (#392).** Un provider `type: "oauth2"` n'a ni discovery
+ni `id_token` : `authorization_endpoint`, `token_endpoint` et
+`userinfo_endpoint` sont configurés explicitement (HTTPS exigé hors boucle
+locale, comme l'`issuer` OIDC ; `issuer` lui-même est facultatif), les
+scopes par défaut sont `profile`/`email` et le scope `openid` est retiré
+(sans signification sans `id_token`). Le départ n'envoie ni `nonce` ni
+paramètre `claims` OIDC — le `state` lié à la transaction serveur reste la
+protection anti-CSRF. Après l'échange du code, les claims (`sub`
+**obligatoire**, `email`, `email_verified`, `name`) viennent uniquement de
+la réponse `userinfo` obtenue avec le jeton d'accès du provider : la
+garantie est donc plus faible qu'en OIDC (pas de signature vérifiable —
+la confiance repose sur le transport HTTPS vers les endpoints configurés
+et authentifiés), ce qui est documenté ici plutôt que masqué. Le modèle
+de compte est inchangé : email vérifié exigé, linking/auto-provisioning,
+session `loa1`, et les boutons OAuth2 rejoignent ceux des providers OIDC
+sur `/login` (filtrage par client inclus).
+
+**Comptes.** `(provider, sub)` déjà lié → ce compte. Sinon, un email
+**vérifié** par le provider est exigé : compte existant de cet email lié,
+ou compte créé d'office (auto-provisioning) avec un mot de passe local
+aléatoire inutilisable — la connexion par mot de passe reste fermée à un
+compte créé par provider. Email non vérifié → refus explicite, aucun lien
+ni compte. En déploiement séparé (admin + protocole sur magasin SQL
+commun), un provider ajouté est visible du protocole dès la requête
+suivante, sans redémarrage.
+
+**Filtrage par client.** Chaque client peut restreindre les providers
+proposés à ses utilisateurs et désactiver le login local
+(`external_providers` : absent/`null` = tous les providers actifs, `[]` =
+aucun, liste = seuls ces noms ; `local_login_enabled: false` = formulaire
+local masqué et `POST /login` refusé pour ce client — réglages seed,
+registration DCR ou CRUD admin des clients). Sur `/login`, seuls les
+boutons autorisés pour le client du flow (`next`) s'affichent ; si le
+login local est désactivé et qu'un seul provider est autorisé, la page
+n'est pas affichée : redirection directe vers le départ de ce provider.
+Le départ et le callback externes revérifient l'autorisation du provider
+pour le client du flow.

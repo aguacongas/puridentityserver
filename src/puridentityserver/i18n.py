@@ -9,8 +9,9 @@ de priorité (issue #381) :
 2. en-tête ``Accept-Language`` (préférence navigateur, q-value respecté) ;
 3. réglage ``default_locale`` de ``Settings``.
 
-La résolution est strictement limitée aux langues supportées
-(:data:`SUPPORTED_LOCALES`) : une langue non supportée - ou un en-tête
+La résolution est strictement limitée aux langues supportées — livrées
+(:data:`SUPPORTED_LOCALES`) et administrées (registre alimenté par le
+store des langues, issue #382) : une langue non supportée - ou un en-tête
 ilisible - retombe sur ``default_locale`` (fail-fast de repli, jamais de
 500). Les erreurs OAuth/OIDC renvoyées aux clients (JSON, redirects), les
 réponses API, les logs et les messages de certification restent en anglais
@@ -23,10 +24,18 @@ page courante, utilisés par le sélecteur FR|EN|ES).
 
 from __future__ import annotations
 
+import logging
+import threading
+from collections.abc import Collection, Sequence
 from contextvars import ContextVar, Token
+from typing import Protocol
 
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
+
+from puridentityserver.domain.language import LanguageCatalog, normalize_language_code
+
+_LOGGER = logging.getLogger(__name__)
 
 #: Langues supportées par les catalogues (.mo) versionnés.
 SUPPORTED_LOCALES: tuple[str, ...] = ("fr", "en", "es")
@@ -72,11 +81,14 @@ def current_next_path() -> str | None:
     return _current_next_path.get()
 
 
-def locale_of(request: Request | None) -> str | None:
+def locale_of(
+    request: Request | None, *, supported: Collection[str] = SUPPORTED_LOCALES
+) -> str | None:
     """Langue posée sur ``request.state`` par le middleware, si présente.
 
     Args:
         request: requête HTTP courante, ou ``None``.
+        supported: codes acceptés (livrés + administrés, issue #382).
 
     Returns:
         Code de langue supporté, ou ``None`` (absent/non supporté) — le
@@ -85,7 +97,7 @@ def locale_of(request: Request | None) -> str | None:
     if request is None:
         return None
     value = getattr(request.state, "locale", None)
-    return supported_locale(value, fallback="") or None
+    return supported_locale(value, fallback="", supported=supported) or None
 
 
 def next_path_of(request: Request | None) -> str | None:
@@ -103,25 +115,36 @@ def next_path_of(request: Request | None) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def supported_locale(value: str | None, *, fallback: str = DEFAULT_LOCALE) -> str:
+def supported_locale(
+    value: str | None,
+    *,
+    fallback: str = DEFAULT_LOCALE,
+    supported: Collection[str] = SUPPORTED_LOCALES,
+) -> str:
     """Renvoie ``value`` si c'est une langue supportée, sinon ``fallback``.
+
+    La comparaison passe par la forme canonique BCP 47 restreinte
+    (``PT-br`` -> ``pt-BR``) puis, à défaut, par la langue de base
+    (``fr-CA`` -> ``fr``) quand le code complet n'a pas de catalogue.
 
     Args:
         value: valeur candidate (cookie, ``default_locale``, ...).
         fallback: langue de repli quand la valeur n'est pas supportée.
+        supported: codes acceptés (livrés ``fr``/``en``/``es`` par défaut,
+            plus les langues administrées en registry — issue #382).
 
     Returns:
-        Code de langue supporté (``fr``/``en``/``es``).
+        Code de langue supporté.
     """
     if not isinstance(value, str):
         return fallback
-    code = value.strip().lower()
-    if not code:
+    canonical = normalize_language_code(value)
+    if canonical is None:
         return fallback
-    if code in SUPPORTED_LOCALES:
-        return code
-    base = code.split("-", 1)[0]
-    if base in SUPPORTED_LOCALES:
+    if canonical in supported:
+        return canonical
+    base = canonical.split("-", 1)[0]
+    if base in supported:
         return base
     return fallback
 
@@ -164,16 +187,22 @@ def _parse_accept_language(header: str) -> list[tuple[str, float]]:
     return accepted
 
 
-def locale_from_header(header: str | None, *, fallback: str = DEFAULT_LOCALE) -> str:
+def locale_from_header(
+    header: str | None,
+    *,
+    fallback: str = DEFAULT_LOCALE,
+    supported: Collection[str] = SUPPORTED_LOCALES,
+) -> str:
     """Résout la langue à partir d'un en-tête ``Accept-Language``.
 
     Premier code supporté de la liste (premier = préférence la plus élevée),
     sinon ``fallback``. Les codes régionaux sont réduits à leur base
-    (``fr-CA`` -> ``fr``).
+    (``fr-CA`` -> ``fr``) quand le code complet n'a pas de catalogue.
 
     Args:
         header: valeur brute de l'en-tête, ou ``None``.
         fallback: langue de repli sans concordance.
+        supported: codes acceptés (livrés + administrés).
 
     Returns:
         Code de langue supporté.
@@ -181,7 +210,7 @@ def locale_from_header(header: str | None, *, fallback: str = DEFAULT_LOCALE) ->
     if not header:
         return fallback
     for lang, _q in _parse_accept_language(header):
-        candidate = supported_locale(lang, fallback="")
+        candidate = supported_locale(lang, fallback="", supported=supported)
         if candidate:
             return candidate
     return fallback
@@ -208,7 +237,12 @@ def next_path_for(request: Request) -> str:
     return path
 
 
-def resolve_locale(request: Request, *, fallback: str = DEFAULT_LOCALE) -> str:
+def resolve_locale(
+    request: Request,
+    *,
+    fallback: str = DEFAULT_LOCALE,
+    supported: Collection[str] = SUPPORTED_LOCALES,
+) -> str:
     """Résout la langue de la requête courante.
 
     Ordre de priorité : cookie ``puridentityserver_locale`` > en-tête
@@ -217,17 +251,96 @@ def resolve_locale(request: Request, *, fallback: str = DEFAULT_LOCALE) -> str:
     Args:
         request: requête HTTP courante.
         fallback: langue de repli (``Settings.default_locale``).
+        supported: codes acceptés (livrés + administrés).
 
     Returns:
         Code de langue supporté.
     """
     cookie = request.cookies.get(LOCALE_COOKIE)
     if cookie:
-        resolved = supported_locale(cookie, fallback="")
+        resolved = supported_locale(cookie, fallback="", supported=supported)
         if resolved:
             return resolved
     header = request.headers.get("accept-language")
-    return locale_from_header(header, fallback=fallback)
+    return locale_from_header(header, fallback=fallback, supported=supported)
+
+
+class _LanguageStore(Protocol):
+    """Lecture des catalogues administrés pour ``LanguageRegistry.refresh``."""
+
+    async def find_all(self) -> Sequence[LanguageCatalog]:
+        """Retourne tous les catalogues administrés."""
+        ...
+
+
+class LanguageRegistry:
+    """Registre synchrone des langues administrées (issue #382).
+
+    Le middleware le rafraîchit depuis le store à chaque requête HTTP
+    (``refresh`` asynchrone : lecture des ``(code, version, contenu)``) ;
+    la résolution de langue et le renderer lisent ensuite un snapshot
+    synchrone, sans accès base de données au fil du rendu. En
+    déploiement séparé (admin + protocole sur magasin partagé), une
+    langue ajoutée par l'admin est ainsi visible du protocole dès la
+    requête suivante — observation à la frontière de requête, aucun
+    thread de polling. Les codes livrés avec le code priment toujours :
+    une ligne de store portant un code livré serait ignorée.
+    """
+
+    def __init__(self) -> None:
+        """Initialise le registre vide (aucune langue administrée)."""
+        self._lock = threading.Lock()
+        self._catalogs: dict[str, tuple[int, bytes]] = {}
+
+    def supported_codes(self) -> tuple[str, ...]:
+        """Codes supportés : livrés d'abord, puis administrés triés.
+
+        Returns:
+            Tuple des codes (livrés ``fr``/``en``/``es`` + administrés).
+        """
+        with self._lock:
+            dynamic = sorted(self._catalogs)
+        return (*SUPPORTED_LOCALES, *dynamic)
+
+    def snapshot(self) -> dict[str, tuple[int, bytes]]:
+        """Copie des catalogues administrés ``{code: (version, octets .po)}``.
+
+        Returns:
+            Snapshot synchrone consommé par le renderer pour (re)compiler
+            ses environnements dynamiques.
+        """
+        with self._lock:
+            return dict(self._catalogs)
+
+    def version_of(self, code: str) -> int | None:
+        """Version administrée de ``code``, ou ``None`` si hors registre.
+
+        Args:
+            code: code de langue canonique.
+
+        Returns:
+            Version du store, ou ``None``.
+        """
+        with self._lock:
+            entry = self._catalogs.get(code)
+        return entry[0] if entry is not None else None
+
+    async def refresh(self, store: _LanguageStore) -> None:
+        """Recharge les catalogues administrés depuis le store.
+
+        Args:
+            store: repository des langues (même instance partagée entre
+                administration et protocole, même magasin en séparé).
+        """
+        rows = await store.find_all()
+        fresh = {
+            row.code: (row.version, row.po_content)
+            for row in rows
+            if row.code not in SUPPORTED_LOCALES
+        }
+        with self._lock:
+            if fresh != self._catalogs:
+                self._catalogs = fresh
 
 
 class LocaleMiddleware:
@@ -238,16 +351,30 @@ class LocaleMiddleware:
     que le sélecteur de langue redirige vers la page courante.
     """
 
-    def __init__(self, app: ASGIApp, *, default_locale: str = DEFAULT_LOCALE) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        default_locale: str = DEFAULT_LOCALE,
+        registry: LanguageRegistry | None = None,
+        store: _LanguageStore | None = None,
+    ) -> None:
         """Lie l'application ASGI en aval et la langue par défaut.
 
         Args:
             app: application ASGI en aval.
             default_locale: langue de repli (``Settings.default_locale``),
-                normalisée vers une langue supportée.
+                normalisée vers une langue supportée (livrée).
+            registry: registre des langues administrées partagé avec le
+                renderer (créé vide si absent).
+            store: repository des langues relu à chaque requête pour
+                rafraîchir le registre (``None`` = langues livrées seules,
+                comportement historique de l'issue #381).
         """
         self.app = app
         self.default_locale = supported_locale(default_locale, fallback=DEFAULT_LOCALE)
+        self.registry = registry if registry is not None else LanguageRegistry()
+        self.store = store
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Pose la langue et le chemin courants sur le scope, puis relaie.
@@ -258,8 +385,19 @@ class LocaleMiddleware:
             send: canal de sortie ASGI.
         """
         if scope["type"] == "http":
+            if self.store is not None:
+                try:
+                    await self.registry.refresh(self.store)
+                except Exception:
+                    _LOGGER.warning(
+                        "Rafraîchissement des langues administrées échoué", exc_info=True
+                    )
             request = Request(scope)
-            locale = resolve_locale(request, fallback=self.default_locale)
+            locale = resolve_locale(
+                request,
+                fallback=self.default_locale,
+                supported=self.registry.supported_codes(),
+            )
             state = scope.setdefault("state", {})
             state["locale"] = locale
             state["next_path"] = next_path_for(request)

@@ -310,6 +310,13 @@ class Client:
      confiance dont ce client consomme les SET poussés : issuer (ou URL
      de metadata SSF) et événements souscrits. Un client sans
      ``sse_transmitter`` n'active aucun traitement d'événement reçu.
+     ``external_providers`` (issue #391, filtrage par client) restreint les
+     providers d'identité externes proposés à ce client sur la page de
+     connexion : ``None`` (défaut) = tous les providers actifs, tuple vide
+     = aucun, liste = seuls ces noms. ``local_login_enabled`` (défaut
+     ``True``) autorise ou non le formulaire de login local pour ce client :
+     désactivé avec un seul provider externe autorisé, l'OP redirige
+     directement vers ce provider sans afficher la page de connexion.
     """
 
     client_id: str
@@ -397,6 +404,11 @@ class Client:
     #: (issue #327, §5) : issuer (ou URL de metadata SSF) + événements
     #: souscrits. ``""`` = client ne consommant aucun événement.
     sse_transmitter: SseTransmitter = field(default_factory=SseTransmitter)
+    #: Providers externes autorisés pour ce client (issue #391) : ``None`` =
+    #: tous les providers actifs, ``()`` = aucun, sinon seuls ces noms.
+    external_providers: tuple[str, ...] | None = None
+    #: Login local (mot de passe) autorisé pour ce client (issue #391).
+    local_login_enabled: bool = True
 
     @property
     def effective_auth_method(self) -> TokenEndpointAuthMethod:
@@ -417,6 +429,14 @@ class Client:
         origins = {origin_of_uri(uri) for uri in self.redirect_uris}
         origins |= {origin_of_uri(uri) for uri in self.web_origins}
         return frozenset(origin for origin in origins if origin is not None)
+
+    def allows_external_provider(self, provider_name: str) -> bool:
+        """Indique si le provider externe ``provider_name`` est autorisé pour ce client.
+
+        ``external_providers is None`` (défaut) autorise tous les providers
+        actifs ; un tuple — même vide — restreint aux noms qui y figurent.
+        """
+        return self.external_providers is None or provider_name in self.external_providers
 
     def subject_sector(self) -> str:
         """Secteur de dérivation ``pairwise`` de ce client (OIDC Core 1.0 §8.1).

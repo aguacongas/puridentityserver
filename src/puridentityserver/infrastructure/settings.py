@@ -212,7 +212,24 @@ def _parse_client(raw: dict[str, object], pkce_required_default: bool = True) ->
         require_dpop=bool(raw.get("require_dpop")),
         subject_type=subject_type,
         sector_identifier_uri=sector_identifier_uri,
+        external_providers=_parse_external_providers(raw),
+        local_login_enabled=_optional_bool(raw, "local_login_enabled", True),
     )
+
+
+def _parse_external_providers(raw: dict[str, object]) -> tuple[str, ...] | None:
+    """Lit ``external_providers`` d'un client seed (issue #391).
+
+    Clé absente ou ``null`` -> ``None`` (tous les providers actifs) ; liste
+    de chaînes -> restriction aux noms déclarés (vide = aucun provider).
+    Forme invalide -> ``ValueError`` au démarrage (fail-fast).
+    """
+    value = raw.get("external_providers")
+    if value is None:
+        return None
+    if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
+        raise ValueError("external_providers doit être une liste de chaînes ou null")
+    return tuple(str(item) for item in value)
 
 
 def _parse_default_acr_values(value: object) -> tuple[str, ...]:
