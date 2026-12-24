@@ -873,15 +873,16 @@ toute langue administrée).
 Un administrateur peut déclarer des providers d'identité externes
 (Google, Microsoft, Keycloak, Auth0…) dont les boutons s'affichent sur
 `/login` et délèguent l'authentification au provider : OIDC (type
-`"oidc"`, issue #391) ou OAuth2 userinfo (type `"oauth2"`, issue #392,
-pour les providers sans `id_token` signé). Aucune configuration fichier :
-tout vit dans le store SQL partagé `identity_providers`, administrable à
-chaud.
+`"oidc"`, issue #391), OAuth2 userinfo (type `"oauth2"`, issue #392,
+pour les providers sans `id_token` signé) ou SAML 2.0 (type `"saml"`,
+issue #393, monde entreprise : ADFS, Okta SAML, Shibboleth…). Aucune
+configuration fichier : tout vit dans le store SQL partagé
+`identity_providers`, administrable à chaud.
 
 | Route | Effet |
 | --- | --- |
 | `GET /identity-providers` | Liste des providers (secret jamais renvoyé : seul `client_secret_configured`) |
-| `POST /identity-providers` | Création (`name`, `type: "oidc"` ou `"oauth2"`, `issuer` en OIDC, les trois endpoints explicites en OAuth2, `client_id`, `client_secret`, `scopes`, `button_label`…) — 201 ; doublon → 409 |
+| `POST /identity-providers` | Création (`name`, `type: "oidc"`/`"oauth2"`/`"saml"`, `issuer` en OIDC, endpoints explicites en OAuth2, `saml_entity_id`/`saml_sso_url`/`saml_certificate_pem` ou `metadata_url` en SAML, `client_id`, `client_secret`, `scopes`, `button_label`…) — 201 ; doublon → 409 |
 | `GET /identity-providers/{name}` | Lecture d'un provider |
 | `PUT /identity-providers/{name}` | Remplacement complet (`client_secret` vide = secret conservé) |
 | `DELETE /identity-providers/{name}` | Suppression (+ liens d'identités purgés) — bouton et flux retirés immédiatement |
@@ -917,6 +918,31 @@ et authentifiés), ce qui est documenté ici plutôt que masqué. Le modèle
 de compte est inchangé : email vérifié exigé, linking/auto-provisioning,
 session `loa1`, et les boutons OAuth2 rejoignent ceux des providers OIDC
 sur `/login` (filtrage par client inclus).
+
+**SAML (#393).** Un provider `type: "saml"` ne demande ni `client_id` ni
+`client_secret` : l'IdP est décrit soit par le triplet explicite
+`saml_entity_id` + `saml_sso_url` + `saml_certificate_pem` (PEM ou base64
+DER, normalisé et parsé à l'enregistrement), soit par `metadata_url`
+(document de métadonnées relu à **chaque** flux — un renouvellement de
+certificat côté IdP ne casse pas le login, même régime que la découverte
+OIDC). Le départ envoie un `AuthnRequest` en HTTP-Redirect (DEFLATE) vers
+le service SSO de l'IdP, avec `RelayState` = `state` de transaction (#391)
+et l'identifiant de requête mémorisé côté serveur ; la réponse revient en
+POST sur `https://<votre-op>/auth/external/{name}/acs`. La signature
+XMLDSig est vérifiée par la bibliothèque spécialisée **`signxml`**
+(pure Python sur `lxml` — décision #393 : aucun natif type `xmlsec1`, la
+vérification ne s'écrit pas à la main) contre le seul certificat
+configuré/récupéré, sur toute signature présente (assertion et/ou
+réponse, au moins une exigée). Sont ensuite exigés strictement : statut
+`Success`, `InResponseTo` égal à la requête, `Issuer` égal à l'entityID
+de l'IdP, `Audience` égale à l'entityID du SP (la base publique de l'OP),
+confirmation bearer (`Recipient` = ACS, échéance), et durée de vie de
+l'assertion en cours — tout écart refuse la connexion. Le `NameID` devient
+le `sub` ; l'email présent dans l'assertion **signée et vérifiée** vaut
+confirmation par l'IdP (équivalent `email_verified`, un attribut explicite
+`email_verified` prime s'il est émis). XML parsé en mode durci (entités,
+DTD et réseau désactivés, `DOCTYPE` rejeté). Enregistrez l'ACS ci-dessus
+comme `AssertionConsumerService` côté IdP.
 
 **Comptes.** `(provider, sub)` déjà lié → ce compte. Sinon, un email
 **vérifié** par le provider est exigé : compte existant de cet email lié,
