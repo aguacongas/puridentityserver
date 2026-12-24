@@ -54,6 +54,10 @@ class IdentityProviderRow(PersistenceBase):
     userinfo_endpoint: Mapped[str] = mapped_column(
         String(512), default="", server_default=text("''")
     )
+    saml_entity_id: Mapped[str] = mapped_column(String(512), default="", server_default=text("''"))
+    saml_sso_url: Mapped[str] = mapped_column(String(512), default="", server_default=text("''"))
+    saml_certificate_pem: Mapped[str] = mapped_column(Text, default="", server_default=text("''"))
+    metadata_url: Mapped[str] = mapped_column(String(512), default="", server_default=text("''"))
 
 
 class ExternalIdentityRow(PersistenceBase):
@@ -226,26 +230,39 @@ def _provider_to_row(provider: IdentityProvider) -> IdentityProviderRow:
         authorization_endpoint=provider.authorization_endpoint,
         token_endpoint=provider.token_endpoint,
         userinfo_endpoint=provider.userinfo_endpoint,
+        saml_entity_id=provider.saml_entity_id,
+        saml_sso_url=provider.saml_sso_url,
+        saml_certificate_pem=provider.saml_certificate_pem,
+        metadata_url=provider.metadata_url,
     )
+
+
+def _column_text(value: str | None, default: str = "") -> str:
+    """Texte de colonne tolérant au NULL des bases migrées (défaut sinon)."""
+    return value or default
 
 
 def _provider_from_row(row: IdentityProviderRow) -> IdentityProvider:
     """Reconstruit un provider domaine depuis une ligne persistée."""
     return IdentityProvider(
         name=row.name,
-        provider_type=row.provider_type or "oidc",
-        issuer=row.issuer or "",
-        discovery_url=row.discovery_url or "",
-        client_id=row.client_id or "",
-        client_secret_ciphertext=row.client_secret_ciphertext or "",
+        provider_type=_column_text(row.provider_type, "oidc"),
+        issuer=_column_text(row.issuer),
+        discovery_url=_column_text(row.discovery_url),
+        client_id=_column_text(row.client_id),
+        client_secret_ciphertext=_column_text(row.client_secret_ciphertext),
         scopes=tuple(row.scopes or ()),
         requested_claims=tuple(row.requested_claims or ()),
         enabled=bool(row.enabled),
-        button_label=row.button_label or "",
-        button_icon=row.button_icon or "",
-        authorization_endpoint=row.authorization_endpoint or "",
-        token_endpoint=row.token_endpoint or "",
-        userinfo_endpoint=row.userinfo_endpoint or "",
+        button_label=_column_text(row.button_label),
+        button_icon=_column_text(row.button_icon),
+        authorization_endpoint=_column_text(row.authorization_endpoint),
+        token_endpoint=_column_text(row.token_endpoint),
+        userinfo_endpoint=_column_text(row.userinfo_endpoint),
+        saml_entity_id=_column_text(row.saml_entity_id),
+        saml_sso_url=_column_text(row.saml_sso_url),
+        saml_certificate_pem=_column_text(row.saml_certificate_pem),
+        metadata_url=_column_text(row.metadata_url),
     )
 
 

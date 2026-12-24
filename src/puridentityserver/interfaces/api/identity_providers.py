@@ -148,7 +148,7 @@ def _parse_payload(payload: dict[str, object]) -> IdentityProviderRequest:
     if not scopes:
         scopes = (
             ("profile", "email")
-            if provider_type.strip().lower() == "oauth2"
+            if provider_type.strip().lower() != "oidc"
             else ("openid", "profile", "email")
         )
     return IdentityProviderRequest(
@@ -166,6 +166,10 @@ def _parse_payload(payload: dict[str, object]) -> IdentityProviderRequest:
         authorization_endpoint=str(payload.get("authorization_endpoint", "")),
         token_endpoint=str(payload.get("token_endpoint", "")),
         userinfo_endpoint=str(payload.get("userinfo_endpoint", "")),
+        saml_entity_id=str(payload.get("saml_entity_id", "")),
+        saml_sso_url=str(payload.get("saml_sso_url", "")),
+        saml_certificate_pem=str(payload.get("saml_certificate_pem", "")),
+        metadata_url=str(payload.get("metadata_url", "")),
     )
 
 
@@ -197,6 +201,10 @@ def _data_json(provider: IdentityProviderData) -> dict[str, object]:
         "authorization_endpoint": provider.authorization_endpoint,
         "token_endpoint": provider.token_endpoint,
         "userinfo_endpoint": provider.userinfo_endpoint,
+        "saml_entity_id": provider.saml_entity_id,
+        "saml_sso_url": provider.saml_sso_url,
+        "saml_certificate_pem": provider.saml_certificate_pem,
+        "metadata_url": provider.metadata_url,
     }
 
 

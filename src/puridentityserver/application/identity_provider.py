@@ -9,13 +9,18 @@ en clair par cette API — les réponses exposent seulement
 
 from __future__ import annotations
 
+import base64
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+
 from puridentityserver.domain.identity_provider import (
     OAUTH2_PROVIDER_TYPE,
     OIDC_PROVIDER_TYPE,
+    SAML_PROVIDER_TYPE,
     IdentityProvider,
 )
 from puridentityserver.interfaces.domain.secrets import SecretCipher
@@ -30,8 +35,9 @@ _MAX_SECRET_LENGTH = 512
 _MAX_LABEL_LENGTH = 100
 _MAX_ICON_LENGTH = 50_000
 
-#: Types supportés : OIDC (#391) et OAuth2 userinfo (#392).
-_SUPPORTED_TYPES = frozenset({OIDC_PROVIDER_TYPE, OAUTH2_PROVIDER_TYPE})
+#: Types supportés : OIDC (#391), OAuth2 userinfo (#392) et SAML 2.0 (#393).
+_SUPPORTED_TYPES = frozenset({OIDC_PROVIDER_TYPE, OAUTH2_PROVIDER_TYPE, SAML_PROVIDER_TYPE})
+_MAX_CERT_LENGTH = 16_384
 
 _NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 _SCOPE_PATTERN = re.compile(r"^[A-Za-z0-9._:-]+$")
@@ -62,6 +68,11 @@ class IdentityProviderRequest:
     authorization_endpoint: str = ""
     token_endpoint: str = ""
     userinfo_endpoint: str = ""
+    #: Description explicite de l'IdP SAML (issue #393).
+    saml_entity_id: str = ""
+    saml_sso_url: str = ""
+    saml_certificate_pem: str = ""
+    metadata_url: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +93,10 @@ class IdentityProviderData:
     authorization_endpoint: str = ""
     token_endpoint: str = ""
     userinfo_endpoint: str = ""
+    saml_entity_id: str = ""
+    saml_sso_url: str = ""
+    saml_certificate_pem: str = ""
+    metadata_url: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,7 +137,7 @@ class IdentityProviderUseCase:
             return parsed
         if await self._providers.find_by_name(parsed.provider.name) is not None:
             return _error(f"Un provider nommé « {parsed.provider.name} » existe déjà", 409)
-        sealed = await self._cipher.encrypt(parsed.secret)
+        sealed = await self._cipher.encrypt(parsed.secret) if parsed.secret else ""
         created = _with_ciphertext(parsed.provider, sealed)
         await self._providers.save(created)
         return _to_data(created)
@@ -185,6 +200,10 @@ def _with_ciphertext(provider: IdentityProvider, ciphertext: str) -> IdentityPro
         authorization_endpoint=provider.authorization_endpoint,
         token_endpoint=provider.token_endpoint,
         userinfo_endpoint=provider.userinfo_endpoint,
+        saml_entity_id=provider.saml_entity_id,
+        saml_sso_url=provider.saml_sso_url,
+        saml_certificate_pem=provider.saml_certificate_pem,
+        metadata_url=provider.metadata_url,
     )
 
 
@@ -205,6 +224,10 @@ def _to_data(provider: IdentityProvider) -> IdentityProviderData:
         authorization_endpoint=provider.authorization_endpoint,
         token_endpoint=provider.token_endpoint,
         userinfo_endpoint=provider.userinfo_endpoint,
+        saml_entity_id=provider.saml_entity_id,
+        saml_sso_url=provider.saml_sso_url,
+        saml_certificate_pem=provider.saml_certificate_pem,
+        metadata_url=provider.metadata_url,
     )
 
 
@@ -240,7 +263,7 @@ def _parse_request(
         userinfo_endpoint,
     ) = endpoints
     secret = request.client_secret
-    if require_secret and not secret:
+    if require_secret and provider_type != SAML_PROVIDER_TYPE and not secret:
         return _error("client_secret requis à la création")
     if len(secret) > _MAX_SECRET_LENGTH:
         return _error(f"client_secret trop long ({_MAX_SECRET_LENGTH} caractères max)")
@@ -248,6 +271,10 @@ def _parse_request(
     if isinstance(scopes_claims, IdentityProviderError):
         return scopes_claims
     scopes, claims = scopes_claims
+    saml_fields = _parse_saml_fields(request, provider_type)
+    if isinstance(saml_fields, IdentityProviderError):
+        return saml_fields
+    saml_entity_id, saml_sso_url, saml_certificate_pem, metadata_url = saml_fields
     label = request.button_label.strip()
     if len(label) > _MAX_LABEL_LENGTH:
         return _error(f"button_label trop long ({_MAX_LABEL_LENGTH} caractères max)")
@@ -269,6 +296,10 @@ def _parse_request(
         authorization_endpoint=authorization_endpoint,
         token_endpoint=token_endpoint,
         userinfo_endpoint=userinfo_endpoint,
+        saml_entity_id=saml_entity_id,
+        saml_sso_url=saml_sso_url,
+        saml_certificate_pem=saml_certificate_pem,
+        metadata_url=metadata_url,
     )
     return _ParsedProvider(provider=provider, secret=secret)
 
@@ -316,9 +347,70 @@ def _parse_endpoints(
     if isinstance(endpoints, IdentityProviderError):
         return endpoints
     client_id = request.client_id.strip()
-    if not client_id or len(client_id) > _MAX_CLIENT_ID_LENGTH:
+    if provider_type != SAML_PROVIDER_TYPE and (
+        not client_id or len(client_id) > _MAX_CLIENT_ID_LENGTH
+    ):
         return _error("client_id requis (256 caractères max)")
     return provider_type, issuer, discovery_url, client_id, *endpoints
+
+
+def _parse_saml_fields(
+    request: IdentityProviderRequest, provider_type: str
+) -> tuple[str, str, str, str] | IdentityProviderError:
+    """Champs SAML : métadonnées distantes ou triplet explicite, validés.
+
+    SAML (#393) : ``metadata_url`` seule suffit (entityID/SSO/certificat
+    relus à chaque flux) ; sinon `saml_entity_id`, `saml_sso_url` (HTTPS
+    hors boucle locale) et un certificat X.509 parsable sont requis.
+    Hors SAML, les champs sont conservés tels quels (et ignorés).
+    """
+    entity_id = request.saml_entity_id.strip()
+    sso_url = request.saml_sso_url.strip()
+    certificate = request.saml_certificate_pem.strip()
+    metadata_url = request.metadata_url.strip()
+    if provider_type != SAML_PROVIDER_TYPE:
+        return entity_id, sso_url, certificate, metadata_url
+    if metadata_url and (error := _validate_url(metadata_url, "metadata_url")):
+        return error
+    if sso_url and (error := _validate_url(sso_url, "saml_sso_url")):
+        return error
+    normalized = ""
+    if certificate:
+        parsed = _normalize_certificate_pem(certificate)
+        if parsed is None:
+            return _error("saml_certificate_pem invalide (X.509 PEM ou base64 DER attendu)")
+        normalized = parsed
+    if not metadata_url and (error := _require_saml_triplet(entity_id, sso_url, certificate)):
+        return error
+    return entity_id, sso_url, normalized, metadata_url
+
+
+def _require_saml_triplet(
+    entity_id: str, sso_url: str, certificate: str
+) -> IdentityProviderError | None:
+    """Triplet explicite requis sans `metadata_url` (entityID, SSO, certificat)."""
+    if not entity_id or len(entity_id) > 512:
+        return _error("saml_entity_id requis sans metadata_url (512 caractères max)")
+    if not sso_url:
+        return _error("saml_sso_url requis sans metadata_url")
+    if not certificate:
+        return _error("saml_certificate_pem requis sans metadata_url")
+    return None
+
+
+def _normalize_certificate_pem(value: str) -> str | None:
+    """Certificat X.509 (PEM ou base64 DER) normalisé en PEM, ``None`` si invalide."""
+    if len(value) > _MAX_CERT_LENGTH:
+        return None
+    try:
+        certificate = (
+            x509.load_pem_x509_certificate(value.encode("ascii"))
+            if "BEGIN CERTIFICATE" in value
+            else x509.load_der_x509_certificate(base64.b64decode(value, validate=True))
+        )
+    except ValueError:
+        return None
+    return certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
 
 
 def _parse_scopes_claims(
@@ -326,9 +418,9 @@ def _parse_scopes_claims(
 ) -> tuple[tuple[str, ...], tuple[str, ...]] | IdentityProviderError:
     """Valide scopes et claims demandées selon le protocole.
 
-    OIDC : ``openid`` requis. OAuth2 (#392) : ``openid`` est retiré (scope
-    sans signification sans `id_token`, rejeté par nombre de providers) et
-    les claims demandées OIDC ne sont pas envoyées au provider.
+    OIDC : ``openid`` requis. OAuth2 (#392)/SAML (#393) : ``openid`` est
+    retiré (sans signification hors `id_token`) et les claims demandées
+    OIDC ne sont pas envoyées au provider.
     """
     scopes = _dedupe(request.scopes, _SCOPE_PATTERN)
     if scopes is None:
@@ -338,7 +430,7 @@ def _parse_scopes_claims(
     claims = _dedupe(request.requested_claims, _CLAIM_PATTERN)
     if claims is None:
         return _error("Claim(s) demandée(s) invalide(s)")
-    if provider_type == OAUTH2_PROVIDER_TYPE:
+    if provider_type != OIDC_PROVIDER_TYPE:
         scopes = tuple(scope for scope in scopes if scope != "openid")
         claims = ()
     return scopes, claims
