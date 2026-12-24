@@ -136,6 +136,8 @@ curl -s -X POST http://127.0.0.1:8000/sse \
   -d '{"events_requested": ["https://schemas.openid.net/secevent/caep/event-type/session-revoked"]}'
 
 # déclenchement d'un credential-change (rotation de clés réelle)
+# (route portée par le serveur administration — issue #386 ; sur le
+# serveur `full` par défaut, même port 8000)
 curl -s -X POST http://127.0.0.1:8000/admin/ssf/events \
   -H "Authorization: Bearer <ACCESS_TOKEN>" \
   -H "Content-Type: application/json" \

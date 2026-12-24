@@ -1656,6 +1656,31 @@ class TestSsfRoutes:
         assert response.status_code == 404
         assert metadata.status_code == 200
 
+    def test_admin_route_lives_on_administration_server(self) -> None:
+        """La route de déclenchement suit le serveur admin (issue #386).
+
+        ``role=admin`` la sert protégée (401 sans jeton) ; ``role=protocol``
+        ne la connaît plus (404) tandis que les routes publiques SSF restent
+        montées côté protocole.
+        """
+        with _app(role="admin") as client:
+            admin_route = client.post(
+                "/admin/ssf/events",
+                json={"event": "credential-change", "sub": "u"},
+            )
+
+        with _app(role="protocol") as client:
+            protocol_route = client.post(
+                "/admin/ssf/events",
+                json={"event": "credential-change", "sub": "u"},
+            )
+            metadata = client.get("/.well-known/ssf-configuration")
+
+        assert admin_route.status_code == 401
+        assert admin_route.headers["WWW-Authenticate"] == "Bearer"
+        assert protocol_route.status_code == 404
+        assert metadata.status_code == 200
+
 
 # ---------------------------------------------------------------------------
 # Hooks d'émission
