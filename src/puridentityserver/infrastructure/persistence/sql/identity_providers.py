@@ -54,6 +54,10 @@ class IdentityProviderRow(PersistenceBase):
     userinfo_endpoint: Mapped[str] = mapped_column(
         String(512), default="", server_default=text("''")
     )
+    saml_entity_id: Mapped[str] = mapped_column(String(512), default="", server_default=text("''"))
+    saml_sso_url: Mapped[str] = mapped_column(String(512), default="", server_default=text("''"))
+    saml_certificate_pem: Mapped[str] = mapped_column(Text, default="", server_default=text("''"))
+    metadata_url: Mapped[str] = mapped_column(String(512), default="", server_default=text("''"))
 
 
 class ExternalIdentityRow(PersistenceBase):
@@ -226,6 +230,10 @@ def _provider_to_row(provider: IdentityProvider) -> IdentityProviderRow:
         authorization_endpoint=provider.authorization_endpoint,
         token_endpoint=provider.token_endpoint,
         userinfo_endpoint=provider.userinfo_endpoint,
+        saml_entity_id=provider.saml_entity_id,
+        saml_sso_url=provider.saml_sso_url,
+        saml_certificate_pem=provider.saml_certificate_pem,
+        metadata_url=provider.metadata_url,
     )
 
 
@@ -246,6 +254,10 @@ def _provider_from_row(row: IdentityProviderRow) -> IdentityProvider:
         authorization_endpoint=row.authorization_endpoint or "",
         token_endpoint=row.token_endpoint or "",
         userinfo_endpoint=row.userinfo_endpoint or "",
+        saml_entity_id=row.saml_entity_id or "",
+        saml_sso_url=row.saml_sso_url or "",
+        saml_certificate_pem=row.saml_certificate_pem or "",
+        metadata_url=row.metadata_url or "",
     )
 
 

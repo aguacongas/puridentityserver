@@ -13,11 +13,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-#: Types de providers connus : OIDC (#391) et OAuth2 userinfo (#392, sans
+#: Types de providers connus : OIDC (#391), OAuth2 userinfo (#392, sans
 #: `id_token` — la confiance repose sur le transport HTTPS vers les
-#: endpoints configurés du provider).
+#: endpoints configurés du provider) et SAML 2.0 (#393, assertions
+#: signées XMLDSig vérifiées contre le certificat de l'IdP).
 OIDC_PROVIDER_TYPE = "oidc"
 OAUTH2_PROVIDER_TYPE = "oauth2"
+SAML_PROVIDER_TYPE = "saml"
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +34,11 @@ class IdentityProvider:
     ``authorization_endpoint``/``token_endpoint``/``userinfo_endpoint``
     sont configurés explicitement (HTTPS exigé hors boucle locale) et
     l'identité vient uniquement des claims ``userinfo``.
+    Type SAML (#393) : ni discovery OIDC ni secret client — l'IdP est
+    décrit par ``saml_entity_id``/``saml_sso_url``/
+    ``saml_certificate_pem`` explicites, ou par ``metadata_url``
+    relue à chaque flux (renouvellement de certificat sans panne) ;
+    l'identité (`NameID` + attributs) vient de l'assertion signée.
     ``button_label``/``button_icon`` (SVG inline validé) alimentent le
     bouton de la page de login ; un provider désactivé disparaît de la
     page et ses callbacks sont refusés.
@@ -53,6 +60,13 @@ class IdentityProvider:
     authorization_endpoint: str = ""
     token_endpoint: str = ""
     userinfo_endpoint: str = ""
+    #: Description SAML explicite de l'IdP (issue #393, ignoree hors SAML).
+    saml_entity_id: str = ""
+    saml_sso_url: str = ""
+    saml_certificate_pem: str = ""
+    #: URL des métadonnées IdP SAML relue à chaque flux (prioritaire si
+    #: renseignee : entityID, SSO et certificat en viennent).
+    metadata_url: str = ""
 
 
 @dataclass(frozen=True, slots=True)

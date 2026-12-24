@@ -10,6 +10,9 @@ résout le compte local selon la règle du cœur #391 : identité déjà liée -
 ce compte ; sinon email vérifié exigé — compte existant lié, ou compte créé
 (auto-provisioning, mot de passe aléatoire donc inutilisable en local) — et
 la session locale est ouverte en `loa1` (MFA/step-up inchangés ensuite).
+Le type SAML (#393) démarre par un `AuthnRequest` HTTP-Redirect et se
+termine à `POST /auth/external/{name}/acs` (assertion signée vérifiée,
+`InResponseTo` = identifiant de la requête mémorisé dans la transaction).
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Path, Query, Request
+from fastapi import APIRouter, Form, Path, Query, Request
 from fastapi.responses import RedirectResponse
 
 from puridentityserver.application.external_login import (
@@ -36,9 +39,11 @@ from puridentityserver.application.external_login import (
     ExternalOidcFlow,
     pkce_challenge,
 )
+from puridentityserver.application.saml_login import ExternalSamlFlow
 from puridentityserver.domain.authorization import URN_LOA1
 from puridentityserver.domain.identity_provider import (
     OAUTH2_PROVIDER_TYPE,
+    SAML_PROVIDER_TYPE,
     ExternalIdentity,
     ExternalLoginTransaction,
     IdentityProvider,
@@ -103,6 +108,7 @@ class _ExternalLoginDeps:
     cookie_secure: bool = True
     flow: ExternalOidcFlow = field(default_factory=ExternalOidcFlow)
     client_reader: ClientReader | None = None
+    saml_flow: ExternalSamlFlow = field(default_factory=ExternalSamlFlow)
 
 
 def external_login_router(
@@ -116,6 +122,7 @@ def external_login_router(
     cookie_secure: bool = True,
     flow: ExternalOidcFlow | None = None,
     client_reader: ClientReader | None = None,
+    saml_flow: ExternalSamlFlow | None = None,
 ) -> APIRouter:
     """Construit le routeur des flux de connexion externe (départ + callback).
 
@@ -132,6 +139,7 @@ def external_login_router(
         flow: flux OIDC injectable (tests) ; défaut : client HTTP réel.
         client_reader: lecture des clients pour le filtrage par client
             (providers autorisés du client du flow, issue #391).
+        saml_flow: flux SAML injectable (tests) ; défaut : client réel (#393).
     """
     deps = _ExternalLoginDeps(
         providers=providers,
@@ -143,6 +151,7 @@ def external_login_router(
         cookie_secure=cookie_secure,
         flow=flow if flow is not None else ExternalOidcFlow(),
         client_reader=client_reader,
+        saml_flow=saml_flow if saml_flow is not None else ExternalSamlFlow(),
     )
     router = APIRouter(tags=["identity"])
 
@@ -167,6 +176,16 @@ def external_login_router(
         """Callback provider : vérifie, lie/provisionne, ouvre la session locale."""
         return await _callback(deps, request, name, code, state, error)
 
+    @router.post("/auth/external/{name}/acs", name="external_saml_acs", include_in_schema=False)
+    async def external_saml_acs(
+        request: Request,
+        name: Annotated[str, Path()],
+        saml_response: Annotated[str, Form(alias="SAMLResponse")] = "",
+        relay_state: Annotated[str, Form(alias="RelayState")] = "",
+    ) -> RedirectResponse:
+        """ACS SAML (#393) : assertion signée, lie/provisionne, session locale."""
+        return await _saml_callback(deps, request, name, saml_response, relay_state)
+
     return router
 
 
@@ -179,6 +198,8 @@ async def _start(deps: _ExternalLoginDeps, name: str, next_url: str) -> Redirect
     client = await _client_for_flow(_client_id_from_next(sanitized_next), deps.client_reader)
     if client is not None and not client.allows_external_provider(provider.name):
         return _login_error(_MSG_UNAVAILABLE)
+    if provider.provider_type == SAML_PROVIDER_TYPE:
+        return await _start_saml(deps, provider, sanitized_next)
     try:
         discovery = await deps.flow.discover(provider)
     except ExternalLoginError:
@@ -205,6 +226,41 @@ async def _start(deps: _ExternalLoginDeps, name: str, next_url: str) -> Redirect
         nonce=nonce,
         code_challenge=pkce_challenge(verifier),
     )
+    return _state_redirect(deps, url, state)
+
+
+async def _start_saml(
+    deps: _ExternalLoginDeps, provider: IdentityProvider, sanitized_next: str
+) -> RedirectResponse:
+    """Départ SAML (#393) : métadonnées, transaction (`nonce` = request ID), Redirect."""
+    try:
+        metadata = await deps.saml_flow.resolve_metadata(provider)
+    except ExternalLoginError:
+        return _login_error(_MSG_UNAVAILABLE)
+    state = secrets.token_urlsafe(32)
+    request_id = "_" + secrets.token_urlsafe(24)
+    await deps.transactions.save(
+        ExternalLoginTransaction(
+            state=state,
+            provider=provider.name,
+            code_verifier="",
+            nonce=request_id,
+            next_url=sanitized_next,
+            expires_at=int(time.time()) + _FLOW_TTL_SECONDS,
+        )
+    )
+    url = deps.saml_flow.build_redirect_url(
+        metadata,
+        sp_entity_id=_sp_entity_id(deps.base_url),
+        acs_url=_acs_uri(deps.base_url, provider.name),
+        request_id=request_id,
+        relay_state=state,
+    )
+    return _state_redirect(deps, url, state)
+
+
+def _state_redirect(deps: _ExternalLoginDeps, url: str, state: str) -> RedirectResponse:
+    """Redirection de départ avec le cookie de liaison du `state` (TTL du flux)."""
     response = RedirectResponse(url, status_code=302)
     response.set_cookie(
         FLOW_COOKIE_NAME,
@@ -228,7 +284,7 @@ async def _callback(
 ) -> RedirectResponse:
     """Callback : consomme la transaction, vérifie, résout le compte, ouvre la session."""
     provider = await deps.providers.find_by_name(name)
-    if provider is None or not provider.enabled:
+    if provider is None or not provider.enabled or provider.provider_type == SAML_PROVIDER_TYPE:
         return _login_error(_MSG_UNAVAILABLE)
     transaction = await _consume_transaction(deps.transactions, request, provider.name, state)
     if transaction is None:
@@ -252,9 +308,57 @@ async def _callback(
     return response
 
 
+async def _saml_callback(
+    deps: _ExternalLoginDeps,
+    request: Request,
+    name: str,
+    saml_response: str,
+    relay_state: str,
+) -> RedirectResponse:
+    """ACS SAML (#393) : consomme la transaction, vérifie l'assertion, ouvre la session."""
+    provider = await deps.providers.find_by_name(name)
+    if provider is None or not provider.enabled or provider.provider_type != SAML_PROVIDER_TYPE:
+        return _login_error(_MSG_UNAVAILABLE)
+    transaction = await _consume_transaction(deps.transactions, request, provider.name, relay_state)
+    if transaction is None:
+        return _login_error(_MSG_STATE)
+    client = await _client_for_flow(_client_id_from_next(transaction.next_url), deps.client_reader)
+    if client is not None and not client.allows_external_provider(provider.name):
+        return _login_error(_MSG_UNAVAILABLE)
+    if not saml_response:
+        return _login_error(_MSG_REFUSED)
+    try:
+        metadata = await deps.saml_flow.resolve_metadata(provider)
+        claims = deps.saml_flow.verify_response(
+            metadata,
+            saml_response,
+            audience=_sp_entity_id(deps.base_url),
+            acs_url=_acs_uri(deps.base_url, provider.name),
+            in_response_to=transaction.nonce,
+        )
+        user = await _resolve_user(provider.name, claims, deps.external_identities)
+    except ExternalLoginError as failure:
+        return _login_error(_message_for_reason(failure.reason))
+    except _RefusedError as refused:
+        return _login_error(refused.message)
+    response = await _session_redirect(user, transaction.next_url, deps.resolve_session_lifetime)
+    response.delete_cookie(FLOW_COOKIE_NAME, path=_FLOW_COOKIE_PATH)
+    return response
+
+
 def _redirect_uri(base_url: str, provider_name: str) -> str:
     """URI de callback absolue du provider (base publique configurée)."""
     return f"{base_url.rstrip('/')}/auth/external/{quote(provider_name, safe='')}/callback"
+
+
+def _acs_uri(base_url: str, provider_name: str) -> str:
+    """Assertion Consumer Service SAML absolue (`POST`, issue #393)."""
+    return f"{base_url.rstrip('/')}/auth/external/{quote(provider_name, safe='')}/acs"
+
+
+def _sp_entity_id(base_url: str) -> str:
+    """EntityID du SP SAML : la base publique de l'OP (audience attendue)."""
+    return base_url.rstrip("/")
 
 
 def _login_error(message: str) -> RedirectResponse:
