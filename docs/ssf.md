@@ -39,7 +39,7 @@ export PURIDENTITYSERVER_SSF_ENABLED=true
 | `/sse/status` | GET | `?stream_id=` : document de statut du stream |
 | `/sse/verification` | POST | Rejeu du SET de vérification (SSF §8.1.4.2) → **204** |
 | `/sse/{stream_id}/events` | POST | Poll des SET en attente (RFC 8936 §2.2) — URL unique par stream |
-| `/admin/ssf/events` | POST | Déclenchement d'un événement de gestion (voir plus bas) |
+| `/admin/ssf/events` | POST | Déclenchement d'un événement de gestion (voir plus bas) — **serveur administration** (issue #386) |
 | `/sse/events` | POST | **Receiver** : SET poussés par un transmitter tiers (RFC 8935 §2.2) → **200 `{}`** (montage conditionnel, voir « Receiver ») |
 
 Toutes les routes SSF exigent un `Authorization: Bearer <access_token>`
@@ -58,7 +58,9 @@ jeton présenté** : un stream d'un autre client répond **404**, identique
 révélée — et `GET /sse` (liste) ne retourne que les streams du
 présentateur. L'endpoint d'administration `/admin/ssf/events` (claim
 `admin`) est exempt : il déclenche des événements sans opération de
-gestion sur les streams.
+gestion sur les streams. Il vit sur le **serveur administration**
+(`role = "admin"` ou `full`, issue #386) : en déploiement séparé, c'est
+le port du serveur admin qu'il faut appeler.
 
 ### Création d'un stream
 
@@ -139,6 +141,11 @@ fédération, désormais centralisée dans `infrastructure/url_guard.py`.
 (déclencheur non implémenté — sinon refusé par le test CAEPIOP-3).
 
 ### Déclenchement manuel (`/admin/ssf/events`)
+
+Route montée sur le **serveur administration** (issue #386) : en
+déploiement `full` (défaut) elle reste sur le même port que le
+protocole ; avec `role = "protocol"` elle n'existe **plus** sur
+l'OP — seul le serveur `admin` la sert.
 
 ```bash
 curl -s -X POST http://127.0.0.1:8000/admin/ssf/events \

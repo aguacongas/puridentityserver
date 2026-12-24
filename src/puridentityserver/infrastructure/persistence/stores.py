@@ -225,6 +225,10 @@ async def initialise_admin_stores(stores: Stores, settings: Settings) -> None:
     await stores.revoked.initialise()
     if settings.mfa_enabled:
         await stores.mfa.initialise()
+    if settings.ssf_enabled:
+        # Déclenchement d'événements CAEP (issue #386) : les streams sont
+        # lus/écrits par le routeur d'administration SSF monté ici.
+        await stores.ssf_stream.initialise()
 
 
 async def close_admin_stores(stores: Stores) -> None:
@@ -234,6 +238,7 @@ async def close_admin_stores(stores: Stores) -> None:
     await stores.refresh.close()
     await stores.revoked.close()
     await stores.mfa.close()
+    await stores.ssf_stream.close()
 
 
 async def close_protocol_stores(stores: Stores) -> None:
