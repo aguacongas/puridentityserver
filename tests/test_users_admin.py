@@ -1039,10 +1039,15 @@ class TestIdentityAccountRepository:
             is_verified=False,
         )
 
+        # Coroutines créées avant les blocs ``with`` : une seule invocation
+        # unsafe dans chaque corps (S5778), l'exception n'étant levée qu'à
+        # l'exécution de ``run``.
+        pending_update = repository.update(gone, is_active=True)
         with pytest.raises(AccountNotFoundError):
-            run(repository.update(gone, is_active=True))
+            run(pending_update)
+        pending_delete = repository.delete(gone)
         with pytest.raises(AccountNotFoundError):
-            run(repository.delete(gone))
+            run(pending_delete)
 
     def test_update_rejects_malformed_email(self) -> None:
         """Un email qui échoue à la validation fastapi-users devient erreur domaine."""
@@ -1055,8 +1060,11 @@ class TestIdentityAccountRepository:
             is_verified=False,
         )
 
+        # Coroutine créée avant le bloc ``with`` : une seule invocation
+        # unsafe dans le corps (S5778).
+        pending_update = repository.update(account, email="pas-un-email")
         with pytest.raises(InvalidAccountEmailError):
-            run(repository.update(account, email="pas-un-email"))
+            run(pending_update)
 
     def test_list_identity_users_rejects_unexpected_backend(
         self, monkeypatch: pytest.MonkeyPatch
