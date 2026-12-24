@@ -14,7 +14,6 @@ login. La résolution du compte local et la session restent celles de #391
 from __future__ import annotations
 
 import base64
-import binascii
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -194,7 +193,7 @@ def _decode_saml_response(value: str) -> bytes:
     """Base64 du `SAMLResponse` POST : tout écart devient un refus typé."""
     try:
         return base64.b64decode("".join(value.split()), validate=True)
-    except (binascii.Error, ValueError) as error:
+    except ValueError as error:
         raise ExternalLoginError(REASON_INVALID_IDENTITY) from error
 
 

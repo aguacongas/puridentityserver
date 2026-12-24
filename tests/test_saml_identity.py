@@ -333,7 +333,8 @@ def test_saml_authn_request_and_verified_response() -> None:
     assert request_el.get("ID") == "_req-1"
     assert request_el.get("AssertionConsumerServiceURL") == acs_url
     issuer_el = request_el.find(f"{{{NS_SAML}}}Issuer")
-    assert issuer_el is not None and issuer_el.text == "https://id.example"
+    assert issuer_el is not None
+    assert issuer_el.text == "https://id.example"
 
     claims = {"sub": "saml-sub-1", "email": "olga@external.example", "name": "Olga SAML"}
     response = _build_response(
@@ -382,27 +383,48 @@ def test_saml_verify_rejects_tamper_expiry_audience_and_unsigned() -> None:
         kwargs.update(overrides)
         return base64.b64encode(_build_response(**kwargs)).decode()  # type: ignore[arg-type]
 
-    def verify(encoded: str) -> None:
+    tampered = build(tamper=True)
+    expired = build(expired=True)
+    wrong_audience = build(audience="https://wrong.example")
+    unsigned = build(sign_assertion=False)
+    valid = build()
+
+    with pytest.raises(ExternalLoginError):
         flow.verify_response(
             metadata,
-            encoded,
+            tampered,
             audience="https://id.example",
             acs_url=acs_url,
             in_response_to="_req-1",
         )
-
-    with pytest.raises(ExternalLoginError):
-        verify(build(tamper=True))
-    with pytest.raises(ExternalLoginError):
-        verify(build(expired=True))
-    with pytest.raises(ExternalLoginError):
-        verify(build(audience="https://wrong.example"))
-    with pytest.raises(ExternalLoginError):
-        verify(build(sign_assertion=False))
     with pytest.raises(ExternalLoginError):
         flow.verify_response(
             metadata,
-            build(),
+            expired,
+            audience="https://id.example",
+            acs_url=acs_url,
+            in_response_to="_req-1",
+        )
+    with pytest.raises(ExternalLoginError):
+        flow.verify_response(
+            metadata,
+            wrong_audience,
+            audience="https://id.example",
+            acs_url=acs_url,
+            in_response_to="_req-1",
+        )
+    with pytest.raises(ExternalLoginError):
+        flow.verify_response(
+            metadata,
+            unsigned,
+            audience="https://id.example",
+            acs_url=acs_url,
+            in_response_to="_req-1",
+        )
+    with pytest.raises(ExternalLoginError):
+        flow.verify_response(
+            metadata,
+            valid,
             audience="https://id.example",
             acs_url=acs_url,
             in_response_to="_autre-requete",
@@ -596,7 +618,9 @@ def _saml_form(client: TestClient, name: str = _PROVIDER_NAME) -> tuple[str, dic
     action = re.search(r'action="([^"]+)"', page.text)
     response_value = re.search(r'name="SAMLResponse" value="([^"]+)"', page.text)
     relay_state = re.search(r'name="RelayState" value="([^"]+)"', page.text)
-    assert action is not None and response_value is not None and relay_state is not None
+    assert action is not None
+    assert response_value is not None
+    assert relay_state is not None
     path = urlsplit(action.group(1)).path
     return path, {"SAMLResponse": response_value.group(1), "RelayState": relay_state.group(1)}
 

@@ -10,7 +10,6 @@ en clair par cette API — les réponses exposent seulement
 from __future__ import annotations
 
 import base64
-import binascii
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -381,14 +380,22 @@ def _parse_saml_fields(
         if parsed is None:
             return _error("saml_certificate_pem invalide (X.509 PEM ou base64 DER attendu)")
         normalized = parsed
-    if not metadata_url:
-        if not entity_id or len(entity_id) > 512:
-            return _error("saml_entity_id requis sans metadata_url (512 caractères max)")
-        if not sso_url:
-            return _error("saml_sso_url requis sans metadata_url")
-        if not certificate:
-            return _error("saml_certificate_pem requis sans metadata_url")
+    if not metadata_url and (error := _require_saml_triplet(entity_id, sso_url, certificate)):
+        return error
     return entity_id, sso_url, normalized, metadata_url
+
+
+def _require_saml_triplet(
+    entity_id: str, sso_url: str, certificate: str
+) -> IdentityProviderError | None:
+    """Triplet explicite requis sans `metadata_url` (entityID, SSO, certificat)."""
+    if not entity_id or len(entity_id) > 512:
+        return _error("saml_entity_id requis sans metadata_url (512 caractères max)")
+    if not sso_url:
+        return _error("saml_sso_url requis sans metadata_url")
+    if not certificate:
+        return _error("saml_certificate_pem requis sans metadata_url")
+    return None
 
 
 def _normalize_certificate_pem(value: str) -> str | None:
@@ -401,7 +408,7 @@ def _normalize_certificate_pem(value: str) -> str | None:
             if "BEGIN CERTIFICATE" in value
             else x509.load_der_x509_certificate(base64.b64decode(value, validate=True))
         )
-    except (ValueError, binascii.Error):
+    except ValueError:
         return None
     return certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
 
