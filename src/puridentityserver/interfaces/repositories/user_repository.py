@@ -34,6 +34,10 @@ class UserRepository(Protocol):
         """Retourne tous les profils enregistrés."""
         ...
 
+    async def delete(self, subject: str) -> None:
+        """Supprime le profil identifié par ``subject`` (idempotent, issue #385)."""
+        ...
+
     async def initialise(self) -> None:
         """Prépare le stockage (crée le schéma si nécessaire)."""
         ...
