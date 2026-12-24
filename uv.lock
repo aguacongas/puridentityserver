@@ -1788,6 +1788,7 @@ dependencies = [
     { name = "cryptography" },
     { name = "fastapi" },
     { name = "fastapi-users", extra = ["sqlalchemy"] },
+    { name = "httpx" },
     { name = "jinja2" },
     { name = "markupsafe" },
     { name = "pydantic" },
@@ -1801,7 +1802,6 @@ dependencies = [
 
 [package.optional-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -1825,7 +1825,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "fastapi-users", extras = ["jwt", "sqlalchemy"], specifier = ">=13.0.0" },
     { name = "fastapi-users", extras = ["jwt", "sqlalchemy"], marker = "extra == 'sql'", specifier = ">=13.0.0" },
-    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28.1" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "markupsafe", specifier = ">=3.0.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.3.1" },
