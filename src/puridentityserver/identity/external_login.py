@@ -1,13 +1,15 @@
-"""Routes de connexion externe OIDC (départ + callback, issue #391).
+"""Routes de connexion externe OIDC/OAuth2 (départ + callback, #391/#392).
 
 ``GET /auth/external/{name}/login`` démarre le flux authorization code + PKCE
 vers le provider configuré (actif uniquement), en mémorisant la transaction
 (`state` à usage unique lié au cookie du navigateur, TTL court). Le callback
-échange le code, vérifie l'`id_token`, puis résout le compte local selon la
-règle du cœur #391 : identité déjà liée -> ce compte ; sinon email vérifié
-exigé — compte existant lié, ou compte créé (auto-provisioning, mot de passe
-aléatoire donc inutilisable en local) — et la session locale est ouverte en
-`loa1` (MFA/step-up inchangés ensuite).
+échange le code puis, selon le type du provider, vérifie l'`id_token` OIDC
+(#391) ou lit les claims du `userinfo` OAuth2 (#392, sans `id_token` — voir
+``application/external_login.py`` pour la différence de garantie), puis
+résout le compte local selon la règle du cœur #391 : identité déjà liée ->
+ce compte ; sinon email vérifié exigé — compte existant lié, ou compte créé
+(auto-provisioning, mot de passe aléatoire donc inutilisable en local) — et
+la session locale est ouverte en `loa1` (MFA/step-up inchangés ensuite).
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from puridentityserver.application.external_login import (
 )
 from puridentityserver.domain.authorization import URN_LOA1
 from puridentityserver.domain.identity_provider import (
+    OAUTH2_PROVIDER_TYPE,
     ExternalIdentity,
     ExternalLoginTransaction,
     IdentityProvider,
@@ -313,6 +316,12 @@ async def _claims_from_callback(
         code_verifier=transaction.code_verifier,
         client_secret=secret,
     )
+    if provider.provider_type == OAUTH2_PROVIDER_TYPE:
+        access_token = tokens.get("access_token")
+        if not isinstance(access_token, str) or not access_token:
+            raise ExternalLoginError(REASON_EXCHANGE_FAILED)
+        profile = await flow.fetch_userinfo(discovery, access_token)
+        return flow.extract_oauth2_claims(profile)
     id_token = tokens.get("id_token")
     if not isinstance(id_token, str) or not id_token:
         raise ExternalLoginError(REASON_INVALID_IDENTITY)

@@ -143,18 +143,29 @@ def _tokens(payload: dict[str, object], key: str) -> tuple[str, ...]:
 def _parse_payload(payload: dict[str, object]) -> IdentityProviderRequest:
     """Transforme le JSON reçu en demande de gestion normalisée."""
     enabled = payload.get("enabled", True)
+    provider_type = str(payload.get("type", "oidc"))
+    scopes = _tokens(payload, "scopes")
+    if not scopes:
+        scopes = (
+            ("profile", "email")
+            if provider_type.strip().lower() == "oauth2"
+            else ("openid", "profile", "email")
+        )
     return IdentityProviderRequest(
         name=str(payload.get("name", "")),
-        provider_type=str(payload.get("type", "oidc")),
+        provider_type=provider_type,
         issuer=str(payload.get("issuer", "")),
         discovery_url=str(payload.get("discovery_url", "")),
         client_id=str(payload.get("client_id", "")),
         client_secret=str(payload.get("client_secret", "")),
-        scopes=_tokens(payload, "scopes") or ("openid", "profile", "email"),
+        scopes=scopes,
         requested_claims=_tokens(payload, "requested_claims"),
         enabled=enabled if isinstance(enabled, bool) else True,
         button_label=str(payload.get("button_label", "")),
         button_icon=str(payload.get("button_icon", "")),
+        authorization_endpoint=str(payload.get("authorization_endpoint", "")),
+        token_endpoint=str(payload.get("token_endpoint", "")),
+        userinfo_endpoint=str(payload.get("userinfo_endpoint", "")),
     )
 
 
@@ -183,6 +194,9 @@ def _data_json(provider: IdentityProviderData) -> dict[str, object]:
         "enabled": provider.enabled,
         "button_label": provider.button_label,
         "button_icon": provider.button_icon,
+        "authorization_endpoint": provider.authorization_endpoint,
+        "token_endpoint": provider.token_endpoint,
+        "userinfo_endpoint": provider.userinfo_endpoint,
     }
 
 

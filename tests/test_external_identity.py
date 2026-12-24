@@ -41,6 +41,7 @@ from starlette.datastructures import FormData
 from puridentityserver.application.external_login import (
     REASON_DISCOVERY_FAILED,
     REASON_EXCHANGE_FAILED,
+    REASON_MISSING_SUB,
     ExternalLoginError,
     ExternalOidcFlow,
     pkce_challenge,
@@ -165,6 +166,59 @@ def test_provider_validation_rejects_bad_inputs(provider_usecase: IdentityProvid
     assert not isinstance(loopback, IdentityProviderError)
 
 
+def _oauth2_request(**overrides: object) -> IdentityProviderRequest:
+    """Demande OAuth2 valide par défaut (issue #392, sans issuer ni openid)."""
+    base: dict[str, object] = {
+        "name": "oauth-mini",
+        "provider_type": "oauth2",
+        "issuer": "",
+        "client_id": "op-client",
+        "client_secret": _PROVIDER_SECRET,
+        "scopes": ("profile", "email"),
+        "authorization_endpoint": "https://idp.example/authorize",
+        "token_endpoint": "https://idp.example/token",
+        "userinfo_endpoint": "https://idp.example/userinfo",
+    }
+    base.update(overrides)
+    return IdentityProviderRequest(**base)  # type: ignore[arg-type]
+
+
+def test_oauth2_provider_crud_and_validation(provider_usecase: IdentityProviderUseCase) -> None:
+    """OAuth2 (#392) : endpoints requis/HTTPS, openid retiré, secret scellé."""
+    created = run(provider_usecase.create(_oauth2_request(scopes=("openid", "profile", "email"))))
+    assert not isinstance(created, IdentityProviderError)
+    assert created.provider_type == "oauth2"
+    assert created.scopes == ["profile", "email"]
+    assert created.token_endpoint == "https://idp.example/token"
+    assert created.userinfo_endpoint == "https://idp.example/userinfo"
+    stored = run(provider_usecase._providers.find_by_name("oauth-mini"))
+    assert stored is not None
+    assert _PROVIDER_SECRET not in stored.client_secret_ciphertext
+    run(provider_usecase.delete("oauth-mini"))
+    invalid = [
+        _oauth2_request(token_endpoint=""),
+        _oauth2_request(userinfo_endpoint=""),
+        _oauth2_request(authorization_endpoint="http://idp.example/authorize"),
+        _oauth2_request(token_endpoint="http://idp.example/token"),
+        _oauth2_request(userinfo_endpoint="http://idp.example/userinfo"),
+        _oauth2_request(issuer="http://idp.example"),
+    ]
+    for request in invalid:
+        result = run(provider_usecase.create(request))
+        assert isinstance(result, IdentityProviderError), request
+        assert result.status_code == 400, request
+    loopback = run(
+        provider_usecase.create(
+            _oauth2_request(
+                authorization_endpoint="http://127.0.0.1:9000/authorize",
+                token_endpoint="http://127.0.0.1:9000/token",
+                userinfo_endpoint="http://127.0.0.1:9000/userinfo",
+            )
+        )
+    )
+    assert not isinstance(loopback, IdentityProviderError)
+
+
 def test_sql_provider_repository_roundtrip(tmp_path: Path) -> None:
     async def scenario() -> None:
         repo = SQLIdentityProviderRepository(f"sqlite+aiosqlite:///{tmp_path / 'providers.db'}")
@@ -179,6 +233,23 @@ def test_sql_provider_repository_roundtrip(tmp_path: Path) -> None:
             assert found is not None
             assert found.issuer == "https://idp.example"
             assert found.scopes == ("openid",)
+            await repo.save(
+                IdentityProvider(
+                    name="oauth-mini",
+                    provider_type="oauth2",
+                    client_id="op",
+                    scopes=("profile", "email"),
+                    authorization_endpoint="https://idp.example/authorize",
+                    token_endpoint="https://idp.example/token",
+                    userinfo_endpoint="https://idp.example/userinfo",
+                )
+            )
+            oauth = await repo.find_by_name("oauth-mini")
+            assert oauth is not None
+            assert oauth.provider_type == "oauth2"
+            assert oauth.token_endpoint == "https://idp.example/token"
+            assert oauth.userinfo_endpoint == "https://idp.example/userinfo"
+            await repo.delete("oauth-mini")
             await repo.delete("mini")
             assert await repo.find_by_name("mini") is None
         finally:
@@ -218,6 +289,8 @@ def _build_mini_idp(issuer: str) -> FastAPI:
     }
     app.state.omit_email_in_id_token = False
     app.state.userinfo_sub: str | None = None
+    app.state.omit_id_token = False
+    app.state.userinfo_error = False
 
     @app.get("/.well-known/openid-configuration")
     async def discovery() -> dict[str, str]:
@@ -253,6 +326,8 @@ def _build_mini_idp(issuer: str) -> FastAPI:
 
     @app.get("/userinfo")
     async def userinfo(request: Request) -> JSONResponse:
+        if app.state.userinfo_error:
+            return JSONResponse({"error": "server_error"}, status_code=500)
         token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
         claims = app.state.tokens.get(token)
         if claims is None:
@@ -276,7 +351,7 @@ def _mini_token_response(app: FastAPI, issuer: str, kid: str, form: FormData) ->
     claims: dict[str, object] = {
         "iss": issuer,
         "aud": stored["client_id"],
-        "sub": app.state.claims["sub"],
+        "sub": app.state.claims.get("sub", ""),
         "iat": int(time.time()),
         "exp": int(time.time()) + 600,
         "nonce": stored["nonce"],
@@ -287,6 +362,8 @@ def _mini_token_response(app: FastAPI, issuer: str, kid: str, form: FormData) ->
         claims["email_verified"] = app.state.claims.get("email_verified", False)
     access_token = secrets.token_urlsafe(24)
     app.state.tokens[access_token] = dict(app.state.claims)
+    if getattr(app.state, "omit_id_token", False):
+        return JSONResponse({"access_token": access_token, "token_type": "Bearer"})
     id_token = jwt.encode(claims, app.state.private_pem, algorithm="RS256", headers={"kid": kid})
     return JSONResponse(
         {"access_token": access_token, "id_token": id_token, "token_type": "Bearer"}
@@ -466,6 +543,59 @@ def test_flow_rejects_wrong_verifier_and_bad_nonce() -> None:
     run(scenario())
 
 
+def test_oauth2_flow_configured_endpoints_and_userinfo_claims() -> None:
+    """OAuth2 (#392) : endpoints configurés, pas de nonce, claims userinfo."""
+    provider = IdentityProvider(
+        name="oauth-mini",
+        provider_type="oauth2",
+        client_id="op-client",
+        scopes=("profile", "email"),
+        authorization_endpoint="https://idp.example/authorize",
+        token_endpoint="https://idp.example/token",
+        userinfo_endpoint="https://idp.example/userinfo",
+    )
+    flow = ExternalOidcFlow()
+    discovery = run(flow.discover(provider))
+    assert discovery.authorization_endpoint == "https://idp.example/authorize"
+    assert discovery.jwks_uri == ""
+    url = flow.authorization_url(
+        provider,
+        discovery,
+        redirect_uri="https://id.example/auth/external/oauth-mini/callback",
+        state="st",
+        nonce="nonce-ignore",
+        code_challenge=pkce_challenge("verifier"),
+    )
+    params = parse_qs(urlsplit(url).query)
+    assert params["code_challenge_method"] == ["S256"]
+    assert "nonce" not in params
+    claims = flow.extract_oauth2_claims(
+        {
+            "sub": "oauth-sub-1",
+            "email": "olga@external.example",
+            "email_verified": "true",
+            "name": "Olga",
+        }
+    )
+    assert claims.sub == "oauth-sub-1"
+    assert claims.email_verified is True
+    with pytest.raises(ExternalLoginError) as caught:
+        flow.extract_oauth2_claims({"email": "sans-sub@example.com", "email_verified": True})
+    assert caught.value.reason == REASON_MISSING_SUB
+    insecure = IdentityProvider(
+        name="oauth-mini",
+        provider_type="oauth2",
+        client_id="op-client",
+        authorization_endpoint="https://idp.example/authorize",
+        token_endpoint="http://idp.example/token",
+        userinfo_endpoint="https://idp.example/userinfo",
+    )
+    insecure_coro = flow.discover(insecure)
+    with pytest.raises(ExternalLoginError) as caught_insecure:
+        run(insecure_coro)
+    assert caught_insecure.value.reason == REASON_DISCOVERY_FAILED
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Intégration HTTP : app complète + mini-IdP uvicorn réel en thread
 # ─────────────────────────────────────────────────────────────────────────────
@@ -560,6 +690,8 @@ def _reset_mini_claims(mini_idp: tuple[FastAPI, str]) -> None:
     }
     app.state.omit_email_in_id_token = False
     app.state.userinfo_sub = None
+    app.state.omit_id_token = False
+    app.state.userinfo_error = False
 
 
 def _token(client: TestClient) -> str:
@@ -592,6 +724,26 @@ def _create_provider(
             "client_id": "op-client",
             "client_secret": _PROVIDER_SECRET,
             "button_label": "Mini IdP",
+        },
+        headers=_auth(token),
+    )
+
+
+def _create_oauth2_provider(
+    client: TestClient, token: str, issuer: str, name: str = "oauth-mini"
+) -> httpx.Response:
+    """Crée le provider OAuth2 de test sur les endpoints du mini-IdP réel."""
+    return client.post(
+        "/identity-providers",
+        json={
+            "name": name,
+            "type": "oauth2",
+            "authorization_endpoint": f"{issuer}/authorize",
+            "token_endpoint": f"{issuer}/token",
+            "userinfo_endpoint": f"{issuer}/userinfo",
+            "client_id": "op-client",
+            "client_secret": _PROVIDER_SECRET,
+            "button_label": "OAuth Mini",
         },
         headers=_auth(token),
     )
@@ -899,3 +1051,95 @@ def test_external_flow_completes_for_filtered_client(
     assert callback.status_code == 302, callback.text
     assert callback.headers["location"].startswith("/authorize?client_id=ext-only")
     assert op_client.get("/mfa").status_code == 200
+
+
+def test_external_login_oauth2_userinfo_flow(
+    op_client: TestClient, mini_idp: tuple[FastAPI, str]
+) -> None:
+    """OAuth2 (#392) : userinfo sans id_token, mêmes rejets/provisioning que #391."""
+    mini_app, issuer = mini_idp
+    token = _token(op_client)
+    op_client.delete("/identity-providers/oauth-mini", headers=_auth(token))
+    mini_app.state.omit_id_token = True
+    mini_app.state.claims = {
+        "sub": "oauth-sub-1",
+        "email": "olga@external.example",
+        "email_verified": True,
+        "name": "Olga",
+    }
+    try:
+        created = _create_oauth2_provider(op_client, token, issuer)
+        assert created.status_code == 201, created.text
+        body = created.json()
+        assert body["type"] == "oauth2"
+        assert body["scopes"] == ["profile", "email"]
+        assert body["token_endpoint"].endswith("/token")
+        assert "client_secret" not in body
+        # Bouton OAuth2 visible immédiatement, au même endroit que les OIDC.
+        login_page = op_client.get("/login")
+        assert "/auth/external/oauth-mini/login" in login_page.text
+        assert "OAuth Mini" in login_page.text
+        # Flux complet sans id_token : compte provisionné + session locale.
+        op_client.cookies.jar.clear()
+        callback = _external_login(op_client, name="oauth-mini")
+        assert callback.status_code == 302, callback.text
+        assert op_client.get("/mfa").status_code == 200
+        # userinfo en erreur -> refusé, aucune session.
+        mini_app.state.claims = {
+            "sub": "oauth-sub-err",
+            "email": "err@external.example",
+            "email_verified": True,
+            "name": "Err",
+        }
+        mini_app.state.userinfo_error = True
+        op_client.cookies.jar.clear()
+        refused_error = _external_login(op_client, name="oauth-mini")
+        assert refused_error.headers["location"].startswith("/login?error=")
+        assert _anonymous_status(op_client, "/mfa") == 302
+        mini_app.state.userinfo_error = False
+        # sub manquant dans userinfo -> refusé (provider sans identifiant stable).
+        mini_app.state.claims = {
+            "email": "nosub@external.example",
+            "email_verified": True,
+            "name": "NoSub",
+        }
+        op_client.cookies.jar.clear()
+        refused_sub = _external_login(op_client, name="oauth-mini")
+        assert refused_sub.headers["location"].startswith("/login?error=")
+        assert _anonymous_status(op_client, "/mfa") == 302
+        # Email non vérifié -> refusé, aucun provisioning.
+        mini_app.state.claims = {
+            "sub": "oauth-sub-unverified",
+            "email": "unverified@external.example",
+            "email_verified": False,
+            "name": "Unverified",
+        }
+        op_client.cookies.jar.clear()
+        refused_unverified = _external_login(op_client, name="oauth-mini")
+        assert "non%20v%C3%A9rifi%C3%A9" in refused_unverified.headers["location"]
+        assert _anonymous_status(op_client, "/mfa") == 302
+        # Provider désactivé : bouton retiré et départ refusé, sans redémarrage.
+        disabled = op_client.put(
+            "/identity-providers/oauth-mini",
+            json={
+                "name": "oauth-mini",
+                "type": "oauth2",
+                "authorization_endpoint": f"{issuer}/authorize",
+                "token_endpoint": f"{issuer}/token",
+                "userinfo_endpoint": f"{issuer}/userinfo",
+                "client_id": "op-client",
+                "client_secret": "",
+                "enabled": False,
+            },
+            headers=_auth(token),
+        )
+        assert disabled.status_code == 200, disabled.text
+        assert "/auth/external/oauth-mini/login" not in op_client.get("/login").text
+        refused_start = op_client.get(
+            "/auth/external/oauth-mini/login", params={"next": "/mfa"}, follow_redirects=False
+        )
+        assert refused_start.headers["location"].startswith("/login?error=")
+    finally:
+        op_client.delete("/identity-providers/oauth-mini", headers=_auth(token))
+        mini_app.state.omit_id_token = False
+        mini_app.state.userinfo_error = False

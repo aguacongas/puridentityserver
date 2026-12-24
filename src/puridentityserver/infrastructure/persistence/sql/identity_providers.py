@@ -47,6 +47,13 @@ class IdentityProviderRow(PersistenceBase):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
     button_label: Mapped[str] = mapped_column(String(255), default="", server_default=text("''"))
     button_icon: Mapped[str] = mapped_column(Text, default="", server_default=text("''"))
+    authorization_endpoint: Mapped[str] = mapped_column(
+        String(512), default="", server_default=text("''")
+    )
+    token_endpoint: Mapped[str] = mapped_column(String(512), default="", server_default=text("''"))
+    userinfo_endpoint: Mapped[str] = mapped_column(
+        String(512), default="", server_default=text("''")
+    )
 
 
 class ExternalIdentityRow(PersistenceBase):
@@ -216,6 +223,9 @@ def _provider_to_row(provider: IdentityProvider) -> IdentityProviderRow:
         enabled=provider.enabled,
         button_label=provider.button_label,
         button_icon=provider.button_icon,
+        authorization_endpoint=provider.authorization_endpoint,
+        token_endpoint=provider.token_endpoint,
+        userinfo_endpoint=provider.userinfo_endpoint,
     )
 
 
@@ -233,6 +243,9 @@ def _provider_from_row(row: IdentityProviderRow) -> IdentityProvider:
         enabled=bool(row.enabled),
         button_label=row.button_label or "",
         button_icon=row.button_icon or "",
+        authorization_endpoint=row.authorization_endpoint or "",
+        token_endpoint=row.token_endpoint or "",
+        userinfo_endpoint=row.userinfo_endpoint or "",
     )
 
 

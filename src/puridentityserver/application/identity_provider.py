@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from puridentityserver.domain.identity_provider import (
+    OAUTH2_PROVIDER_TYPE,
     OIDC_PROVIDER_TYPE,
     IdentityProvider,
 )
@@ -29,8 +30,8 @@ _MAX_SECRET_LENGTH = 512
 _MAX_LABEL_LENGTH = 100
 _MAX_ICON_LENGTH = 50_000
 
-#: Types supportés par le cœur #391 ; #392 étendra l'ensemble (`oauth2`).
-_SUPPORTED_TYPES = frozenset({OIDC_PROVIDER_TYPE})
+#: Types supportés : OIDC (#391) et OAuth2 userinfo (#392).
+_SUPPORTED_TYPES = frozenset({OIDC_PROVIDER_TYPE, OAUTH2_PROVIDER_TYPE})
 
 _NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 _SCOPE_PATTERN = re.compile(r"^[A-Za-z0-9._:-]+$")
@@ -57,6 +58,10 @@ class IdentityProviderRequest:
     enabled: bool = True
     button_label: str = ""
     button_icon: str = ""
+    #: Endpoints explicites d'un provider `oauth2` (issue #392).
+    authorization_endpoint: str = ""
+    token_endpoint: str = ""
+    userinfo_endpoint: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +79,9 @@ class IdentityProviderData:
     enabled: bool
     button_label: str
     button_icon: str
+    authorization_endpoint: str = ""
+    token_endpoint: str = ""
+    userinfo_endpoint: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +182,9 @@ def _with_ciphertext(provider: IdentityProvider, ciphertext: str) -> IdentityPro
         enabled=provider.enabled,
         button_label=provider.button_label,
         button_icon=provider.button_icon,
+        authorization_endpoint=provider.authorization_endpoint,
+        token_endpoint=provider.token_endpoint,
+        userinfo_endpoint=provider.userinfo_endpoint,
     )
 
 
@@ -191,6 +202,9 @@ def _to_data(provider: IdentityProvider) -> IdentityProviderData:
         enabled=provider.enabled,
         button_label=provider.button_label,
         button_icon=provider.button_icon,
+        authorization_endpoint=provider.authorization_endpoint,
+        token_endpoint=provider.token_endpoint,
+        userinfo_endpoint=provider.userinfo_endpoint,
     )
 
 
@@ -216,13 +230,21 @@ def _parse_request(
     endpoints = _parse_endpoints(request)
     if isinstance(endpoints, IdentityProviderError):
         return endpoints
-    provider_type, issuer, discovery_url, client_id = endpoints
+    (
+        provider_type,
+        issuer,
+        discovery_url,
+        client_id,
+        authorization_endpoint,
+        token_endpoint,
+        userinfo_endpoint,
+    ) = endpoints
     secret = request.client_secret
     if require_secret and not secret:
         return _error("client_secret requis à la création")
     if len(secret) > _MAX_SECRET_LENGTH:
         return _error(f"client_secret trop long ({_MAX_SECRET_LENGTH} caractères max)")
-    scopes_claims = _parse_scopes_claims(request)
+    scopes_claims = _parse_scopes_claims(request, provider_type)
     if isinstance(scopes_claims, IdentityProviderError):
         return scopes_claims
     scopes, claims = scopes_claims
@@ -244,41 +266,81 @@ def _parse_request(
         enabled=request.enabled,
         button_label=label,
         button_icon=icon,
+        authorization_endpoint=authorization_endpoint,
+        token_endpoint=token_endpoint,
+        userinfo_endpoint=userinfo_endpoint,
     )
     return _ParsedProvider(provider=provider, secret=secret)
 
 
+def _parse_endpoint_fields(
+    request: IdentityProviderRequest, provider_type: str
+) -> tuple[str, str, str] | IdentityProviderError:
+    """Endpoints explicites : requis en OAuth2, validés si présents en OIDC."""
+    endpoints = (
+        request.authorization_endpoint.strip(),
+        request.token_endpoint.strip(),
+        request.userinfo_endpoint.strip(),
+    )
+    names = ("authorization_endpoint", "token_endpoint", "userinfo_endpoint")
+    required = provider_type == OAUTH2_PROVIDER_TYPE
+    for field_name, value in zip(names, endpoints, strict=True):
+        if (required or value) and (error := _validate_url(value, field_name)):
+            return error
+    return endpoints
+
+
 def _parse_endpoints(
     request: IdentityProviderRequest,
-) -> tuple[str, str, str, str] | IdentityProviderError:
-    """Valide type, issuer/discovery et client_id : ``(type, issuer, discovery, client_id)``."""
+) -> tuple[str, str, str, str, str, str, str] | IdentityProviderError:
+    """Valide type, issuer/discovery, endpoints et client_id.
+
+    Retourne ``(type, issuer, discovery, client_id, authorization, token,
+    userinfo)``. OIDC : issuer requis (discovery dérivée par défaut).
+    OAuth2 (#392) : issuer facultatif, mais les trois endpoints explicites
+    sont requis — la confiance reposant uniquement sur le transport, ils
+    suivent la même règle HTTPS strict hors boucle locale.
+    """
     provider_type = request.provider_type.strip().lower()
     if provider_type not in _SUPPORTED_TYPES:
         return _error(f"Type de provider non supporté : {request.provider_type!r}")
     issuer = request.issuer.strip()
-    if error := _validate_url(issuer, "issuer"):
+    if (provider_type == OIDC_PROVIDER_TYPE or issuer) and (
+        error := _validate_url(issuer, "issuer")
+    ):
         return error
     discovery_url = request.discovery_url.strip()
     if discovery_url and (error := _validate_url(discovery_url, "discovery_url")):
         return error
+    endpoints = _parse_endpoint_fields(request, provider_type)
+    if isinstance(endpoints, IdentityProviderError):
+        return endpoints
     client_id = request.client_id.strip()
     if not client_id or len(client_id) > _MAX_CLIENT_ID_LENGTH:
         return _error("client_id requis (256 caractères max)")
-    return provider_type, issuer, discovery_url, client_id
+    return provider_type, issuer, discovery_url, client_id, *endpoints
 
 
 def _parse_scopes_claims(
-    request: IdentityProviderRequest,
+    request: IdentityProviderRequest, provider_type: str
 ) -> tuple[tuple[str, ...], tuple[str, ...]] | IdentityProviderError:
-    """Valide scopes (avec ``openid`` requis) et claims demandées."""
+    """Valide scopes et claims demandées selon le protocole.
+
+    OIDC : ``openid`` requis. OAuth2 (#392) : ``openid`` est retiré (scope
+    sans signification sans `id_token`, rejeté par nombre de providers) et
+    les claims demandées OIDC ne sont pas envoyées au provider.
+    """
     scopes = _dedupe(request.scopes, _SCOPE_PATTERN)
     if scopes is None:
         return _error("Scope(s) invalide(s) : caractères alphanumériques, ., _, :, - uniquement")
-    if "openid" not in scopes:
+    if provider_type == OIDC_PROVIDER_TYPE and "openid" not in scopes:
         return _error("Le scope openid est requis pour un provider OIDC")
     claims = _dedupe(request.requested_claims, _CLAIM_PATTERN)
     if claims is None:
         return _error("Claim(s) demandée(s) invalide(s)")
+    if provider_type == OAUTH2_PROVIDER_TYPE:
+        scopes = tuple(scope for scope in scopes if scope != "openid")
+        claims = ()
     return scopes, claims
 
 

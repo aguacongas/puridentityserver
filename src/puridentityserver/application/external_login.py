@@ -1,11 +1,12 @@
-"""Flux OIDC de connexion externe (issue #391) : découverte, échange, vérification.
+"""Flux de connexion externe OIDC (#391) et OAuth2 userinfo (#392).
 
 Ce module ne connaît ni les requêtes HTTP entrantes ni les comptes locaux :
 il produit une URL d'autorisation, échange le code au token endpoint du
 provider, vérifie la signature JWKS et les claims de l'`id_token` (`iss`,
-`aud`, `exp`, `nonce`) et fusionne l'`userinfo` éventuel. La résolution du
-compte local (provisioning/linking) et la session vivent dans
-`identity/external_login.py`.
+`aud`, `exp`, `nonce`) et fusionne l'`userinfo` éventuel (OIDC) — ou lit
+les claims du seul `userinfo` configuré, sans `id_token`, pour un provider
+`oauth2`. La résolution du compte local (provisioning/linking) et la
+session vivent dans `identity/external_login.py`.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from jwt import PyJWKSet
 
-from puridentityserver.domain.identity_provider import IdentityProvider
+from puridentityserver.domain.identity_provider import OAUTH2_PROVIDER_TYPE, IdentityProvider
 
 _ALLOWED_ALGORITHMS = ("RS256", "ES256", "PS256")
 _JSON_MEDIA_TYPE = "application/json"
@@ -89,7 +90,15 @@ class ExternalOidcFlow:
         )
 
     async def discover(self, provider: IdentityProvider) -> Discovery:
-        """Lit le document de découverte du provider et valide ses endpoints."""
+        """Résout les endpoints du provider selon son type.
+
+        OIDC : lit le document de découverte et valide ses endpoints.
+        OAuth2 (#392) : aucun document — les endpoints configurés sur le
+        provider sont validés (HTTPS strict hors boucle locale, comme au
+        CRUD) et retournés tels quels, sans JWKS.
+        """
+        if provider.provider_type == OAUTH2_PROVIDER_TYPE:
+            return self._configured_discovery(provider)
         url = provider.discovery_url or (
             provider.issuer.rstrip("/") + "/.well-known/openid-configuration"
         )
@@ -114,6 +123,24 @@ class ExternalOidcFlow:
             userinfo_endpoint=userinfo_url,
         )
 
+    @staticmethod
+    def _configured_discovery(provider: IdentityProvider) -> Discovery:
+        """Endpoints OAuth2 configurés : tous requis et HTTPS hors boucle locale."""
+        endpoints = (
+            provider.authorization_endpoint,
+            provider.token_endpoint,
+            provider.userinfo_endpoint,
+        )
+        if not all(endpoints) or not all(_endpoint_ok(url) for url in endpoints):
+            raise ExternalLoginError(REASON_DISCOVERY_FAILED)
+        return Discovery(
+            issuer=provider.issuer,
+            authorization_endpoint=provider.authorization_endpoint,
+            token_endpoint=provider.token_endpoint,
+            jwks_uri="",
+            userinfo_endpoint=provider.userinfo_endpoint,
+        )
+
     def authorization_url(
         self,
         provider: IdentityProvider,
@@ -124,18 +151,25 @@ class ExternalOidcFlow:
         nonce: str,
         code_challenge: str,
     ) -> str:
-        """Construit l'URL d'autorisation (code + PKCE + state/nonce)."""
+        """Construit l'URL d'autorisation (code + PKCE + state ; `nonce` OIDC).
+
+        OAuth2 (#392) : ni `nonce` (pas d'`id_token` à lier) ni paramètre
+        `claims` OIDC — le `state` lié à la transaction serveur reste la
+        protection anti-CSRF des deux protocoles.
+        """
         params = {
             "response_type": "code",
             "client_id": provider.client_id,
             "redirect_uri": redirect_uri,
-            "scope": " ".join(provider.scopes),
             "state": state,
-            "nonce": nonce,
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
         }
-        if provider.requested_claims:
+        if provider.scopes:
+            params["scope"] = " ".join(provider.scopes)
+        if provider.provider_type != OAUTH2_PROVIDER_TYPE:
+            params["nonce"] = nonce
+        if provider.provider_type != OAUTH2_PROVIDER_TYPE and provider.requested_claims:
             essential = {claim: {"essential": True} for claim in provider.requested_claims}
             params["claims"] = json.dumps(
                 {"userinfo": essential, "id_token": essential}, separators=(",", ":")
@@ -265,6 +299,19 @@ class ExternalOidcFlow:
         )
         name = str(id_claims.get("name") or (userinfo or {}).get("name") or "")
         return ExternalClaims(sub=sub, email=email, email_verified=verified, name=name)
+
+    def extract_oauth2_claims(self, userinfo: dict[str, object]) -> ExternalClaims:
+        """Claims d'identité d'un provider OAuth2, depuis son `userinfo` seul.
+
+        Aucun `id_token` signé n'est disponible : la confiance repose sur
+        le transport HTTPS vers le `userinfo_endpoint` configuré et
+        authentifié par le jeton d'accès du provider (différence de
+        garantie documentée avec OIDC, issue #392). Le `sub` reste
+        obligatoire — un provider sans identifiant stable est rejeté ;
+        l'exigence d'email vérifié pour lier/provisionner est appliquée
+        par la résolution de compte, inchangée (#391).
+        """
+        return self.extract_claims({}, userinfo)
 
     async def _get_json(self, url: str, reason: str) -> dict[str, object]:
         """GET JSON utilitaire : tout écart devient un échec typé `reason`."""

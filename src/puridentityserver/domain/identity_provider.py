@@ -13,22 +13,28 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-#: Types de providers connus au coeur #391 (OIDC) — l'issue #392 ajoutera
-#: `oauth2` (userinfo sans `id_token`) dans ce même ensemble.
+#: Types de providers connus : OIDC (#391) et OAuth2 userinfo (#392, sans
+#: `id_token` — la confiance repose sur le transport HTTPS vers les
+#: endpoints configurés du provider).
 OIDC_PROVIDER_TYPE = "oidc"
+OAUTH2_PROVIDER_TYPE = "oauth2"
 
 
 @dataclass(frozen=True, slots=True)
 class IdentityProvider:
-    """Provider d'identité externe administrable (type OIDC pour l'instant).
+    """Provider d'identité externe administrable (OIDC ou OAuth2 userinfo).
 
-    ``issuer`` est l'identifiant du provider (URL de discovery par défaut :
-    ``{issuer}/.well-known/openid-configuration``) ; ``scopes`` inclut
-    toujours ``openid`` pour un flux OIDC ; ``requested_claims`` sont les
-    claims essentiels demandés via le paramètre ``claims`` de la requête
-    d'autorisation. ``button_label``/``button_icon`` (SVG inline validé)
-    alimentent le bouton de la page de login ; un provider désactivé
-    disparaît de la page et ses callbacks sont refusés.
+    Type OIDC (#391) : ``issuer`` est l'identifiant du provider (URL de
+    discovery par défaut : ``{issuer}/.well-known/openid-configuration``) ;
+    ``scopes`` inclut toujours ``openid`` ; ``requested_claims`` sont les
+    claims essentiels demandés via le paramètre ``claims``.
+    Type OAuth2 (#392) : pas de discovery ni d'`id_token` — les endpoints
+    ``authorization_endpoint``/``token_endpoint``/``userinfo_endpoint``
+    sont configurés explicitement (HTTPS exigé hors boucle locale) et
+    l'identité vient uniquement des claims ``userinfo``.
+    ``button_label``/``button_icon`` (SVG inline validé) alimentent le
+    bouton de la page de login ; un provider désactivé disparaît de la
+    page et ses callbacks sont refusés.
     """
 
     name: str
@@ -42,6 +48,11 @@ class IdentityProvider:
     enabled: bool = True
     button_label: str = ""
     button_icon: str = ""
+    #: Endpoints explicites d'un provider `oauth2` (ignorés en OIDC, où ils
+    #: viennent du document de découverte).
+    authorization_endpoint: str = ""
+    token_endpoint: str = ""
+    userinfo_endpoint: str = ""
 
 
 @dataclass(frozen=True, slots=True)
