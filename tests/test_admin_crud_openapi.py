@@ -104,7 +104,11 @@ class TestComponentSchemas:
         assert set(schemas["OAuthError"]["properties"]) == {"error", "error_description"}
         assert "client_secret" not in schemas["IdentityProvider"]["properties"]
         assert "client_secret_configured" in schemas["IdentityProvider"]["properties"]
-        assert "client_secret" not in schemas["ClientRegistration"]["properties"]
+        client_props = set(schemas["ClientRegistration"]["properties"])
+        # Options de login par client (issue #391) et champs émis une seule fois.
+        assert {"local_login_enabled", "external_providers"} <= client_props
+        assert "client_secret" in client_props
+        assert "client_secret" not in schemas["ClientRegistration"].get("required", [])
 
     def test_no_dangling_ref(self) -> None:
         """Aucun ``$ref`` du document ne pointe hors des composants déclarés."""
@@ -123,7 +127,11 @@ class TestRequestBodies:
             ("/identity-resources", "post", {"name", "user_claims"}),
             ("/identity-resources/{name}", "put", {"display_name"}),
             ("/api-resources", "post", {"name", "scopes", "indicator"}),
-            ("/clients", "post", {"redirect_uris", "grant_types"}),
+            (
+                "/clients",
+                "post",
+                {"redirect_uris", "local_login_enabled", "external_providers"},
+            ),
             ("/clients/{client_id}", "put", {"client_type"}),
             ("/identity-providers", "post", {"client_secret", "type"}),
             ("/identity-providers/{name}", "put", {"issuer"}),

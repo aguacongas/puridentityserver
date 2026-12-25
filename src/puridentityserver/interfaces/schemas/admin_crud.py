@@ -7,9 +7,11 @@ identity-providers, openid20-identifiers, signing-keys) dans
 
 Les routes renvoient une ``Response`` brute : ces schémas ne régulent pas le
 corps à l'exécution (la validation reste faite par le domaine, qui répond
-HTTP 400) — ils documentent le contrat tel qu'il a été constaté. Les secrets
-ne transitent jamais dans une réponse : ``client_secret`` n'est documenté
-qu'en entrée (clients et providers), et aucun schéma de réponse ne le porte.
+HTTP 400) — ils documentent le contrat tel qu'il a été constaté. Le secret
+d'un provider d'identité n'est jamais renvoyé (seul
+``client_secret_configured`` transite) ; celui d'un client n'est émis qu'à
+sa création et lors d'une rotation (RFC 7591 §3.2.1 / RFC 7592 §3), jamais
+relu ensuite.
 """
 
 from __future__ import annotations
@@ -138,7 +140,7 @@ class IdentityProviderRequest(BaseModel):
 
 
 class ClientRegistration(BaseModel):
-    """Enregistrement de client (RFC 7591 §3.2.1) — jamais le secret en clair."""
+    """Enregistrement de client (RFC 7591 §3.2.1) ; champs optionnels omis si vides."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -156,6 +158,102 @@ class ClientRegistration(BaseModel):
         description="Expiration du secret client (unix ; 0 = jamais)"
     )
     subject_type: str = Field(description="Type de sujet : public ou pairwise")
+    post_logout_redirect_uris: list[str] | None = Field(
+        default=None, description="URI de déconnexion autorisées — omis si aucune"
+    )
+    web_origins: list[str] | None = Field(
+        default=None, description="Origines web autorisées — omis si aucune"
+    )
+    jwks_uri: str | None = Field(default=None, description="URI du document JWKS du client")
+    jwks: dict[str, object] | None = Field(
+        default=None, description="Jeu de clés publiques du client (document JSON)"
+    )
+    tls_client_auth_subject_dn: str | None = Field(
+        default=None, description="DN attendu du certificat client mTLS (RFC 8705)"
+    )
+    tls_client_certificate_hash: str | None = Field(
+        default=None, description="Empreinte SHA-256 (base64url) du certificat client mTLS"
+    )
+    client_secret: str | None = Field(
+        default=None,
+        description="Secret client — émis uniquement à la création et lors d'une rotation",
+    )
+    registration_access_token: str | None = Field(
+        default=None,
+        description="Jeton d'accès à l'enregistrement — émis uniquement à la création",
+    )
+    registration_client_uri: str | None = Field(
+        default=None, description="URI de relecture et modification de l'enregistrement"
+    )
+    require_pushed_authorization_requests: bool | None = Field(
+        default=None,
+        description="Demande d'autorisation poussée (PAR, RFC 9126) exigée — omis si faux",
+    )
+    require_consent: bool | None = Field(
+        default=None, description="Écran de consentement exigé avant toute émission — omis si faux"
+    )
+    require_mfa: bool | None = Field(
+        default=None, description="Second facteur exigé pour ce client — omis si faux"
+    )
+    default_acr_values: list[str] | None = Field(
+        default=None, description="Valeurs ACR préférées par défaut — omis si aucune"
+    )
+    tls_client_certificate_bound_access_tokens: bool | None = Field(
+        default=None,
+        description="Access tokens liés au certificat mTLS (RFC 8705) — omis si faux",
+    )
+    id_token_signed_response_alg: str | None = Field(
+        default=None, description="Algorithme de signature des ID tokens"
+    )
+    userinfo_signed_response_alg: str | None = Field(
+        default=None, description="Algorithme de signature des réponses userinfo"
+    )
+    id_token_encrypted_response_alg: str | None = Field(
+        default=None, description="Algorithme de chiffrement des ID tokens (clé)"
+    )
+    id_token_encrypted_response_enc: str | None = Field(
+        default=None, description="Algorithme de chiffrement des ID tokens (contenu)"
+    )
+    frontchannel_logout_uri: str | None = Field(
+        default=None, description="Endpoint de déconnexion front-channel (Session Management)"
+    )
+    frontchannel_logout_session_required: bool | None = Field(
+        default=None,
+        description="Session requise pour la déconnexion front-channel — omis si faux",
+    )
+    backchannel_logout_uri: str | None = Field(
+        default=None, description="Endpoint de déconnexion back-channel (Session Management)"
+    )
+    backchannel_logout_session_required: bool | None = Field(
+        default=None,
+        description="Session requise pour la déconnexion back-channel — omis si faux",
+    )
+    backchannel_token_delivery_mode: str | None = Field(
+        default=None, description="Mode de livraison des notifications CIBA (poll, ping ou push)"
+    )
+    backchannel_client_notification_endpoint: str | None = Field(
+        default=None, description="Endpoint de notification CIBA du client (mode push)"
+    )
+    backchannel_authentication_request_signing_alg: str | None = Field(
+        default=None, description="Algorithme de signature du request object CIBA"
+    )
+    sector_identifier_uri: str | None = Field(
+        default=None, description="URI du document sector_identifier pour les sub pairwise"
+    )
+    sse_transmitter: dict[str, object] | None = Field(
+        default=None,
+        description="Transmitter de signaux de confiance SSF ({issuer, events}) — omis si aucun",
+    )
+    external_providers: list[str] | None = Field(
+        default=None,
+        description="Providers d'identité externes autorisés pour ce client "
+        "(omis/null = tous les actifs, liste vide = aucun, sinon seuls ces noms)",
+    )
+    local_login_enabled: bool | None = Field(
+        default=None,
+        description="Login local par mot de passe pour ce client — "
+        "échoé seulement quand il est désactivé (false)",
+    )
 
 
 class ClientRegistrationRequest(BaseModel):
@@ -179,6 +277,103 @@ class ClientRegistrationRequest(BaseModel):
         default=None, description="URI de redirection autorisées"
     )
     subject_type: str | None = Field(default=None, description="Type de sujet : public ou pairwise")
+    post_logout_redirect_uris: list[str] | None = Field(
+        default=None, description="URI de déconnexion autorisées"
+    )
+    web_origins: list[str] | None = Field(default=None, description="Origines web autorisées")
+    jwks_uri: str | None = Field(default=None, description="URI du document JWKS du client")
+    jwks: dict[str, object] | None = Field(
+        default=None, description="Jeu de clés publiques du client (document JSON)"
+    )
+    tls_client_auth_subject_dn: str | None = Field(
+        default=None, description="DN attendu du certificat client mTLS (RFC 8705)"
+    )
+    tls_client_certificate: str | None = Field(
+        default=None,
+        description="Certificat client mTLS base64 (DER) — seule l'empreinte est conservée",
+    )
+    client_secret: str | None = Field(
+        default=None,
+        description="Secret souhaité lors d'un remplacement (rotation, 8 caractères minimum)",
+    )
+    require_pushed_authorization_requests: bool | None = Field(
+        default=None, description="Demande d'autorisation poussée (PAR, RFC 9126) exigée"
+    )
+    require_consent: bool | None = Field(
+        default=None, description="Écran de consentement exigé avant toute émission"
+    )
+    require_mfa: bool | None = Field(
+        default=None, description="Second facteur exigé pour ce client"
+    )
+    default_acr_values: list[str] | None = Field(
+        default=None, description="Valeurs ACR préférées par défaut (ordre de préférence)"
+    )
+    id_token_signed_response_alg: str | None = Field(
+        default=None, description="Algorithme de signature des ID tokens"
+    )
+    userinfo_signed_response_alg: str | None = Field(
+        default=None, description="Algorithme de signature des réponses userinfo"
+    )
+    id_token_encrypted_response_alg: str | None = Field(
+        default=None, description="Algorithme de chiffrement des ID tokens (clé)"
+    )
+    id_token_encrypted_response_enc: str | None = Field(
+        default=None, description="Algorithme de chiffrement des ID tokens (contenu)"
+    )
+    frontchannel_logout_uri: str | None = Field(
+        default=None, description="Endpoint de déconnexion front-channel (Session Management)"
+    )
+    frontchannel_logout_session_required: bool | None = Field(
+        default=None, description="Session requise pour la déconnexion front-channel"
+    )
+    backchannel_logout_uri: str | None = Field(
+        default=None, description="Endpoint de déconnexion back-channel (Session Management)"
+    )
+    backchannel_logout_session_required: bool | None = Field(
+        default=None, description="Session requise pour la déconnexion back-channel"
+    )
+    dpop_bound_access_tokens: bool | None = Field(
+        default=None, description="Access tokens liés à la clé DPoP du client"
+    )
+    tls_client_certificate_bound_access_tokens: bool | None = Field(
+        default=None, description="Access tokens liés au certificat mTLS (RFC 8705)"
+    )
+    backchannel_token_delivery_mode: str | None = Field(
+        default=None, description="Mode de livraison des notifications CIBA (poll, ping ou push)"
+    )
+    backchannel_client_notification_endpoint: str | None = Field(
+        default=None, description="Endpoint de notification CIBA du client (mode push)"
+    )
+    backchannel_authentication_request_signing_alg: str | None = Field(
+        default=None, description="Algorithme de signature du request object CIBA"
+    )
+    backchannel_user_code_parameter: bool | None = Field(
+        default=None, description="Paramètre user_code CIBA (doit valoir false)"
+    )
+    sector_identifier_uri: str | None = Field(
+        default=None, description="URI du document sector_identifier pour les sub pairwise"
+    )
+    fapi_enabled: bool | None = Field(
+        default=None,
+        description="Contraintes FAPI 1 appliquées au client (exclusif avec fapi2_enabled)",
+    )
+    fapi2_enabled: bool | None = Field(
+        default=None,
+        description="Contraintes FAPI 2 appliquées au client (exclusif avec fapi_enabled)",
+    )
+    sse_transmitter: str | dict[str, object] | None = Field(
+        default=None,
+        description="Transmitter SSF de confiance : issuer (chaîne) ou {issuer, events}",
+    )
+    external_providers: list[str] | None = Field(
+        default=None,
+        description="Providers d'identité externes autorisés pour ce client "
+        "(absent/null = tous les actifs, liste vide = aucun, sinon seuls ces noms)",
+    )
+    local_login_enabled: bool | None = Field(
+        default=None,
+        description="Login local par mot de passe pour ce client (défaut true)",
+    )
 
 
 class ClientPage(BaseModel):
