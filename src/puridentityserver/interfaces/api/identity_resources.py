@@ -22,6 +22,11 @@ from puridentityserver.application.identity_resource import (
     IdentityResourceUseCase,
 )
 from puridentityserver.interfaces.api.security import authorization_dependencies
+from puridentityserver.interfaces.schemas.admin_crud import (
+    IdentityResource,
+    OAuthError,
+    json_request_body,
+)
 
 _JSON_MEDIA_TYPE = "application/json"
 
@@ -44,6 +49,9 @@ def identity_resources_router(
         "/identity-resources",
         summary="Liste les IdentityResources",
         response_model=None,
+        responses={
+            200: {"description": "IdentityResources enregistrées", "model": list[IdentityResource]}
+        },
     )
     async def list_resources() -> Response:
         """Retourne la liste des IdentityResources enregistrées."""
@@ -56,8 +64,14 @@ def identity_resources_router(
     @router.post(
         "/identity-resources",
         summary="Crée une IdentityResource",
+        status_code=201,
         response_model=None,
-        responses={201: {"description": "Créée"}, 409: {"description": "Nom déjà pris"}},
+        responses={
+            201: {"description": "Créée", "model": IdentityResource},
+            400: {"description": "Corps invalide", "model": OAuthError},
+            409: {"description": "Nom déjà pris", "model": OAuthError},
+        },
+        openapi_extra={"requestBody": json_request_body(IdentityResource)},
     )
     async def create_resource(request: Request) -> Response:
         """Crée une IdentityResource à partir de son JSON."""
@@ -75,7 +89,10 @@ def identity_resources_router(
         "/identity-resources/{name}",
         summary="Lit une IdentityResource",
         response_model=None,
-        responses={404: {"description": "Inconnue"}},
+        responses={
+            200: {"description": "IdentityResource lue", "model": IdentityResource},
+            404: {"description": "Inconnue", "model": OAuthError},
+        },
     )
     async def read_resource(name: Annotated[str, Path()]) -> Response:
         """Relit la IdentityResource identifiée par ``name``."""
@@ -88,7 +105,12 @@ def identity_resources_router(
         "/identity-resources/{name}",
         summary="Remplace une IdentityResource",
         response_model=None,
-        responses={404: {"description": "Inconnue"}},
+        responses={
+            200: {"description": "IdentityResource remplacée", "model": IdentityResource},
+            400: {"description": "Corps invalide", "model": OAuthError},
+            404: {"description": "Inconnue", "model": OAuthError},
+        },
+        openapi_extra={"requestBody": json_request_body(IdentityResource)},
     )
     async def update_resource(name: Annotated[str, Path()], request: Request) -> Response:
         """Remplace la IdentityResource identifiée par ``name`` (nom stable)."""
@@ -100,8 +122,12 @@ def identity_resources_router(
     @router.delete(
         "/identity-resources/{name}",
         summary="Supprime une IdentityResource",
+        status_code=204,
         response_model=None,
-        responses={204: {"description": "Supprimée"}, 404: {"description": "Inconnue"}},
+        responses={
+            204: {"description": "Supprimée"},
+            404: {"description": "Inconnue", "model": OAuthError},
+        },
     )
     async def delete_resource(name: Annotated[str, Path()]) -> Response:
         """Supprime la IdentityResource identifiée par ``name``."""

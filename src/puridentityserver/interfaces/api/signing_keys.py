@@ -21,6 +21,7 @@ from fastapi import APIRouter, Response
 from puridentityserver.application.claim_authorizer import BearerClaimAuthorizer
 from puridentityserver.application.jwks import JWKSetUseCase
 from puridentityserver.interfaces.api.security import authorization_dependencies
+from puridentityserver.interfaces.schemas.admin_crud import SigningKeysRotateResponse
 
 _JSON_MEDIA_TYPE = "application/json"
 
@@ -41,6 +42,7 @@ def signing_keys_router(
         "/signing-keys/rotate",
         summary="Rotation des clés de signature",
         response_model=None,
+        responses={200: {"description": "Clés pivotées", "model": SigningKeysRotateResponse}},
     )
     async def rotate_signing_keys() -> Response:
         """Fait pivoter les clés de signature et renvoie les ``kid`` concernés."""
