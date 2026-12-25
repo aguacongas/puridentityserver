@@ -23,6 +23,14 @@ from puridentityserver.application.identity_provider import (
     IdentityProviderUseCase,
 )
 from puridentityserver.interfaces.api.security import authorization_dependencies
+from puridentityserver.interfaces.schemas.admin_crud import (
+    IdentityProvider,
+    OAuthError,
+    json_request_body,
+)
+from puridentityserver.interfaces.schemas.admin_crud import (
+    IdentityProviderRequest as IdentityProviderRequestSchema,
+)
 
 _JSON_MEDIA_TYPE = "application/json"
 
@@ -45,6 +53,7 @@ def identity_providers_router(
         "/identity-providers",
         summary="Liste les providers d'identité externes",
         response_model=None,
+        responses={200: {"description": "Providers enregistrés", "model": list[IdentityProvider]}},
     )
     async def list_providers() -> Response:
         """Retourne la liste des providers enregistrés."""
@@ -57,8 +66,14 @@ def identity_providers_router(
     @router.post(
         "/identity-providers",
         summary="Crée un provider d'identité externe",
+        status_code=201,
         response_model=None,
-        responses={201: {"description": "Créé"}, 409: {"description": "Nom déjà pris"}},
+        responses={
+            201: {"description": "Créé", "model": IdentityProvider},
+            400: {"description": "Corps invalide", "model": OAuthError},
+            409: {"description": "Nom déjà pris", "model": OAuthError},
+        },
+        openapi_extra={"requestBody": json_request_body(IdentityProviderRequestSchema)},
     )
     async def create_provider(request: Request) -> Response:
         """Crée un provider à partir de son JSON (secret scellé, effet immédiat)."""
@@ -76,7 +91,10 @@ def identity_providers_router(
         "/identity-providers/{name}",
         summary="Lit un provider d'identité externe",
         response_model=None,
-        responses={404: {"description": "Inconnu"}},
+        responses={
+            200: {"description": "Provider lu", "model": IdentityProvider},
+            404: {"description": "Inconnu", "model": OAuthError},
+        },
     )
     async def read_provider(name: Annotated[str, Path()]) -> Response:
         """Retourne le provider identifié par ``name``."""
@@ -89,7 +107,12 @@ def identity_providers_router(
         "/identity-providers/{name}",
         summary="Remplace un provider d'identité externe",
         response_model=None,
-        responses={404: {"description": "Inconnu"}},
+        responses={
+            200: {"description": "Provider remplacé", "model": IdentityProvider},
+            400: {"description": "Corps invalide", "model": OAuthError},
+            404: {"description": "Inconnu", "model": OAuthError},
+        },
+        openapi_extra={"requestBody": json_request_body(IdentityProviderRequestSchema)},
     )
     async def update_provider(name: Annotated[str, Path()], request: Request) -> Response:
         """Remplace la configuration (nom stable ; secret vide = secret conservé)."""
@@ -101,8 +124,12 @@ def identity_providers_router(
     @router.delete(
         "/identity-providers/{name}",
         summary="Supprime un provider d'identité externe",
+        status_code=204,
         response_model=None,
-        responses={204: {"description": "Supprimé"}, 404: {"description": "Inconnu"}},
+        responses={
+            204: {"description": "Supprimé"},
+            404: {"description": "Inconnu", "model": OAuthError},
+        },
     )
     async def delete_provider(name: Annotated[str, Path()]) -> Response:
         """Supprime le provider et ses liens d'identités identifiés par ``name``."""

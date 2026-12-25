@@ -26,6 +26,7 @@ from puridentityserver.application.language import (
     LanguageUseCase,
 )
 from puridentityserver.interfaces.api.security import authorization_dependencies
+from puridentityserver.interfaces.schemas.admin_crud import Language, OAuthError
 
 _JSON_MEDIA_TYPE = "application/json"
 
@@ -46,6 +47,7 @@ def languages_router(
         "/languages",
         summary="Liste les langues supportées (livrées et administrées)",
         response_model=None,
+        responses={200: {"description": "Langues supportées", "model": list[Language]}},
     )
     async def list_languages() -> Response:
         """Retourne toutes les langues supportées avec origine et couverture."""
@@ -58,11 +60,12 @@ def languages_router(
     @router.post(
         "/languages",
         summary="Ajoute une langue par téléversement d'un catalogue .po",
+        status_code=201,
         response_model=None,
         responses={
-            201: {"description": "Langue ajoutée"},
-            400: {"description": "Catalogue invalide"},
-            409: {"description": "Code déjà pris"},
+            201: {"description": "Langue ajoutée", "model": Language},
+            400: {"description": "Catalogue invalide", "model": OAuthError},
+            409: {"description": "Code déjà pris", "model": OAuthError},
         },
     )
     async def create_language(
@@ -84,7 +87,10 @@ def languages_router(
         "/languages/{code}",
         summary="Lit une langue supportée",
         response_model=None,
-        responses={404: {"description": "Inconnue"}},
+        responses={
+            200: {"description": "Langue lue", "model": Language},
+            404: {"description": "Inconnue", "model": OAuthError},
+        },
     )
     async def read_language(code: Annotated[str, Path()]) -> Response:
         """Retourne la langue identifiée par ``code`` (métadonnées, couverture)."""
@@ -98,9 +104,10 @@ def languages_router(
         summary="Remplace le catalogue d'une langue administrée",
         response_model=None,
         responses={
-            400: {"description": "Catalogue invalide"},
-            404: {"description": "Inconnue"},
-            409: {"description": "Langue livrée immuable"},
+            200: {"description": "Catalogue remplacé", "model": Language},
+            400: {"description": "Catalogue invalide", "model": OAuthError},
+            404: {"description": "Inconnue", "model": OAuthError},
+            409: {"description": "Langue livrée immuable", "model": OAuthError},
         },
     )
     async def update_language(
@@ -116,11 +123,12 @@ def languages_router(
     @router.delete(
         "/languages/{code}",
         summary="Supprime une langue administrée",
+        status_code=204,
         response_model=None,
         responses={
             204: {"description": "Supprimée"},
-            404: {"description": "Inconnue"},
-            409: {"description": "Langue livrée immuable"},
+            404: {"description": "Inconnue", "model": OAuthError},
+            409: {"description": "Langue livrée immuable", "model": OAuthError},
         },
     )
     async def delete_language(code: Annotated[str, Path()]) -> Response:

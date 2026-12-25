@@ -1,0 +1,295 @@
+"""Schémas OpenAPI des endpoints CRUD du serveur d'administration.
+
+Ces schémas documentent les entités exposées par les routes CRUD
+(identity-resources, api-resources, clients, users, languages,
+identity-providers, openid20-identifiers, signing-keys) dans
+``/openapi.json`` et Swagger UI.
+
+Les routes renvoient une ``Response`` brute : ces schémas ne régulent pas le
+corps à l'exécution (la validation reste faite par le domaine, qui répond
+HTTP 400) — ils documentent le contrat tel qu'il a été constaté. Les secrets
+ne transitent jamais dans une réponse : ``client_secret`` n'est documenté
+qu'en entrée (clients et providers), et aucun schéma de réponse ne le porte.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class OAuthError(BaseModel):
+    """Erreur au format JSON OAuth (RFC 6749 §5.2) des routes d'administration."""
+
+    error: str = Field(description="Code d'erreur (ex. invalid_request, unknown_user)")
+    error_description: str = Field(description="Description lisible de l'erreur")
+
+
+class IdentityResource(BaseModel):
+    """Entité ``IdentityResource`` (réponse et corps de création/remplacement)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(description="Nom de l'IdentityResource ([A-Za-z0-9._-]+)")
+    display_name: str = Field(description="Nom affiché de l'IdentityResource")
+    user_claims: list[str] = Field(description="Claims exposés par l'IdentityResource")
+    show_in_discovery_document: bool = Field(
+        description="Afficher l'IdentityResource dans le document de découverte"
+    )
+
+
+class ApiResource(BaseModel):
+    """Entité ``ApiResource`` (réponse et corps de création/remplacement)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(description="Nom de l'ApiResource ([A-Za-z0-9._-]+)")
+    display_name: str = Field(description="Nom affiché de l'ApiResource")
+    scopes: list[str] = Field(description="Scopes d'API déclarés")
+    allowed_access_token_signing_algos: list[str] = Field(
+        description="Algorithmes de signature admis pour les access tokens (vide = tous)"
+    )
+    indicator: str = Field(description="URI d'indication (indicator) de la ressource")
+
+
+class LanguageCoverage(BaseModel):
+    """Couverture d'un catalogue par rapport au catalogue de référence."""
+
+    reference: int = Field(description="Nombre de clés de référence")
+    translated: int = Field(description="Nombre de clés traduites")
+    missing: int = Field(description="Nombre de clés manquantes")
+
+
+class Language(BaseModel):
+    """Langue supportée (livrée ou administrée) avec sa couverture."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    code: str = Field(description="Code de langue normalisé (ex. fr, en-US)")
+    origin: str = Field(
+        description="Origine du catalogue : bundled (livrée) ou custom (administrée)"
+    )
+    status: str = Field(description="Statut du catalogue (ex. active)")
+    version: int = Field(description="Version du catalogue (incrémentée à chaque remplacement)")
+    coverage: LanguageCoverage = Field(
+        description="Couverture par rapport au catalogue de référence"
+    )
+    discarded_unknown: int = Field(description="Clés écartées comme inconnues ou illisibles")
+    updated_at: str = Field(
+        description="Horodatage ISO 8601 du dernier remplacement (vide si livrée)"
+    )
+
+
+class IdentityProvider(BaseModel):
+    """Provider d'identité externe (réponse ; jamais son secret)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(description="Nom du provider")
+    type: str = Field(description="Type de provider (oidc, oauth2 ou saml)")
+    issuer: str = Field(description="Issuer du provider (URL)")
+    discovery_url: str = Field(description="URL du document de découverte")
+    client_id: str = Field(description="Client ID enregistré")
+    client_secret_configured: bool = Field(
+        description="Un secret est scellé pour ce provider (jamais renvoyé)"
+    )
+    scopes: list[str] = Field(description="Scopes demandés")
+    requested_claims: list[str] = Field(description="Claims demandés")
+    enabled: bool = Field(description="Le provider est activé")
+    button_label: str = Field(description="Libellé du bouton de connexion")
+    button_icon: str = Field(description="Icône du bouton de connexion")
+    authorization_endpoint: str = Field(description="Endpoint d'autorisation (oauth2)")
+    token_endpoint: str = Field(description="Endpoint de token (oauth2)")
+    userinfo_endpoint: str = Field(description="Endpoint userinfo (oauth2)")
+    saml_entity_id: str = Field(description="Entity ID du provider SAML")
+    saml_sso_url: str = Field(description="URL SSO du provider SAML")
+    saml_certificate_pem: str = Field(description="Certificat PEM du provider SAML")
+    metadata_url: str = Field(description="URL des métadonnées SAML")
+
+
+class IdentityProviderRequest(BaseModel):
+    """Corps de création/remplacement d'un provider (secret client en clair)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(description="Nom du provider")
+    type: str = Field(default="oidc", description="Type de provider (oidc, oauth2 ou saml)")
+    issuer: str = Field(default="", description="Issuer du provider (URL)")
+    discovery_url: str = Field(default="", description="URL du document de découverte")
+    client_id: str = Field(default="", description="Client ID enregistré")
+    client_secret: str = Field(
+        default="",
+        description="Secret client (scellé à l'écriture, jamais renvoyé — "
+        "vide sur un remplacement = secret conservé)",
+    )
+    scopes: list[str] = Field(default=[], description="Scopes demandés")
+    requested_claims: list[str] = Field(default=[], description="Claims demandés")
+    enabled: bool = Field(default=True, description="Le provider est activé")
+    button_label: str = Field(default="", description="Libellé du bouton de connexion")
+    button_icon: str = Field(default="", description="Icône du bouton de connexion")
+    authorization_endpoint: str = Field(default="", description="Endpoint d'autorisation (oauth2)")
+    token_endpoint: str = Field(default="", description="Endpoint de token (oauth2)")
+    userinfo_endpoint: str = Field(default="", description="Endpoint userinfo (oauth2)")
+    saml_entity_id: str = Field(default="", description="Entity ID du provider SAML")
+    saml_sso_url: str = Field(default="", description="URL SSO du provider SAML")
+    saml_certificate_pem: str = Field(default="", description="Certificat PEM du provider SAML")
+    metadata_url: str = Field(default="", description="URL des métadonnées SAML")
+
+
+class ClientRegistration(BaseModel):
+    """Enregistrement de client (RFC 7591 §3.2.1) — jamais le secret en clair."""
+
+    model_config = ConfigDict(extra="allow")
+
+    client_id: str = Field(description="Identifiant du client")
+    client_id_issued_at: int = Field(description="Horodatage de l'émission de l'identifiant (unix)")
+    client_type: str = Field(description="Type de client : public ou confidentiel")
+    token_endpoint_auth_method: str = Field(
+        description="Méthode d'authentification du client au token endpoint"
+    )
+    grant_types: list[str] = Field(description="Grant types autorisés")
+    response_types: list[str] = Field(description="Response types autorisés")
+    scope: str = Field(description="Scope autorisé")
+    redirect_uris: list[str] = Field(description="URI de redirection autorisées")
+    client_secret_expires_at: int = Field(
+        description="Expiration du secret client (unix ; 0 = jamais)"
+    )
+    subject_type: str = Field(description="Type de sujet : public ou pairwise")
+
+
+class ClientRegistrationRequest(BaseModel):
+    """Corps de création/remplacement d'un client (métadonnées RFC 7591 §2)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    client_id: str | None = Field(
+        default=None,
+        description="Identifiant choisi à la création (optionnel — généré sinon)",
+    )
+    client_type: str | None = Field(default=None, description="public ou confidentiel")
+    token_endpoint_auth_method: str | None = Field(
+        default=None,
+        description="Méthode d'authentification au token endpoint (none, client_secret_basic, …)",
+    )
+    grant_types: list[str] | None = Field(default=None, description="Grant types autorisés")
+    response_types: list[str] | None = Field(default=None, description="Response types autorisés")
+    scope: str | None = Field(default=None, description="Scope autorisé")
+    redirect_uris: list[str] | None = Field(
+        default=None, description="URI de redirection autorisées"
+    )
+    subject_type: str | None = Field(default=None, description="Type de sujet : public ou pairwise")
+
+
+class ClientPage(BaseModel):
+    """Page de clients retournée par la liste paginée."""
+
+    items: list[ClientRegistration] = Field(description="Clients de la page")
+    total: int = Field(description="Nombre total de clients")
+    offset: int = Field(description="Index du premier client de la page")
+    limit: int = Field(description="Nombre de clients de la page")
+
+
+class UserAccount(BaseModel):
+    """Compte administré (jamais son mot de passe)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    subject: str = Field(description="Sujet (UUID) du compte")
+    email: str = Field(description="Adresse e-mail du compte")
+    is_active: bool = Field(description="Le compte est activé")
+    is_verified: bool = Field(description="L'e-mail du compte est vérifié")
+    roles: list[str] = Field(description="Rôles du compte")
+    mfa_enabled: bool = Field(description="Le compte a un enrollment MFA activé")
+
+
+class UserPage(BaseModel):
+    """Page de comptes retournée par la liste paginée."""
+
+    items: list[UserAccount] = Field(description="Comptes de la page")
+    total: int = Field(description="Nombre total de comptes")
+    offset: int = Field(description="Index du premier compte de la page")
+    limit: int = Field(description="Nombre de comptes de la page")
+
+
+class UserPatch(BaseModel):
+    """Corps de mise à jour d'un compte (champs modifiables, inconnus rejetés)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str | None = Field(default=None, description="Nouvelle adresse e-mail")
+    is_active: bool | None = Field(default=None, description="Activation/désactivation du compte")
+    password: str | None = Field(default=None, description="Nouveau mot de passe")
+    roles: list[str] | None = Field(default=None, description="Nouveaux rôles")
+
+
+class PasswordReset(BaseModel):
+    """Corps de réinitialisation de mot de passe."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(description="Nouveau mot de passe")
+
+
+class ConsentEntry(BaseModel):
+    """Consentement listé pour un compte."""
+
+    client_id: str = Field(description="Identifiant de l'application consentante")
+    scopes: list[str] = Field(description="Scopes consentis")
+    granted_at: str = Field(description="Horodatage ISO 8601 de l'accord")
+
+
+class ConsentList(BaseModel):
+    """Liste des consentements d'un compte (filtrés par client si demandé)."""
+
+    items: list[ConsentEntry] = Field(description="Consentements du compte")
+
+
+class OpenID20Identifier(BaseModel):
+    """Association OpenID 2.0 (subject, identifier, realm, created_at)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    subject: str = Field(description="Sujet OpenID Connect (sub)")
+    identifier: str = Field(description="Identifiant OpenID 2.0")
+    realm: str = Field(description="openid.realm de l'OP OpenID 2.0 (vide si non imposé)")
+    created_at: str = Field(description="Horodatage ISO 8601 de l'association")
+
+
+class OpenID20IdentifierRequest(BaseModel):
+    """Corps de liaison d'un identifiant OpenID 2.0 à un compte."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    subject: str = Field(description="Sujet OpenID Connect (sub)")
+    identifier: str = Field(description="Identifiant OpenID 2.0")
+    realm: str = Field(
+        default="", description="openid.realm de l'OP OpenID 2.0 (vide si non imposé)"
+    )
+
+
+class RotatedKey(BaseModel):
+    """Clé de signature pivotée."""
+
+    kid: str = Field(description="Identifiant de la clé (kid)")
+    alg: str = Field(description="Algorithme de signature (ex. RS256)")
+
+
+class SigningKeysRotateResponse(BaseModel):
+    """Réponse de ``POST /signing-keys/rotate``."""
+
+    rotated: list[RotatedKey] = Field(description="Clés de signature pivotées")
+
+
+def json_request_body(schema: type[BaseModel]) -> dict[str, Any]:
+    """Construit le fragment ``requestBody`` OpenAPI d'un corps JSON documenté.
+
+    Le schéma est inliné (``model_json_schema``) plutôt que référencé : les
+    routes administrées lisent le corps en ``Request`` brut (validation par le
+    domaine, qui répond HTTP 400), donc FastAPI n'enregistre pas le modèle dans
+    ``components/schemas`` et un ``$ref`` serait pendant.
+    """
+    return {
+        "required": True,
+        "content": {"application/json": {"schema": schema.model_json_schema()}},
+    }
