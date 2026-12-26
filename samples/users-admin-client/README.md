@@ -91,7 +91,8 @@ Résultat attendu :
 
 ```text
 GET    /users                 -> 200 {"items":[{subject,email,is_active,
-                                              is_verified,roles,mfa_enabled},...],
+                                              is_verified,roles,mfa_enabled,
+                                              claims},...],
                                       "total":N,"offset":0,"limit":5}
 GET    /users/{subject}       -> 200 (même format, un seul compte)
 POST   /users/{subject}/password -> 204 (mot de passe appliqué, jamais renvoyé)
@@ -126,8 +127,10 @@ Le test démarre le serveur et vérifie les 11 étapes :
 
 - **Compte et profil fusionnés** : `GET /users` rapproche le compte de
   connexion (`email`, `is_active`, `is_verified`) du profil de claims
-  (`roles`) et de l'état MFA (`mfa_enabled`), trié par email, paginé
-  (`limit` ≤ 100, `offset`) — jamais de mot de passe ni de hachage.
+  (`roles`, et le mapping complet `claims` — dont `address` quand il est
+  renseigné — en lecture seule) et de l'état MFA (`mfa_enabled`), trié par
+  email, paginé (`limit` ≤ 100, `offset`) — jamais de mot de passe ni de
+  hachage.
 - **Deux façons de changer un mot de passe** : `PUT /users/{subject}` avec un
   champ `password`, ou `POST .../password` dédié ; dans les deux cas le mot de
   passe est fourni par l'opérateur, validé par la politique (longueur,
