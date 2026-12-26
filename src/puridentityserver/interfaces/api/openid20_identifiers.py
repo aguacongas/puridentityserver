@@ -19,6 +19,14 @@ from puridentityserver.application.claim_authorizer import BearerClaimAuthorizer
 from puridentityserver.application.openid20_migration import OpenID20MigrationUseCase
 from puridentityserver.domain.openid20 import OpenID20Identifier
 from puridentityserver.interfaces.api.security import authorization_dependencies
+from puridentityserver.interfaces.schemas.admin_crud import (
+    OAuthError,
+    OpenID20IdentifierRequest,
+    json_request_body,
+)
+from puridentityserver.interfaces.schemas.admin_crud import (
+    OpenID20Identifier as OpenID20IdentifierSchema,
+)
 
 _JSON_MEDIA_TYPE = "application/json"
 
@@ -41,6 +49,12 @@ def openid20_identifiers_router(
         "/openid20-identifiers",
         summary="Liste les identifiants OpenID 2.0 associés",
         response_model=None,
+        responses={
+            200: {
+                "description": "Associations enregistrées",
+                "model": list[OpenID20IdentifierSchema],
+            }
+        },
     )
     async def list_identifiers() -> Response:
         """Retourne les associations entre comptes et identifiants OpenID 2.0."""
@@ -53,8 +67,13 @@ def openid20_identifiers_router(
     @router.post(
         "/openid20-identifiers",
         summary="Associe un identifiant OpenID 2.0 à un compte",
+        status_code=201,
         response_model=None,
-        responses={201: {"description": "Associé"}},
+        responses={
+            201: {"description": "Associé", "model": OpenID20IdentifierSchema},
+            400: {"description": "Corps invalide", "model": OAuthError},
+        },
+        openapi_extra={"requestBody": json_request_body(OpenID20IdentifierRequest)},
     )
     async def link_identifier(request: Request) -> Response:
         """Lie l'identifiant OpenID 2.0 reçu (JSON) au compte indiqué."""

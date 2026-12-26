@@ -22,6 +22,11 @@ from puridentityserver.application.api_resource import (
 )
 from puridentityserver.application.claim_authorizer import BearerClaimAuthorizer
 from puridentityserver.interfaces.api.security import authorization_dependencies
+from puridentityserver.interfaces.schemas.admin_crud import (
+    ApiResource,
+    OAuthError,
+    json_request_body,
+)
 
 _JSON_MEDIA_TYPE = "application/json"
 
@@ -42,6 +47,7 @@ def api_resources_router(
         "/api-resources",
         summary="Liste les ApiResources",
         response_model=None,
+        responses={200: {"description": "ApiResources enregistrées", "model": list[ApiResource]}},
     )
     async def list_resources() -> Response:
         """Retourne la liste des ApiResources enregistrées."""
@@ -54,8 +60,14 @@ def api_resources_router(
     @router.post(
         "/api-resources",
         summary="Crée une ApiResource",
+        status_code=201,
         response_model=None,
-        responses={201: {"description": "Créée"}, 409: {"description": "Nom déjà pris"}},
+        responses={
+            201: {"description": "Créée", "model": ApiResource},
+            400: {"description": "Corps invalide", "model": OAuthError},
+            409: {"description": "Nom déjà pris", "model": OAuthError},
+        },
+        openapi_extra={"requestBody": json_request_body(ApiResource)},
     )
     async def create_resource(request: Request) -> Response:
         """Crée une ApiResource à partir de son JSON."""
@@ -73,7 +85,10 @@ def api_resources_router(
         "/api-resources/{name}",
         summary="Lit une ApiResource",
         response_model=None,
-        responses={404: {"description": "Inconnue"}},
+        responses={
+            200: {"description": "ApiResource lue", "model": ApiResource},
+            404: {"description": "Inconnue", "model": OAuthError},
+        },
     )
     async def read_resource(name: Annotated[str, Path()]) -> Response:
         """Relit la ApiResource identifiée par ``name``."""
@@ -86,7 +101,12 @@ def api_resources_router(
         "/api-resources/{name}",
         summary="Remplace une ApiResource",
         response_model=None,
-        responses={404: {"description": "Inconnue"}},
+        responses={
+            200: {"description": "ApiResource remplacée", "model": ApiResource},
+            400: {"description": "Corps invalide", "model": OAuthError},
+            404: {"description": "Inconnue", "model": OAuthError},
+        },
+        openapi_extra={"requestBody": json_request_body(ApiResource)},
     )
     async def update_resource(name: Annotated[str, Path()], request: Request) -> Response:
         """Remplace la ApiResource identifiée par ``name`` (nom stable)."""
@@ -98,8 +118,12 @@ def api_resources_router(
     @router.delete(
         "/api-resources/{name}",
         summary="Supprime une ApiResource",
+        status_code=204,
         response_model=None,
-        responses={204: {"description": "Supprimée"}, 404: {"description": "Inconnue"}},
+        responses={
+            204: {"description": "Supprimée"},
+            404: {"description": "Inconnue", "model": OAuthError},
+        },
     )
     async def delete_resource(name: Annotated[str, Path()]) -> Response:
         """Supprime la ApiResource identifiée par ``name``."""

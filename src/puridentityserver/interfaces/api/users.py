@@ -28,6 +28,17 @@ from puridentityserver.application.user_admin import (
     UserAdminUseCase,
 )
 from puridentityserver.interfaces.api.security import authorization_dependencies
+from puridentityserver.interfaces.schemas.admin_crud import (
+    ConsentList,
+    OAuthError,
+    PasswordReset,
+    UserPage,
+    UserPatch,
+    json_request_body,
+)
+from puridentityserver.interfaces.schemas.admin_crud import (
+    UserAccount as UserAccountSchema,
+)
 
 _JSON_MEDIA_TYPE = "application/json"
 
@@ -59,6 +70,7 @@ def _register_account_routes(router: APIRouter, usecase: UserAdminUseCase) -> No
         "/users",
         summary="Liste les comptes",
         response_model=None,
+        responses={200: {"description": "Page de comptes", "model": UserPage}},
     )
     async def list_users(
         offset: Annotated[int, Query(ge=0, description="Index du premier compte retourné")] = 0,
@@ -82,7 +94,10 @@ def _register_account_routes(router: APIRouter, usecase: UserAdminUseCase) -> No
         "/users/{subject}",
         summary="Lit un compte",
         response_model=None,
-        responses={404: {"description": "Inconnu"}},
+        responses={
+            200: {"description": "Compte lu", "model": UserAccountSchema},
+            404: {"description": "Inconnu", "model": OAuthError},
+        },
     )
     async def read_user(subject: _SubjectPath) -> Response:
         """Relit un compte : email, statuts, rôles et état MFA (jamais le mot de passe)."""
@@ -96,10 +111,12 @@ def _register_account_routes(router: APIRouter, usecase: UserAdminUseCase) -> No
         summary="Met à jour un compte",
         response_model=None,
         responses={
-            400: {"description": "Corps ou champ invalide"},
-            404: {"description": "Inconnu"},
-            409: {"description": "Email déjà utilisé"},
+            200: {"description": "Compte mis à jour", "model": UserAccountSchema},
+            400: {"description": "Corps ou champ invalide", "model": OAuthError},
+            404: {"description": "Inconnu", "model": OAuthError},
+            409: {"description": "Email déjà utilisé", "model": OAuthError},
         },
+        openapi_extra={"requestBody": json_request_body(UserPatch)},
     )
     async def update_user(subject: _SubjectPath, request: Request) -> Response:
         """Met à jour ``email``, ``is_active``, ``password`` et/ou ``roles``."""
@@ -118,8 +135,12 @@ def _register_security_routes(router: APIRouter, usecase: UserAdminUseCase) -> N
     @router.delete(
         "/users/{subject}",
         summary="Supprime un compte",
+        status_code=204,
         response_model=None,
-        responses={204: {"description": "Supprimé"}, 404: {"description": "Inconnu"}},
+        responses={
+            204: {"description": "Supprimé"},
+            404: {"description": "Inconnu", "model": OAuthError},
+        },
     )
     async def delete_user(subject: _SubjectPath) -> Response:
         """Supprime le compte, son profil, ses consentements, jetons et MFA."""
@@ -131,12 +152,14 @@ def _register_security_routes(router: APIRouter, usecase: UserAdminUseCase) -> N
     @router.post(
         "/users/{subject}/password",
         summary="Réinitialise le mot de passe",
+        status_code=204,
         response_model=None,
         responses={
             204: {"description": "Mot de passe appliqué"},
-            400: {"description": "Mot de passe invalide"},
-            404: {"description": "Inconnu"},
+            400: {"description": "Mot de passe invalide", "model": OAuthError},
+            404: {"description": "Inconnu", "model": OAuthError},
         },
+        openapi_extra={"requestBody": json_request_body(PasswordReset)},
     )
     async def reset_password(subject: _SubjectPath, request: Request) -> Response:
         """Applique un mot de passe fourni par l'opérateur (politique + historique)."""
@@ -151,11 +174,12 @@ def _register_security_routes(router: APIRouter, usecase: UserAdminUseCase) -> N
     @router.post(
         "/users/{subject}/mfa/reset",
         summary="Révoque l'enrollment MFA",
+        status_code=204,
         response_model=None,
         responses={
             204: {"description": "Enrollment révoqué"},
-            400: {"description": "Fonction MFA désactivée"},
-            404: {"description": "Inconnu"},
+            400: {"description": "Fonction MFA désactivée", "model": OAuthError},
+            404: {"description": "Inconnu", "model": OAuthError},
         },
     )
     async def reset_mfa(subject: _SubjectPath) -> Response:
@@ -173,7 +197,10 @@ def _register_consent_routes(router: APIRouter, usecase: UserAdminUseCase) -> No
         "/users/{subject}/consents",
         summary="Liste les consentements",
         response_model=None,
-        responses={404: {"description": "Inconnu"}},
+        responses={
+            200: {"description": "Consentements du compte", "model": ConsentList},
+            404: {"description": "Inconnu", "model": OAuthError},
+        },
     )
     async def list_consents(
         subject: _SubjectPath,
@@ -191,8 +218,12 @@ def _register_consent_routes(router: APIRouter, usecase: UserAdminUseCase) -> No
     @router.delete(
         "/users/{subject}/consents",
         summary="Révoque les consentements",
+        status_code=204,
         response_model=None,
-        responses={204: {"description": "Révoqué"}, 404: {"description": "Inconnu"}},
+        responses={
+            204: {"description": "Révoqué"},
+            404: {"description": "Inconnu", "model": OAuthError},
+        },
     )
     async def revoke_consents(
         subject: _SubjectPath,

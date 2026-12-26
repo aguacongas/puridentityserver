@@ -26,6 +26,15 @@ from puridentityserver.interfaces.api.registration import (
     registration_json_body,
 )
 from puridentityserver.interfaces.api.security import authorization_dependencies
+from puridentityserver.interfaces.schemas.admin_crud import (
+    ClientPage,
+    ClientRegistrationRequest,
+    OAuthError,
+    json_request_body,
+)
+from puridentityserver.interfaces.schemas.admin_crud import (
+    ClientRegistration as ClientRegistrationSchema,
+)
 
 _JSON_MEDIA_TYPE = "application/json"
 
@@ -46,6 +55,7 @@ def clients_router(
         "/clients",
         summary="Liste les clients",
         response_model=None,
+        responses={200: {"description": "Page de clients", "model": ClientPage}},
     )
     async def list_clients(
         offset: Annotated[int, Query(ge=0, description="Index du premier client retourné")] = 0,
@@ -72,12 +82,14 @@ def clients_router(
     @router.post(
         "/clients",
         summary="Crée un client",
+        status_code=201,
         response_model=None,
         responses={
-            201: {"description": "Créée"},
-            400: {"description": "Métadonnées ou client_id invalides"},
-            409: {"description": "client_id déjà pris"},
+            201: {"description": "Créée", "model": ClientRegistrationSchema},
+            400: {"description": "Métadonnées ou client_id invalides", "model": OAuthError},
+            409: {"description": "client_id déjà pris", "model": OAuthError},
         },
+        openapi_extra={"requestBody": json_request_body(ClientRegistrationRequest)},
     )
     async def create_client(request: Request) -> Response:
         """Crée un client à partir de son JSON (secret émis une seule fois).
@@ -99,7 +111,10 @@ def clients_router(
         "/clients/{client_id}",
         summary="Lit un client",
         response_model=None,
-        responses={404: {"description": "Inconnu"}},
+        responses={
+            200: {"description": "Client lu", "model": ClientRegistrationSchema},
+            404: {"description": "Inconnu", "model": OAuthError},
+        },
     )
     async def read_client(client_id: Annotated[str, Path()]) -> Response:
         """Relit la configuration du client identifié (jamais son secret)."""
@@ -115,7 +130,12 @@ def clients_router(
         "/clients/{client_id}",
         summary="Remplace un client",
         response_model=None,
-        responses={404: {"description": "Inconnu"}},
+        responses={
+            200: {"description": "Client remplacé", "model": ClientRegistrationSchema},
+            400: {"description": "Métadonnées invalides", "model": OAuthError},
+            404: {"description": "Inconnu", "model": OAuthError},
+        },
+        openapi_extra={"requestBody": json_request_body(ClientRegistrationRequest)},
     )
     async def update_client(client_id: Annotated[str, Path()], request: Request) -> Response:
         """Remplace la configuration du client (identifiant stable)."""
@@ -130,8 +150,12 @@ def clients_router(
     @router.delete(
         "/clients/{client_id}",
         summary="Supprime un client",
+        status_code=204,
         response_model=None,
-        responses={204: {"description": "Supprimé"}, 404: {"description": "Inconnu"}},
+        responses={
+            204: {"description": "Supprimé"},
+            404: {"description": "Inconnu", "model": OAuthError},
+        },
     )
     async def delete_client(client_id: Annotated[str, Path()]) -> Response:
         """Supprime le client : ses codes et refresh tokens émis deviennent invalides."""
