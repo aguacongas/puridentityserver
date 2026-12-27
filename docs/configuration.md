@@ -233,7 +233,9 @@ Le fichier contient actuellement :
    `GET/PUT/DELETE /clients/{client_id}` — liste paginée `offset`/`limit`,
    issue #384 : même validation que le DCR, secret renvoyé une seule fois)
    **et les comptes utilisateurs** (`GET /users` liste paginée fusionnant
-   compte, profil (`roles`) et état MFA, `GET/PUT/DELETE /users/{subject}`,
+   compte, profil (`roles` et `claims` complet en lecture seule — dont
+   `address` quand il est renseigné, issue #423) et état MFA,
+   `GET/PUT/DELETE /users/{subject}`,
    `POST .../password` (reset par l'opérateur — le projet n'envoie **aucun
    email** : pas de lien de réinitialisation, le mot de passe est fourni
    directement et n'est jamais renvoyé), `POST .../mfa/reset`,

@@ -136,6 +136,7 @@ def _run_scenario() -> None:
         assert {"items", "total", "offset", "limit"} <= page.keys(), page
         alice = next(item for item in page["items"] if item["email"] == ALICE_EMAIL)
         assert alice["roles"] == ["admin"], alice
+        assert alice["claims"]["roles"] == ["admin"], alice
         assert alice["mfa_enabled"] is False, alice
         assert "password" not in alice and "hashed_password" not in alice, alice
         print(
