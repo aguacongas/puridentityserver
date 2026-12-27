@@ -341,9 +341,10 @@ Les trois serveurs (protocol, admin, full) posent un middleware
 d'en-têtes de sécurité sur **toutes** les réponses, sans réglage :
 
 - `Content-Security-Policy` stricte (`default-src 'self'`,
-  `frame-ancestors 'none'`, `form-action 'self'`, `script-src 'self'`)
-  — le style inline reste toléré (`style-src … 'unsafe-inline'`,
-  gabarits de pages) ; `form-action` est **toujours** émis (sans lui,
+  `frame-ancestors 'none'`, `form-action 'self'`, `script-src 'self'`,
+  `style-src 'self'`) — ni script ni style inline (styles externalisés :
+  `base.css` versionnée et `/branding.css` dynamique ; alerte ZAP 10055
+  `style-src`, issues #332/#334) ; `form-action` est **toujours** émis (sans lui,
   la directive ne se replie pas sur `default-src` : ZAP 10055) et le
   middleware y ajoute l'origine du RP sur les **pages formulaire de
   l'OP** (`/login`, `/signup`, `/mfa`) quand la requête porte un
