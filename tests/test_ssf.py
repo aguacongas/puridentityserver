@@ -16,7 +16,7 @@ import json
 import threading
 import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
@@ -729,7 +729,7 @@ class TestSsfAuthenticate:
             revoked.save(
                 RevokedToken(
                     token_hash=token_hash(token),
-                    expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+                    expires_at=datetime.now(UTC) + timedelta(hours=1),
                 )
             )
         )

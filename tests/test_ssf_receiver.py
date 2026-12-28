@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar, TypeVar
@@ -90,9 +90,9 @@ _CAROL_SECRET = "carol-secret"
 
 _DAVE_SECRET = "dave-secret"
 
-_FUTURE = datetime.now(timezone.utc) + timedelta(hours=1)
+_FUTURE = datetime.now(UTC) + timedelta(hours=1)
 
-_PAST = datetime.now(timezone.utc) - timedelta(hours=1)
+_PAST = datetime.now(UTC) - timedelta(hours=1)
 
 #: Sujets ``carol``/``dave`` : absents d'``identity_seed_users``
 #: (config.toml ne ponte qu'``alice``/``bob`` sous UUID), leur profil

@@ -8,7 +8,7 @@ clair).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, DateTime, String, delete
@@ -28,7 +28,7 @@ from .base import (
 
 def _utcnow() -> datetime:
     """Horodatage UTC courant pour la colonne ``seen_at``."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class DpopReplayRow(PersistenceBase):
@@ -94,7 +94,7 @@ class SQLDpopReplayRepository:
 
     async def purge_expired(self) -> int:
         """Supprime les entrées expirées ; retourne le nombre supprimé."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         async with self._session_factory() as session:
             result = await session.execute(
                 delete(DpopReplayRow).where(DpopReplayRow.expires_at <= now)

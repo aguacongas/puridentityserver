@@ -23,7 +23,7 @@ import json
 import re
 import secrets
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 from typing import Any
 
@@ -396,7 +396,7 @@ class BackchannelAuthenticationUseCase:
             )
 
         auth_req_id = token_urlsafe(32)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         await self._requests.save(
             BackchannelAuthenticationRequest(
                 auth_req_id_hash=token_hash(auth_req_id),

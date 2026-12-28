@@ -37,7 +37,7 @@ import zlib
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import jwt as pyjwt
@@ -308,7 +308,7 @@ class OID4VPVerifierUseCase:
             response_uri=response_uri,
             encryption_key=encryption_key,
             encryption_kid=kid,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
             vct_values=_requested_vct_values(claims["dcql_query"]),
             session_sid=session_sid,
         )
@@ -1094,7 +1094,7 @@ def _verify_x5c_path(chain: list[x509.Certificate], anchor: x509.Certificate) ->
         path.pop()
     if not path:
         raise PresentationRejectedError("chaine x5c reduite a l'ancre")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for index, certificate in enumerate(path):
         issuer = path[index + 1] if index + 1 < len(path) else anchor
         if certificate.issuer != issuer.subject:

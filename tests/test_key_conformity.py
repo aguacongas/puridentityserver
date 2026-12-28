@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 
 import jwt as pyjwt
@@ -106,7 +106,7 @@ def _assertion(
     audience: str = "https://id.example/token",
 ) -> str:
     """Assertion JWT RS256 signée avec ``private``, adressée au token endpoint."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return pyjwt.encode(
         {
             "iss": issuer,

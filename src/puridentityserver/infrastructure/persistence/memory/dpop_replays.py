@@ -7,7 +7,7 @@ utiliser pour les tests unitaires et le développement local uniquement.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from puridentityserver.domain.dpop import DPoPReplay
 
@@ -43,7 +43,7 @@ class InMemoryDpopReplayRepository:
 
     async def purge_expired(self) -> int:
         """Supprime les entrées expirées ; retourne le nombre supprimé."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         async with self._lock:
             expired = [
                 digest for digest, replay in self._replays.items() if replay.expires_at <= now

@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 
 import jwt as pyjwt
@@ -406,7 +406,7 @@ class TestTokenEndpointEncryptedIdToken:
             redirect_uri="https://app.example/callback",
             subject="user-123",
             scopes=frozenset({Scope.OPENID}),
-            expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
         )
         run(usecase._codes.save(code))
         return code.code

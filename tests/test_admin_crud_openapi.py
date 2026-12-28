@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -470,7 +470,7 @@ class TestSerializerSchemaEquality:
             subject="alice",
             identifier="https://old.example/alice",
             realm="",
-            created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            created_at=datetime(2026, 1, 1, tzinfo=UTC),
         )
         assert set(openid20_json(sample)) == _fields(OpenID20IdentifierSchema)
 
@@ -488,7 +488,7 @@ class TestSerializerSchemaEquality:
         consent = ConsentEntryData(
             client_id="app",
             scopes=("openid",),
-            granted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            granted_at=datetime(2026, 1, 1, tzinfo=UTC),
         )
         assert set(_user_json(account)) == _fields(UserAccountSchema)
         assert set(_consent_json(consent)) == _fields(ConsentEntrySchema)

@@ -42,7 +42,7 @@ from __future__ import annotations
 import base64
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -101,7 +101,7 @@ def _self_signed_pem(common_name: str) -> tuple[str, bytes]:
     """Certificat auto-signé de test : couple ``(PEM, DER)``."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(name)

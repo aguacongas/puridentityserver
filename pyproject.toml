@@ -7,7 +7,7 @@ name = "puridentityserver"
 version = "0.1.0"
 description = "Serveur OpenID Connect (OIDC) implémentant la spec, bâti sur FastAPI et PyJWT"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Olivier Lefebvre", email = "aguacongas@gmail.com" }]
 dependencies = [
@@ -27,6 +27,7 @@ dependencies = [
     "qrcode>=8.3",
     "signxml>=5.0",
     "httpx>=0.28.1",
+    "mcp>=2.4.1",
 ]
 
 [project.optional-dependencies]
@@ -50,7 +51,7 @@ packages = ["src/puridentityserver"]
 # Ruff : lint + format (le standard moderne qui remplace black + flake8 + isort)
 # ---------------------------------------------------------------------------
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 100
 src = ["src"]
 fix = true
@@ -115,7 +116,7 @@ line-ending = "auto"
 # ---------------------------------------------------------------------------
 [tool.mypy]
 strict = true
-python_version = "3.10"
+python_version = "3.11"
 plugins = ["pydantic.mypy"]
 pretty = true
 
@@ -127,11 +128,26 @@ disallow_untyped_defs = false
 module = ["lxml", "lxml.*"]
 ignore_missing_imports = true
 
+# `mcp` -> `jsonschema` -> `referencing` -> `rpds` : ce dernier publie des
+# stubs en syntaxe PEP 695 (3.12+) que mypy refuse d'analyser en 3.11.
+# Le saut porte sur toute la chaîne tierce (pas de types exploitables de
+# toute façon) ; les types du SDK `mcp` restent analysés.
+[[tool.mypy.overrides]]
+module = [
+    "jsonschema",
+    "jsonschema.*",
+    "referencing",
+    "referencing.*",
+    "rpds",
+    "rpds.*",
+]
+follow_imports = "skip"
+
 # ---------------------------------------------------------------------------
 # pytest + couverture
 # ---------------------------------------------------------------------------
 [tool.pytest.ini_options]
-addopts = "-q --cov=puridentityserver --cov=puridentityprotocol --cov=puridentityadmin --cov=puridentityfull --cov-report=term-missing"
+addopts = "-q --cov=puridentityserver --cov=puridentityprotocol --cov=puridentityadmin --cov=puridentityfull --cov=puridentitymcp --cov-report=term-missing"
 testpaths = ["tests"]
 # Avertissements des bibliothèques tierces émis par fastapi/starlette au
 # moment de l'import de `TestClient` (ils ne viennent pas du projet) :
@@ -149,6 +165,7 @@ source = [
     "src/puridentityprotocol",
     "src/puridentityadmin",
     "src/puridentityfull",
+    "src/puridentitymcp",
 ]
 branch = true
 omit = ["src/puridentityserver/__main__.py"]

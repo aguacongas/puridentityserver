@@ -16,7 +16,7 @@ import json
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -411,7 +411,7 @@ class TestSignedRequestObjectStandard:
         """RFC 9101 §6.1 : ``exp`` passé, borné nativement sans fenêtre FAPI."""
         key, jwks = _jar_key()
         resolver = _jar_resolver(_standard_client(jwks))
-        past = int(datetime.now(timezone.utc).timestamp()) - 3600
+        past = int(datetime.now(UTC).timestamp()) - 3600
 
         resolved = run(resolver, **_base_params(), request=_signed_jar(key, claims={"exp": past}))
 
@@ -472,7 +472,7 @@ class TestFederatedRequestObject:
         """§12.1.1.1 : le profil n'ajoute rien à un request object conforme."""
         key, jwks = _jar_key()
         resolver = _jar_resolver(_federated_client(jwks))
-        future = int(datetime.now(timezone.utc).timestamp()) + 300
+        future = int(datetime.now(UTC).timestamp()) + 300
 
         resolved = run(
             resolver,
@@ -493,7 +493,7 @@ class TestFederatedRequestObject:
         """
         key, jwks = _jar_key()
         resolver = _jar_resolver(_federated_client(jwks))
-        future = int(datetime.now(timezone.utc).timestamp()) + 300
+        future = int(datetime.now(UTC).timestamp()) + 300
 
         resolved = run(
             resolver,
@@ -532,7 +532,7 @@ class TestFederatedRequestObject:
         """
         key, jwks = _jar_key()
         resolver = _jar_resolver(_federated_client(jwks))
-        future = int(datetime.now(timezone.utc).timestamp()) + 300
+        future = int(datetime.now(UTC).timestamp()) + 300
 
         resolved = run(
             resolver,
@@ -552,7 +552,7 @@ class TestFederatedRequestObject:
         """
         key, jwks = _jar_key()
         resolver = _jar_resolver(_federated_client(jwks))
-        future = int(datetime.now(timezone.utc).timestamp()) + 300
+        future = int(datetime.now(UTC).timestamp()) + 300
         document = _signed_jar(key, claims={"jti": "jti-replay", "exp": future})
 
         first = run(resolver, **_base_params(), request=document)
@@ -572,7 +572,7 @@ class TestFederatedRequestObject:
         """
         key, jwks = _jar_key()
         resolver = _jar_resolver(_federated_client(jwks))
-        future = int(datetime.now(timezone.utc).timestamp()) + 300
+        future = int(datetime.now(UTC).timestamp()) + 300
         document = _signed_jar(key, claims={"jti": "jti-login", "exp": future})
 
         before = run(resolver, **_base_params(), request=document)
@@ -589,7 +589,7 @@ class TestFederatedRequestObject:
         """
         key, jwks = _jar_key()
         resolver = _jar_resolver(_federated_client(jwks))
-        future = int(datetime.now(timezone.utc).timestamp()) + 300
+        future = int(datetime.now(UTC).timestamp()) + 300
         document = _signed_jar(key, claims={"jti": "jti-same-sid", "exp": future})
 
         first = run(resolver, session_scope="sid-1", **_base_params(), request=document)
@@ -878,7 +878,7 @@ class TestEncryptedRequestObject:
 
 def _future() -> int:
     """Horodatage ``exp`` de demain (profil fédéré : ``exp`` exigé, §12.1.1.1)."""
-    return int(datetime.now(timezone.utc).timestamp()) + 3600
+    return int(datetime.now(UTC).timestamp()) + 3600
 
 
 # --------------------------------------------------------------------------- #

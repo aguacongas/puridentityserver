@@ -8,7 +8,7 @@ import hashlib
 import threading
 from collections.abc import Awaitable
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from secrets import token_urlsafe
@@ -114,7 +114,7 @@ def run(awaitable: Awaitable[_T]) -> _T:
 
 
 def _future_expiry() -> datetime:
-    return datetime.now(timezone.utc) + timedelta(minutes=10)
+    return datetime.now(UTC) + timedelta(minutes=10)
 
 
 def _seeded_users() -> InMemoryUserRepository:
@@ -236,7 +236,7 @@ def _request_object(
     omit_jti: bool = False,
 ) -> str:
     """Signe un request object CIBA (iss/aud/iat/nbf/exp/jti + hints)."""
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     payload: dict[str, object] = {
         "iss": issuer,
         "aud": audience,
@@ -279,7 +279,7 @@ def _store_request(
         client_notification_endpoint=notification_endpoint,
         user_code=user_code,
         interval=interval,
-        expires_at=datetime.now(timezone.utc) + timedelta(seconds=expires_in),
+        expires_at=datetime.now(UTC) + timedelta(seconds=expires_in),
     )
     run(requests.save(stored))
     return stored
@@ -719,7 +719,7 @@ class TestSignedRequestObject:
 
     def test_rejects_symmetric_request_when_alg_not_registered(self) -> None:
         uc, *_ = _make_usecase(_CIBA_CLIENT, request_objects=_jar_verifier())
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         token = str(
             pyjwt.encode(
                 {
@@ -773,7 +773,7 @@ class TestSignedRequestObject:
     def test_rejects_expired_request_object(self) -> None:
         key, jwks = _jar_key("PS256")
         uc, *_ = _make_usecase(_signed_client(jwks), request_objects=_jar_verifier())
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         token = _request_object(
             key,
             algorithm="PS256",
@@ -826,7 +826,7 @@ class TestSignedRequestObject:
     def test_http_accepts_request_and_assertion_without_client_id(self) -> None:
         """Corps type FAPI-CIBA-ID1 : ``request`` + assertion, sans ``client_id`` (§7.1, §7.2)."""
         key, jwks = _jar_key("PS256")
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         assertion = str(
             pyjwt.encode(
                 {

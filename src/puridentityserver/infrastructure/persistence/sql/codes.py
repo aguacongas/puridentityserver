@@ -7,7 +7,7 @@ codes (load balancing) et de survivre aux redémarrages.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
@@ -143,10 +143,10 @@ def _from_row(row: AuthorizationCodeRow) -> AuthorizationCode:
     """Reconstruit un AuthorizationCode domaine depuis une ligne persistée."""
     expires_at = row.expires_at
     if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
+        expires_at = expires_at.replace(tzinfo=UTC)
     access_expires = row.access_token_expires_at
     if access_expires is not None and access_expires.tzinfo is None:
-        access_expires = access_expires.replace(tzinfo=timezone.utc)
+        access_expires = access_expires.replace(tzinfo=UTC)
     return AuthorizationCode(
         code=row.code,
         client_id=row.client_id,

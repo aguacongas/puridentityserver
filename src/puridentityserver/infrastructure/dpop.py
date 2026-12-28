@@ -15,7 +15,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -108,7 +108,7 @@ class PyJWTDpopProofValidator:
         if signature_error is not None:
             return signature_error
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         digest = jti_hash(payload.jti)
         replay = DPoPReplay(
             jti_hash=digest,
@@ -207,7 +207,7 @@ def _check_payload(
     if not _htu_matches(_strip_query_fragment(htu_claim), htu):
         return _reject("Claim 'htu' ne correspond pas à l'endpoint appelé")
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     error = _check_timestamps(claims, now)
     if error is not None:
         return error
@@ -229,7 +229,7 @@ def _check_timestamps(claims: Mapping[str, Any], now: datetime) -> DpopValidatio
     iat = claims.get("iat")
     if not isinstance(iat, (int, float)) or isinstance(iat, bool):
         return _reject("Claim 'iat' absente ou non numérique")
-    iat_moment = datetime.fromtimestamp(iat, tz=timezone.utc)
+    iat_moment = datetime.fromtimestamp(iat, tz=UTC)
     if iat_moment > now + timedelta(seconds=DPOP_IAT_SKEW_SECONDS):
         return _reject("Claim 'iat' située dans le futur")
     if iat_moment < now - timedelta(seconds=DPOP_IAT_SKEW_SECONDS):
@@ -245,18 +245,14 @@ def _check_optional_times(claims: Mapping[str, Any], now: datetime) -> DpopValid
             return _reject("Claim 'exp' non numérique")
         if exp > (now + timedelta(seconds=DPOP_MAX_LIFETIME_SECONDS)).timestamp():
             return _reject("Claim 'exp' démesurée (probablement en millisecondes)")
-        if datetime.fromtimestamp(exp, tz=timezone.utc) < now - timedelta(
-            seconds=DPOP_IAT_SKEW_SECONDS
-        ):
+        if datetime.fromtimestamp(exp, tz=UTC) < now - timedelta(seconds=DPOP_IAT_SKEW_SECONDS):
             return _reject("Preuve DPoP expirée (claim 'exp')")
 
     nbf = claims.get("nbf")
     if nbf is not None:
         if not isinstance(nbf, (int, float)) or isinstance(nbf, bool):
             return _reject("Claim 'nbf' non numérique")
-        if datetime.fromtimestamp(nbf, tz=timezone.utc) > now + timedelta(
-            seconds=DPOP_IAT_SKEW_SECONDS
-        ):
+        if datetime.fromtimestamp(nbf, tz=UTC) > now + timedelta(seconds=DPOP_IAT_SKEW_SECONDS):
             return _reject("Claim 'nbf' située dans le futur")
     return None
 

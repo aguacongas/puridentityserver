@@ -4,7 +4,7 @@ import asyncio
 import base64
 import hashlib
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TypeVar
 from urllib.parse import parse_qs, quote, urlparse
@@ -110,11 +110,11 @@ def run(awaitable: Awaitable[_T]) -> _T:
 
 
 def _future_expiry() -> datetime:
-    return datetime.now(timezone.utc) + timedelta(minutes=5)
+    return datetime.now(UTC) + timedelta(minutes=5)
 
 
 def _past_expiry() -> datetime:
-    return datetime.now(timezone.utc) - timedelta(minutes=1)
+    return datetime.now(UTC) - timedelta(minutes=1)
 
 
 def _make_usecase(
@@ -140,7 +140,7 @@ def _self_signed_cert(common_name: str) -> tuple[str, bytes, str]:
     """Génère un certificat auto-signé (PEM, DER, sujet RFC 4514) valide 48 h."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -852,7 +852,7 @@ class TestParClientAssertion:
         iss: str = "par-jwt",
     ) -> str:
         """Assertion ``private_key_jwt`` fraîche (``iss = sub = client_id``)."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         payload: dict[str, object] = {
             "iss": iss,
             "sub": sub if sub is not None else iss,

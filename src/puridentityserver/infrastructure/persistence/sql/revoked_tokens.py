@@ -7,7 +7,7 @@ empreintes SHA-256 des jetons y sont stockées (jamais les jetons en clair).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, DateTime, String, delete, select
@@ -26,7 +26,7 @@ from .base import (
 
 def _utcnow() -> datetime:
     """Horodatage UTC courant pour la colonne ``revoked_at``."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class RevokedTokenRow(PersistenceBase):
@@ -106,7 +106,7 @@ class SQLRevokedTokenRepository:
 
     async def is_subject_revoked(self, subject: str) -> bool:
         """Indique si le sujet figure au denylist (hors entrée expirée)."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         async with self._session_factory() as session:
             row = (
                 await session.execute(
@@ -120,7 +120,7 @@ class SQLRevokedTokenRepository:
 
     async def purge_expired(self) -> int:
         """Supprime les entrées expirées (jetons et sujets) ; retourne le total."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         async with self._session_factory() as session:
             token_result = await session.execute(
                 delete(RevokedTokenRow).where(RevokedTokenRow.expires_at <= now)

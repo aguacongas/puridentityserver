@@ -14,7 +14,7 @@ persistés avec l'offre.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from puridentityserver.domain.authorization import PRE_AUTHORIZED_CODE_GRANT_TYPE
 
@@ -45,8 +45,8 @@ class CredentialOffer:
     pre_authorized_code: str
     client_id: str = ""
     tx_code_required: bool = False
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-    expires_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    expires_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def is_expired(self, now: datetime) -> bool:
         """Indique si l'offre est expirée à l'instant ``now``."""

@@ -19,7 +19,7 @@ import hashlib
 import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -120,7 +120,7 @@ def generate_verifier_pki(
     Returns:
         La paire CA / leaf prête à signer les request objects.
     """
-    generated_at = now or datetime.now(timezone.utc)
+    generated_at = now or datetime.now(UTC)
     ca_key = ec.generate_private_key(ec.SECP256R1())
     ca_certificate = _ca_certificate(ca_key, generated_at)
     leaf_key = ec.generate_private_key(ec.SECP256R1())

@@ -49,7 +49,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 from urllib.parse import urlsplit
 
@@ -425,7 +425,7 @@ class TokenUseCase:
             await self._revoke_issued_tokens(auth_code)
             return self._error("invalid_grant", "Code d'autorisation invalide ou déjà consommé")
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if auth_code.expires_at < now:
             return self._error("invalid_grant", "Code d'autorisation expiré")
 
@@ -668,7 +668,7 @@ class TokenUseCase:
         if bound_error is not None:
             return bound_error
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         binding = await self._evaluate_dpop(client, request, bound_jkt=stored.dpop_jkt)
         if isinstance(binding, TokenError):
             return binding
@@ -728,7 +728,7 @@ class TokenUseCase:
             return self._error("invalid_grant", "Refresh token invalide ou d'un autre client")
         if stored.is_consumed:
             return self._error("invalid_grant", "Refresh token déjà utilisé (rotation)")
-        if stored.expires_at < datetime.now(timezone.utc):
+        if stored.expires_at < datetime.now(UTC):
             return self._error("invalid_grant", "Refresh token expiré")
         if (
             stored.subject
@@ -776,7 +776,7 @@ class TokenUseCase:
         if isinstance(resources, TokenError):
             return resources
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         access_token, token_ttl = await self._issue_access_token(
             client,
             subject=client.client_id,
@@ -812,7 +812,7 @@ class TokenUseCase:
         if isinstance(resources, TokenError):
             return resources
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         access_token, token_ttl = await self._issue_access_token(
             client,
             subject=subject,
@@ -899,7 +899,7 @@ class TokenUseCase:
         if isinstance(resources, TokenError):
             return resources
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if stored.status == DeviceAuthorizationStatus.APPROVED:
             return await self._device_approved_flow(
                 client,
@@ -923,7 +923,7 @@ class TokenUseCase:
         stored = await self._device_codes.find_by_device_code_hash(token_hash(request.device_code))
         if stored is None or stored.client_id != request.client_id:
             return self._error("invalid_grant", "Device code invalide ou d'un autre client")
-        if stored.expires_at < datetime.now(timezone.utc):
+        if stored.expires_at < datetime.now(UTC):
             await self._device_codes.delete(stored.device_code_hash)
             return self._error("expired_token", "Device code expiré")
         if stored.status == DeviceAuthorizationStatus.DENIED:
@@ -1033,7 +1033,7 @@ class TokenUseCase:
         if isinstance(resources, TokenError):
             return resources
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if stored.status == BackchannelAuthenticationStatus.APPROVED:
             return await self._ciba_approved_flow(
                 client,
@@ -1062,7 +1062,7 @@ class TokenUseCase:
         )
         if stored is None or stored.client_id != request.client_id:
             return self._error("invalid_grant", "auth_req_id invalide ou d'un autre client")
-        if stored.expires_at < datetime.now(timezone.utc):
+        if stored.expires_at < datetime.now(UTC):
             await self._backchannel_auth.delete(stored.auth_req_id_hash)
             return self._error("expired_token", "auth_req_id expiré")
         if stored.delivery_mode == "push":
@@ -1155,7 +1155,7 @@ class TokenUseCase:
             return self._error(  # pragma: no cover  # branche rare non couverte
                 "invalid_client", "Client inconnu"
             )
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         binding = DpopBinding(jkt="", bound=False)
         resources = stored.resource_uris if stored.resource_uris else ()
         return await self._ciba_approved_flow(client, stored, now, binding, resources)
@@ -1170,7 +1170,7 @@ class TokenUseCase:
         if token_response is None:
             issued = await self.issue_ciba_push_tokens(stored)
             token_response = issued if isinstance(issued, TokenResponse) else None
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         claims: dict[str, object] = {
             "auth_req_id": auth_req_id,
             "exp": int((now + timedelta(minutes=5)).timestamp()),
@@ -1738,7 +1738,7 @@ class TokenUseCase:
 
     async def _pre_authorized_code(self, request: TokenRequest) -> TokenResponse | TokenError:
         """Echange un code pre-autorise contre un access token (OID4VCI)."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         auth_code = await self._resolve_pre_authorized_code(request.pre_authorized_code, now)
         if isinstance(auth_code, TokenError):
             return auth_code

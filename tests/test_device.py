@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TypeVar
 
@@ -90,7 +90,7 @@ def run(awaitable: Awaitable[_T]) -> _T:
 
 
 def _future_expiry() -> datetime:
-    return datetime.now(timezone.utc) + timedelta(minutes=10)
+    return datetime.now(UTC) + timedelta(minutes=10)
 
 
 def _make_usecase(
@@ -245,7 +245,7 @@ class TestDeviceAuthorizationUseCaseUnit:
             user_code=normalize_user_code(res.user_code),
             client_id=_CLIENT_ID,
             scopes=frozenset({Scope.OPENID}),
-            expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+            expires_at=datetime.now(UTC) - timedelta(minutes=1),
         )
         run(repos.save(expired))
         decision = run(uc.approve(res.user_code, "sub"))
@@ -314,7 +314,7 @@ class TestDeviceTokenGrant:
                     user_code=normalize_user_code(res.user_code),
                     client_id=_CLIENT_ID,
                     scopes=frozenset({Scope.OPENID}),
-                    expires_at=datetime.now(timezone.utc) - timedelta(seconds=10),
+                    expires_at=datetime.now(UTC) - timedelta(seconds=10),
                 )
             )
         )

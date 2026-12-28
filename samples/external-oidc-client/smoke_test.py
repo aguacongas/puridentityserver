@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 import zlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -202,7 +202,7 @@ def _start_mini_idp() -> tuple[FastAPI, uvicorn.Server, threading.Thread]:
 
 def _saml_time(moment: datetime) -> str:
     """Instant SAML UTC au format `%Y-%m-%dT%H:%M:%SZ`."""
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _build_mini_saml_idp(issuer: str) -> FastAPI:
@@ -210,7 +210,7 @@ def _build_mini_saml_idp(issuer: str) -> FastAPI:
     app = FastAPI()
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mini-saml-idp")])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -239,7 +239,7 @@ def _build_mini_saml_idp(issuer: str) -> FastAPI:
         audience = issuer_el.text if issuer_el is not None else ""
         acs_url = authn.get("AssertionConsumerServiceURL") or ""
         request_id = authn.get("ID") or ""
-        issued = datetime.now(timezone.utc)
+        issued = datetime.now(UTC)
         assertion_xml = (
             f'<saml:Assertion xmlns:saml="{ns_saml}" ID="_{secrets.token_hex(8)}" '
             f'Version="2.0" IssueInstant="{_saml_time(issued)}">'

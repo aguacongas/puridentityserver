@@ -6,7 +6,7 @@ import base64
 import json
 import time
 import zlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt as pyjwt
@@ -104,7 +104,7 @@ def _make_certificate(
     """
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer_common_name)])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     builder = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -858,7 +858,7 @@ def test_x5c_path_rejects_incoherent_issuer_and_expired_certificate() -> None:
         issuer_common_name="T",
         signer_key=root_key,
         ca=False,
-        valid_until=datetime.now(timezone.utc) - timedelta(minutes=1),
+        valid_until=datetime.now(UTC) - timedelta(minutes=1),
     )
     with pytest.raises(PresentationRejectedError, match="hors validite"):
         _verify_x5c_path([expired], root)

@@ -25,7 +25,7 @@ import threading
 import time
 import zlib
 from collections.abc import Awaitable, Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TypeVar
 from urllib.parse import unquote_plus, urlsplit
@@ -110,7 +110,7 @@ def _make_key_cert() -> tuple[bytes, str]:
     """Couple clé/certificat auto-signé du mini-IdP SAML de test."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mini-saml-idp")])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -132,7 +132,7 @@ def _make_key_cert() -> tuple[bytes, str]:
 
 def _saml_time(moment: datetime) -> str:
     """Instant SAML UTC au format `%Y-%m-%dT%H:%M:%SZ`."""
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _build_response(
@@ -150,7 +150,7 @@ def _build_response(
     tamper: bool = False,
 ) -> bytes:
     """Réponse SAML du mini-IdP : assertion (signée enveloppée) dans un Response."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     not_before = now - timedelta(hours=2 if expired else 0, minutes=1)
     not_on_or_after = now - timedelta(minutes=1) if expired else now + timedelta(minutes=5)
     email = str(claims.get("email", ""))

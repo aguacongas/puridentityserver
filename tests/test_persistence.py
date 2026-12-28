@@ -4,7 +4,7 @@ import asyncio
 import sqlite3
 from collections.abc import Awaitable
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TypeVar
@@ -176,7 +176,7 @@ def test_sql_repo_normalises_old_naive_datetime(tmp_path: Path) -> None:
 
     stored = run(repo.find_all())[0]
 
-    assert stored.created_at.tzinfo == timezone.utc
+    assert stored.created_at.tzinfo == UTC
     _close(repo)
 
 
@@ -231,7 +231,7 @@ def test_sql_repo_rotation_persisted(tmp_path: Path) -> None:
     manager = DefaultKeyManager(repo)
 
     async def _set_old_key() -> str:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         key = await manager.generate_key_pair(_KEY_SIZE, JWTAlgorithm.RS256)
         old = replace(key, created_at=now - timedelta(days=100))
         await repo.update(old)
@@ -252,7 +252,7 @@ def test_sql_repo_rotation_persisted(tmp_path: Path) -> None:
 
 
 def test_sql_key_pair_row_preserves_aware_datetime() -> None:
-    aware = datetime.now(timezone.utc)
+    aware = datetime.now(UTC)
     row = KeyPairRow(
         kid="key-1",
         algorithm="RS256",
@@ -265,7 +265,7 @@ def test_sql_key_pair_row_preserves_aware_datetime() -> None:
     key_pair = _from_row(row)
 
     assert key_pair.created_at.tzinfo is not None
-    assert key_pair.created_at.tzinfo == timezone.utc
+    assert key_pair.created_at.tzinfo == UTC
 
 
 def _credential_key(kid: str, *, slot: str | None) -> KeyPair:
@@ -312,7 +312,7 @@ def test_sql_dpop_repo_save_if_absent_refuses_duplicate(tmp_path: Path) -> None:
     repo = run(_make_dpop_repo(tmp_path))
     replay = DPoPReplay(
         jti_hash="a" * 64,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
 
     assert run(repo.save_if_absent(replay)) is True
@@ -330,7 +330,7 @@ def test_sql_dpop_repo_concurrent_save_accepts_once(tmp_path: Path) -> None:
     repo = run(_make_dpop_repo(tmp_path))
     replay = DPoPReplay(
         jti_hash="b" * 64,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
 
     async def _both() -> list[bool]:

@@ -8,7 +8,7 @@ import hashlib
 import itertools
 import time
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar, TypeVar
 from urllib.parse import parse_qs, urlparse
 
@@ -181,7 +181,7 @@ def _s256_challenge(verifier: str) -> str:
 
 def _future_expiry() -> datetime:
     """Expiration dans le futur (évite l'expiration immédiate du défaut)."""
-    return datetime.now(timezone.utc) + timedelta(minutes=5)
+    return datetime.now(UTC) + timedelta(minutes=5)
 
 
 class TestJwkThumbprint:
@@ -338,7 +338,7 @@ class TestDpopReplayStore:
         replays = InMemoryDpopReplayRepository()
         replay = DPoPReplay(
             jti_hash="d" * 64,
-            expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+            expires_at=datetime.now(UTC) + timedelta(minutes=5),
         )
 
         assert run(replays.save_if_absent(replay)) is True

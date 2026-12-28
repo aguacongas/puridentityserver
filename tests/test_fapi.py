@@ -13,7 +13,7 @@ import base64
 import hashlib
 import json
 from collections.abc import Awaitable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TypeVar
 from urllib.parse import parse_qs, urlparse
 
@@ -146,7 +146,7 @@ def _resolver(repository: InMemoryClientRepository) -> RequestObjectResolver:
 
 def _now() -> int:
     """Timestamp Unix courant."""
-    return int(datetime.now(timezone.utc).timestamp())
+    return int(datetime.now(UTC).timestamp())
 
 
 def _jar_claims(**overrides: object) -> dict[str, object]:

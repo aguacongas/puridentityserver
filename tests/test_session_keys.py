@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
@@ -160,7 +160,7 @@ async def test_session_rotation_rotates_to_newest_and_forgets_expired() -> None:
 
     old = _aged(
         await manager.generate_key_pair(2048, JWTAlgorithm.RS256),
-        created_at=datetime.now(timezone.utc) - timedelta(days=rotation + grace + 1),
+        created_at=datetime.now(UTC) - timedelta(days=rotation + grace + 1),
     )
     await manager._repository.update(old)  # type: ignore[attr-defined]
     stale_token = await _sign(old.kid, manager)
@@ -185,7 +185,7 @@ async def test_session_grace_period_still_validates_old_kid() -> None:
 
     old = _aged(
         await manager.generate_key_pair(2048, JWTAlgorithm.RS256),
-        created_at=datetime.now(timezone.utc) - timedelta(days=rotation + 1),
+        created_at=datetime.now(UTC) - timedelta(days=rotation + 1),
     )
     await manager._repository.update(old)  # type: ignore[attr-defined]
     stale_token = await _sign(old.kid, manager)
@@ -204,7 +204,7 @@ async def test_session_grace_period_still_validates_old_kid() -> None:
     await manager._repository.update(  # type: ignore[attr-defined]
         _aged(
             beyond_grace,
-            created_at=datetime.now(timezone.utc) - timedelta(days=rotation + grace + 1),
+            created_at=datetime.now(UTC) - timedelta(days=rotation + grace + 1),
         )
     )
     await strategy.write_token(_FakeUser())  # déclenche mark_expired → suppression

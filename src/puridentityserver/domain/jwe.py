@@ -10,10 +10,10 @@ l'infrastructure (``cryptography``).
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 
-class JWEKeyManagementAlgorithm(str, Enum):
+class JWEKeyManagementAlgorithm(StrEnum):
     """Algorithmes de gestion de la clé de chiffrement (JWA RFC 7518 §4).
 
     ``RSA-OAEP`` / ``RSA-OAEP-256`` chiffrent la CEK avec la clé publique
@@ -31,7 +31,7 @@ class JWEKeyManagementAlgorithm(str, Enum):
     DIRECT = "dir"
 
 
-class JWEEncryptionMethod(str, Enum):
+class JWEEncryptionMethod(StrEnum):
     """Méthodes de chiffrement de contenu supportées (JWA RFC 7518 §5).
 
     ``A*CBC-HS*`` (RFC 7518 §5.2) et ``A*GCM`` (RFC 7518 §5.3) sont les

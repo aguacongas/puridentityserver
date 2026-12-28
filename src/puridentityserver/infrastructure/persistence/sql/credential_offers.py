@@ -8,7 +8,7 @@ redémarrage.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import JSON, Boolean, DateTime, String
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
@@ -98,10 +98,10 @@ def _from_row(row: CredentialOfferRow) -> CredentialOffer:
     """Reconstruit une offre domaine depuis une ligne persistée."""
     created_at = row.created_at
     if created_at.tzinfo is None:
-        created_at = created_at.replace(tzinfo=timezone.utc)
+        created_at = created_at.replace(tzinfo=UTC)
     expires_at = row.expires_at
     if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
+        expires_at = expires_at.replace(tzinfo=UTC)
     return CredentialOffer(
         offer_id=row.offer_id,
         credential_configuration_ids=tuple(row.credential_configuration_ids or ()),

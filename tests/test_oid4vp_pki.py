@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from cryptography import x509
@@ -66,7 +66,7 @@ def test_leaf_certificate_is_issued_by_ca() -> None:
 
 def test_ca_is_self_signed_and_long_lived() -> None:
     """La CA est auto-signee sur duree de vie de harness."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     pki = generate_verifier_pki(now=now)
     ca_public = pki.ca_certificate.public_key()
     ca_public.verify(  # type: ignore[attr-defined]

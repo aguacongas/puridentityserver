@@ -3,7 +3,7 @@
 import asyncio
 import hashlib
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TypeVar
 
@@ -158,7 +158,7 @@ class TestRevocationUseCase:
 
     def test_expired_token_is_not_blacklisted(self) -> None:
         uc, tm, blacklist = _make_usecase()
-        expired = datetime.now(timezone.utc) - timedelta(minutes=5)
+        expired = datetime.now(UTC) - timedelta(minutes=5)
         token = _access_token(tm, expires_at=int(expired.timestamp()))
 
         result = _execute(uc, token)
@@ -205,8 +205,8 @@ class TestRevocationUseCase:
 
     def test_purge_expired_cleans_denylist(self) -> None:
         uc, tm, blacklist = _make_usecase()
-        past = datetime.now(timezone.utc) - timedelta(hours=1)
-        future = datetime.now(timezone.utc) + timedelta(hours=1)
+        past = datetime.now(UTC) - timedelta(hours=1)
+        future = datetime.now(UTC) + timedelta(hours=1)
         run(blacklist.save(RevokedToken(token_hash=_EXPIRED_HASH, expires_at=past)))
         run(blacklist.save(RevokedToken(token_hash=_KEPT_HASH, expires_at=future)))
         token = _access_token(tm)
@@ -319,8 +319,8 @@ class TestRevokedTokenRepositories:
 
     def test_memory_round_trip_and_purge(self) -> None:
         repo = InMemoryRevokedTokenRepository()
-        past = datetime.now(timezone.utc) - timedelta(hours=1)
-        future = datetime.now(timezone.utc) + timedelta(hours=1)
+        past = datetime.now(UTC) - timedelta(hours=1)
+        future = datetime.now(UTC) + timedelta(hours=1)
 
         run(repo.save(RevokedToken(token_hash=_KEPT_HASH, expires_at=future)))
         run(repo.save(RevokedToken(token_hash=_EXPIRED_HASH, expires_at=past)))
@@ -334,8 +334,8 @@ class TestRevokedTokenRepositories:
     def test_sql_round_trip_and_purge(self, tmp_path: Path) -> None:
         repo = SQLRevokedTokenRepository(f"sqlite+aiosqlite:///{tmp_path / 'revoked.db'}")
         run(repo.initialise())
-        past = datetime.now(timezone.utc) - timedelta(hours=1)
-        future = datetime.now(timezone.utc) + timedelta(hours=1)
+        past = datetime.now(UTC) - timedelta(hours=1)
+        future = datetime.now(UTC) + timedelta(hours=1)
 
         run(repo.save(RevokedToken(token_hash=_KEPT_HASH, expires_at=future)))
         run(repo.save(RevokedToken(token_hash=_EXPIRED_HASH, expires_at=past)))
