@@ -8,7 +8,7 @@ celle de l'algorithme demandé, publiée au JWKS sous son ``kid`` (§4).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import cast
 from uuid import uuid4
 
@@ -52,7 +52,7 @@ class PyJarmEnvelopeSigner:
         private_key = cast(
             AllowedPrivateKeys, load_pem_private_key(key_pair.private_key_pem.encode("ascii"), None)
         )
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         claims: dict[str, object] = {
             "iss": self._issuer,
             "aud": audience,

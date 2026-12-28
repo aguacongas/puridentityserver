@@ -16,7 +16,7 @@ import io
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -322,7 +322,7 @@ def _invalid(description: str) -> LanguageError:
 
 def _now_iso() -> str:
     """Horodatage UTC courant au format ISO 8601."""
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _header_language_error(catalog: Catalog, code: str) -> str | None:

@@ -25,7 +25,7 @@ Contrôles appliqués (draft-ietf-oauth-attestation-based-client-auth) :
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt as pyjwt
 
@@ -233,7 +233,7 @@ class PyJWTClientAttestationVerifier:
             return "claim jti absente ou vide du PoP (§5.2)"
         digest = jti_hash(f"{_JTI_NAMESPACE}{jti}")
         # L'entrée est purgée au-delà de la fenêtre d'iat encore acceptée.
-        expires_at = datetime.now(timezone.utc) + timedelta(
+        expires_at = datetime.now(UTC) + timedelta(
             seconds=_ATTESTATION_POP_IAT_SKEW_SECONDS + _LEEWAY_SECONDS
         )
         replay = DPoPReplay(jti_hash=digest, expires_at=expires_at)
@@ -269,7 +269,7 @@ def _iat_rejected(claims: dict[str, object]) -> str | None:
     iat = claims.get("iat")
     if not isinstance(iat, (int, float)) or isinstance(iat, bool):
         return "claim iat absente ou invalide du PoP (§5.2)"
-    now = datetime.now(timezone.utc).timestamp()
+    now = datetime.now(UTC).timestamp()
     if iat < now - _ATTESTATION_POP_IAT_SKEW_SECONDS:
         return "claim iat du PoP trop ancienne (§9-9)"
     return None

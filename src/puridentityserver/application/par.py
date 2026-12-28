@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from puridentityserver.application.authorize import (
     AuthorizeError,
@@ -406,7 +406,7 @@ class PushedAuthorizationUseCase:
 
         reference = secrets.token_urlsafe(32)
         request_uri = f"{PUSHED_REQUEST_URI_PREFIX}{reference}"
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expires_at = now + timedelta(seconds=self._config.ttl_seconds)
 
         pushed = PushedAuthorization(
@@ -479,7 +479,7 @@ class PushedAuthorizationUseCase:
                 status_code=400,
             )
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if pushed.expires_at <= now:
             await self._pushed.delete(request_uri)
             return _invalid_pushed_error(

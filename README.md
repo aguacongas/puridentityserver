@@ -19,7 +19,7 @@ les politiques de sécurité** — le glue entre la spec et la lib crypto.
 
 ## Stack
 
-- **Python 3.10+** (référencé : 3.14)
+- **Python 3.11+** (référencé : 3.14)
 - **FastAPI + Uvicorn** — serveur HTTP / API
 - **PyJWT** — JWT (RFC 7519) / JWS (RFC 7515) / JWA (RFC 7518) / JWK (RFC 7517)
 - **cryptography** — primitives de bas niveau
@@ -52,6 +52,7 @@ les politiques de sécurité** — le glue entre la spec et la lib crypto.
 - CORS — origines autorisées **déduites des URIs des clients actifs** (`redirect_uris` + `web_origins`, OAuth 2.0 for Browser-Based Apps), pour les SPA publics en Authorization Code + PKCE
 - **Ressources protégées** (ApiResources) — registre des audiences API et de leurs scopes : l'`aud` d'un access token porte le nom des resources dont des scopes ont été accordés, tout scope non enregistré est refusé (`invalid_scope`)
 - **Resource Indicators** ([RFC 8707 Resource Indicators]) — le paramètre `resource` de `/authorize`, `/par`, `/bc-authorize` et `/token` désigne l'URI cible du jeton : valeur enregistrée en `indicator` d'une ApiResource (sinon `invalid_target`), liée au code / refresh token / ticket CIBA (sous-ensemble exigé au `/token`), et l'`aud` du jeton porte l'URI (chaîne) ou la liste des URI ciblées ; resource server intégré `GET /protected-resource` (flag `protected_resource_enabled`)
+- **Serveur MCP d'administration** (Model Context Protocol) — package `puridentitymcp` : 37 outils miroir des routes d'administration, transports stdio et HTTP streamable (bearer de transport dédié du jeton admin), client HTTP de l'API admin avec le jeton Bearer claim admin - voir [docs/mcp.md](docs/mcp.md) - échantillon [samples/mcp-admin-client](samples/mcp-admin-client/README.md)
 
 ## Endpoints prévus
 
@@ -87,6 +88,7 @@ les politiques de sécurité** — le glue entre la spec et la lib crypto.
 - [Fédération (OpenID Federation 1.1)](docs/federation.md) — entity statement de l'OP, chaîne de confiance, clés dédiées ; **désactivé par défaut** (`federation_enabled`)
 - [Shared Signals Framework (SSF / CAEP / RISC)](docs/ssf.md) - transmitter d'événements, streams, transport RFC 8935/8936, receiver de SET poussés (`POST /sse/events` → révocation locale des sujets), échantillons [samples/ssf-transmitter-client](samples/ssf-transmitter-client/README.md) et [samples/ssf-receiver-client](samples/ssf-receiver-client/README.md) ; **désactivé par défaut** (`ssf_enabled`)
 - [API d'autorisation (AuthZEN 1.0)](docs/authzen.md) - PDP `POST /access/v1/evaluation`, métadonnées `/.well-known/authzen-configuration`, politique en règles ordonnées (`[[settings.authzen_rules]]`), authentification du PEP en `Basic` ; **désactivée par défaut** (`authzen_enabled`) - échantillon [samples/authzen-pep](samples/authzen-pep/README.md)
+- [Serveur MCP d'administration](docs/mcp.md) - 37 outils miroir des routes d'administration, transports stdio et HTTP streamable, jeton admin statique et bearer de transport dédié - échantillon [samples/mcp-admin-client](samples/mcp-admin-client/README.md)
 - [Authentification forte (MFA)](docs/configuration.md#authentification-forte--mfa-issue-286) - enrollment TOTP (RFC 6238) + codes de secours à usage unique sur la page `/mfa`, secret chiffré au repos, anti force brute ; **désactivée par défaut** (`mfa_enabled`) - échantillon [samples/mfa-client](samples/mfa-client/README.md)
 - Marque blanche et robots.txt - réglages `branding_*` / `robots_*` dans [Configuration](docs/configuration.md#marque-blanche-et-robotstxt-issue-368)
 
@@ -105,6 +107,8 @@ src/puridentityserver/
     repositories/  abstractions de persistance (ports)
   infrastructure/  PyJWT, storage concret (memory + SQL/SQLAlchemy, factory)
   server.py        composition root — montage FastAPI + injection de dépendances
+src/puridentitymcp/  serveur MCP d'administration (issue #387) : 37 tools miroir des
+                     routes admin, client HTTP vers l'API avec le jeton claim admin
 tests/             pytest unit + intégration (TestClient httpx)
 ```
 

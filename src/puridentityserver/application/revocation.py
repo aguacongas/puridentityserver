@@ -13,7 +13,7 @@ n'est jamais traité comme une erreur : la réponse reste 200 sans corps
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from puridentityserver.application.client_auth import authenticate_confidential_client
 from puridentityserver.application.ssf import SsfTransmitterUseCase
@@ -116,7 +116,7 @@ class RevocationUseCase:
             return RevocationSuccess(purged=purged)
 
         expires_at = self._expiry(claims)
-        if expires_at is None or expires_at <= datetime.now(timezone.utc):
+        if expires_at is None or expires_at <= datetime.now(UTC):
             return RevocationSuccess(purged=purged)
 
         await self._blacklist.save(
@@ -160,4 +160,4 @@ class RevocationUseCase:
         exp = claims.get("exp")
         if not isinstance(exp, (int, float)):
             return None
-        return datetime.fromtimestamp(int(exp), tz=timezone.utc)
+        return datetime.fromtimestamp(int(exp), tz=UTC)

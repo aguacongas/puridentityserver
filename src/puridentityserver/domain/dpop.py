@@ -12,7 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 #: Type MIME JWT d'une preuve DPoP (RFC 9449 §4.2, en-tête ``typ``).
 DPOP_PROOF_TYPE = "dpop+jwt"
@@ -60,7 +60,7 @@ class DPoPReplay:
 
     jti_hash: str
     expires_at: datetime
-    seen_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    seen_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 def jti_hash(jti: str) -> str:

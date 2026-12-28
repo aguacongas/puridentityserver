@@ -17,7 +17,7 @@ import base64
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import cast
 from urllib.parse import urlencode, urlsplit
 
@@ -142,7 +142,7 @@ class ExternalSamlFlow:
         _check_response_root(root, metadata, in_response_to)
         assertion = _find_assertion(root)
         _verify_signatures(root, assertion, metadata.certificate_pem)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         _check_conditions(assertion, audience, now)
         _check_subject_confirmation(assertion, acs_url, in_response_to, now)
         return _extract_claims(assertion, metadata.entity_id)
@@ -173,7 +173,7 @@ def _authn_request_xml(
         nsmap=nsmap,
         ID=request_id,
         Version="2.0",
-        IssueInstant=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        IssueInstant=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         Destination=metadata.sso_url,
         AssertionConsumerServiceURL=acs_url,
         ProtocolBinding=BINDING_POST,
@@ -316,11 +316,7 @@ def _parse_saml_time(value: str | None) -> datetime | None:
         parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
-    return (
-        parsed.replace(tzinfo=timezone.utc)
-        if parsed.tzinfo is None
-        else parsed.astimezone(timezone.utc)
-    )
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
 def _check_conditions(assertion: etree._Element, audience: str, now: datetime) -> None:

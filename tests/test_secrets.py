@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 
 import pytest
@@ -120,7 +120,7 @@ def test_rotate_if_stale_generates_when_old() -> None:
     manager, repository = _ring()
     _new_seal_pair(manager)
     key = run(manager.get_active_keys())[0]
-    old = replace(key, created_at=datetime.now(timezone.utc) - timedelta(days=400))
+    old = replace(key, created_at=datetime.now(UTC) - timedelta(days=400))
     run(repository.save(old))
     cipher = _cipher(manager)
     assert run(cipher.rotate_if_stale(rotation_days=90)) is True

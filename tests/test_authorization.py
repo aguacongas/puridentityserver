@@ -3,7 +3,7 @@
 import asyncio
 import hashlib
 from collections.abc import Awaitable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TypeVar
 from urllib.parse import parse_qs, unquote, urlparse
@@ -711,7 +711,7 @@ def _authorize_code_ttl(client: Client, server_ttl: int = 600) -> float:
     assert isinstance(result, AuthorizeRedirect)
     code = run(codes.find_by_code(result.code))
     assert code is not None
-    return (code.expires_at - datetime.now(timezone.utc)).total_seconds()
+    return (code.expires_at - datetime.now(UTC)).total_seconds()
 
 
 def test_code_lifetime_uses_client_setting() -> None:

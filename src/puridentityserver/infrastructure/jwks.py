@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Protocol, cast
 
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -168,7 +168,7 @@ class DefaultKeyManager:
 
         Retourne le nombre de clés supprimées.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         rotation_deadline = now - timedelta(days=rotation_days)
         grace_deadline = now - timedelta(days=rotation_days + grace_period_days)
         removed = 0
@@ -270,7 +270,7 @@ async def rotate_if_stale(
         await key_manager.generate_key_pair(key_size, algorithm)
         return True
     newest = max(keys, key=lambda key: key.created_at)
-    deadline = datetime.now(timezone.utc) - timedelta(days=rotation_days)
+    deadline = datetime.now(UTC) - timedelta(days=rotation_days)
     if newest.created_at <= deadline:
         await key_manager.generate_key_pair(key_size, algorithm, replace_kid=newest.kid)
         return True

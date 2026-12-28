@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 from collections.abc import Awaitable
+from datetime import UTC
 from typing import TypeVar, cast
 from urllib.parse import parse_qs, urlparse
 
@@ -115,7 +116,7 @@ class TestValidateAccessToken:
         assert claims["scope"] == "openid"
 
     def test_rejects_expired_token(self) -> None:
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         tm = _make_token_manager()
         token = run(
@@ -124,7 +125,7 @@ class TestValidateAccessToken:
                 issuer=_ISSUER,
                 subject="alice",
                 audience="web-app",
-                expires_at=int((datetime.now(timezone.utc) - timedelta(minutes=5)).timestamp()),
+                expires_at=int((datetime.now(UTC) - timedelta(minutes=5)).timestamp()),
                 issued_at=1000000000,
                 scopes=frozenset({Scope.OPENID}),
             )
@@ -339,12 +340,12 @@ class TestUserInfoUseCase:
         assert result.error == "invalid_token"
 
     def test_returns_invalid_token_for_revoked_token(self) -> None:
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         tm = _make_token_manager()
         token = _access_token(tm)
         blacklist = InMemoryRevokedTokenRepository()
-        expires = datetime.now(timezone.utc) + timedelta(minutes=10)
+        expires = datetime.now(UTC) + timedelta(minutes=10)
         run(blacklist.save(RevokedToken(token_hash=token_hash(token), expires_at=expires)))
 
         result = self._result(tm, token, blacklist=blacklist)

@@ -8,7 +8,7 @@ lecture.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from sqlalchemy import JSON, CursorResult, DateTime, String, delete, select, text
@@ -122,7 +122,7 @@ def _from_row(row: ConsentRow) -> Consent:
     """Reconstruit un Consent domaine depuis une ligne persistée."""
     granted_at = row.granted_at
     if granted_at.tzinfo is None:
-        granted_at = granted_at.replace(tzinfo=timezone.utc)
+        granted_at = granted_at.replace(tzinfo=UTC)
     details = row.authorization_details if row.authorization_details is not None else []
     return Consent(
         subject=row.subject,

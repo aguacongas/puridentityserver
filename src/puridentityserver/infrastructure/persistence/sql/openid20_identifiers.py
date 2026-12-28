@@ -7,7 +7,7 @@ la même association entre un compte OpenID Connect et son identifiant OpenID
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, String, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
@@ -25,7 +25,7 @@ from .base import (
 
 def _utcnow() -> datetime:
     """Horodatage UTC courant pour la colonne ``created_at``."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class OpenID20IdentifierRow(PersistenceBase):

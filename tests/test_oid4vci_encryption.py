@@ -17,7 +17,7 @@ import time
 import zlib
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt as pyjwt
 import pytest
@@ -688,7 +688,7 @@ async def _seed_stale_credential_key(store: InMemoryKeyPairRepository) -> KeyPai
     """Insère une clé ``KeyUse.CREDENTIAL`` plus vieille que ``jwks_rotation_days``."""
     manager = DefaultKeyManager(store, use=KeyUse.CREDENTIAL)
     key = await manager.generate_key_pair(CREDENTIAL_KEY_SIZE, JWTAlgorithm.ES256)
-    stale = datetime.now(timezone.utc) - timedelta(days=91)  # > jwks_rotation_days (90)
+    stale = datetime.now(UTC) - timedelta(days=91)  # > jwks_rotation_days (90)
     await store.update(replace(key, created_at=stale))
     return key
 

@@ -8,7 +8,7 @@ le jeton avec le ``kid`` correspondant (JWS compact, RFC 7519).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import cast
 from uuid import uuid4
 
@@ -184,7 +184,7 @@ class PyJWTTokenManager:
         (§5.3.2), une collision de nom ne peut les écraser. ``_sign``
         emploie la clé active de l'algorithme avec son ``kid`` (JWKS).
         """
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         payload: dict[str, object] = {"iss": issuer, "aud": audience, "iat": now}
         for name, value in claims.items():
             payload.setdefault(name, value)

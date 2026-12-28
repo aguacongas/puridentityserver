@@ -225,7 +225,7 @@ def _publish_captures(captures_dir: Path, site: Path) -> frozenset[str]:
 
 def _render(modules: list[_Module], site: Path, captures: frozenset[str]) -> None:
     """Écrit la page index consolidée du rapport."""
-    generated = _dt.datetime.now(tz=_dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    generated = _dt.datetime.now(tz=_dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
     body = "".join(_section(module, captures) for module in sorted(modules, key=_sort_key))
     body = body or "<p>Aucun résultat exporté : lancer un run du workflow.</p>"
     html_content = f"""<!doctype html>

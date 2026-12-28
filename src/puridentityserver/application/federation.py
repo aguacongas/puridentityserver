@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from puridentityserver.application.discovery import DiscoveryUseCase
@@ -126,8 +126,7 @@ class FederationUseCase:
             "iat": _now_timestamp(),
             "exp": int(
                 (
-                    datetime.now(timezone.utc)
-                    + timedelta(seconds=self.config.statement_ttl_seconds)
+                    datetime.now(UTC) + timedelta(seconds=self.config.statement_ttl_seconds)
                 ).timestamp()
             ),
             "jwks": await self.key_provider.public_jwks(),
@@ -535,7 +534,7 @@ def _chain_expiration(chain: TrustChain) -> int:
 
 def _now_timestamp() -> int:
     """Horodatage courant en secondes depuis l'époque (RFC 7519)."""
-    return int(datetime.now(timezone.utc).timestamp())
+    return int(datetime.now(UTC).timestamp())
 
 
 def _is_federated_subordinate(client: Client) -> bool:

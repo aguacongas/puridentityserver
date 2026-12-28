@@ -21,7 +21,7 @@ import base64
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
 import cbor2
@@ -178,11 +178,9 @@ class MdocIssuerPKI:
         Returns:
             Le ``IssuerSigned`` encodé en CBOR (à transmettre en base64url).
         """
-        signed_at = (now or datetime.now(timezone.utc)).replace(microsecond=0)
+        signed_at = (now or datetime.now(UTC)).replace(microsecond=0)
         # ``not_valid_before`` est naïf (UTC), convention de ``cryptography``.
-        not_before = self.signer_certificate.not_valid_before.replace(
-            tzinfo=timezone.utc, microsecond=0
-        )
+        not_before = self.signer_certificate.not_valid_before.replace(tzinfo=UTC, microsecond=0)
         if signed_at < not_before:
             signed_at = not_before
         digest_algorithm = hashes.SHA256()
@@ -214,7 +212,7 @@ def generate_mdoc_iaca(contact: str, now: datetime | None = None) -> MdocIaca:
     Returns:
         La clé et le certificat auto-signé de l'IACA.
     """
-    generated_at = now or datetime.now(timezone.utc)
+    generated_at = now or datetime.now(UTC)
     private_key = ec.generate_private_key(ec.SECP256R1())
     return MdocIaca(
         private_key=private_key,
@@ -238,7 +236,7 @@ def generate_mdoc_pki(
     Returns:
         La paire IACA / document signer prête à signer des MSO.
     """
-    generated_at = now or datetime.now(timezone.utc)
+    generated_at = now or datetime.now(UTC)
     effective_iaca = iaca if iaca is not None else generate_mdoc_iaca(issuer, generated_at)
     issuer_key = effective_iaca.private_key
     issuer_certificate = effective_iaca.certificate
@@ -278,7 +276,7 @@ def generate_mdoc_crl(pki: MdocIssuerPKI, crl_counter: int | None = None) -> byt
     from cryptography.hazmat.primitives.serialization import Encoding as SerializationEncoding
 
     # thisUpdate : UTC, encodage UTCTime ou GeneralizedTime selon la date (<2050 ou ≥2050)
-    now_utc = datetime.now(timezone.utc).replace(microsecond=0)
+    now_utc = datetime.now(UTC).replace(microsecond=0)
     this_update = now_utc.replace(minute=0, second=0)  # arrondi à l'heure (RFC 9901)
 
     # nextUpdate : ≤ 90j après thisUpdate (exigence de la suite 5.3.4)
@@ -605,7 +603,7 @@ def _rfc3339_instant(value: datetime) -> cbor2.CBORTag:
     Les parseurs mdoc exigent un tag 0 (date/time string) et refusent les
     fractions de seconde dans ``validityInfo`` (ISO 18013-5 §9.1.2.1).
     """
-    whole = value.astimezone(timezone.utc).replace(microsecond=0)
+    whole = value.astimezone(UTC).replace(microsecond=0)
     return cbor2.CBORTag(0, whole.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 

@@ -7,7 +7,7 @@ tests unitaires et le développement local uniquement.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from puridentityserver.domain.revocation import RevokedSubject, RevokedToken
 
@@ -42,14 +42,14 @@ class InMemoryRevokedTokenRepository:
 
     async def is_subject_revoked(self, subject: str) -> bool:
         """Indique si le sujet figure au denylist des sujets (hors entrée expirée)."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         async with self._lock:
             revoked = self._revoked_subjects.get(subject)
             return revoked is not None and revoked.expires_at > now
 
     async def purge_expired(self) -> int:
         """Supprime les entrées expirées (jetons et sujets) ; retourne le total."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         async with self._lock:
             expired = [h for h, revoked in self._revoked.items() if revoked.expires_at <= now]
             for hash_value in expired:

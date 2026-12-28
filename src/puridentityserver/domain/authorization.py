@@ -11,8 +11,8 @@ import base64
 import hashlib
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import ClassVar
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -83,7 +83,7 @@ URN_LOA1 = "urn:openid:eap:loa1"
 URN_LOA2 = "urn:openid:eap:loa2"
 
 
-class ResponseMode(str, Enum):
+class ResponseMode(StrEnum):
     """Mode de réponse de l'endpoint d'autorisation (OIDC Core 1.0 §3.1.2.1).
 
     ``form_post`` (Form Post Response Mode 1.0 §2) soumet les paramètres
@@ -100,14 +100,14 @@ class ResponseMode(str, Enum):
     JWT = "jwt"
 
 
-class ClientType(str, Enum):
+class ClientType(StrEnum):
     """Type de client OAuth 2.0 (RFC 6749 §2.1)."""
 
     CONFIDENTIAL = "confidential"
     PUBLIC = "public"
 
 
-class SubjectType(str, Enum):
+class SubjectType(StrEnum):
     """Type de subject identifier émis pour un client (OIDC Core 1.0 §8.1).
 
     ``public`` : ``sub`` = identifiant utilisateur local, corrélable entre
@@ -124,7 +124,7 @@ class SubjectType(str, Enum):
     EPHEMERAL = "ephemeral"
 
 
-class TokenEndpointAuthMethod(str, Enum):
+class TokenEndpointAuthMethod(StrEnum):
     """Méthode d'authentification du client au token endpoint.
 
     Les valeurs suivent les RFC 6749 §2.3, 7523 §2.2 et 8705 : ``none``
@@ -333,7 +333,7 @@ class Client:
     client_type: ClientType = ClientType.PUBLIC
     client_secret_hash: str = ""
     registration_access_token_hash: str = ""
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     is_active: bool = True
     session_lifetime_seconds: int | None = None
     access_token_lifetime_seconds: int | None = None
@@ -536,7 +536,7 @@ class AuthorizationCode:
     acr: str = ""
     claims: str = ""
     openid2_realm: str = ""
-    expires_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     is_consumed: bool = False
     access_token_hash: str = ""
     access_token_expires_at: datetime | None = None
@@ -590,7 +590,7 @@ class RefreshToken:
     subject: str = ""
     subject_material: str = ""
     scopes: frozenset[Scope] = frozenset()
-    expires_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     is_consumed: bool = False
     dpop_jkt: str = ""
     resource_uris: tuple[str, ...] = ()
@@ -598,7 +598,7 @@ class RefreshToken:
     instance_key: str = ""
 
 
-class DeviceAuthorizationStatus(str, Enum):
+class DeviceAuthorizationStatus(StrEnum):
     """États d'une session du Device Authorization Grant (RFC 8628 §3).
 
     ``PENDING`` : le client a obtenu ses codes, l'utilisateur n'a pas
@@ -649,12 +649,12 @@ class DeviceAuthorization:
     scopes: frozenset[Scope] = frozenset()
     subject: str = ""
     status: DeviceAuthorizationStatus = DeviceAuthorizationStatus.PENDING
-    expires_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     interval: int = 5
     last_polled_at: datetime | None = None
 
 
-class BackchannelAuthenticationStatus(str, Enum):
+class BackchannelAuthenticationStatus(StrEnum):
     """États d'une demande d'authentification backchannel (OIDC CIBA 1.0 §7-§10).
 
     ``PENDING`` : demande acceptée par ``/bc-authorize``, l'utilisateur n'a
@@ -731,7 +731,7 @@ class BackchannelAuthenticationRequest:
     user_code: str = ""
     interval: int = 5
     last_polled_at: datetime | None = None
-    expires_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     resource_uris: tuple[str, ...] = ()
 
 
@@ -756,7 +756,7 @@ class PushedAuthorization:
     request_uri: str
     client_id: str = ""
     params: dict[str, str] = field(default_factory=dict)
-    expires_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     is_consumed: bool = False
 
 
@@ -775,7 +775,7 @@ class Consent:
     subject: str
     client_id: str
     scopes: frozenset[Scope] = frozenset()
-    granted_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    granted_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     authorization_details: frozenset[str] = frozenset()
 
     def covers(

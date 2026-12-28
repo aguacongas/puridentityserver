@@ -13,7 +13,7 @@ SQLAlchemy ou PyJWT.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 #: Scope OpenID Connect demandant l'identifiant OpenID 2.0 (spec §2).
 OPENID20_SCOPE = "openid2"
@@ -38,4 +38,4 @@ class OpenID20Identifier:
     subject: str
     identifier: str
     realm: str = ""
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))

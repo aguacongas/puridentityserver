@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt as pyjwt
 from cryptography import x509
@@ -48,7 +48,7 @@ def _proof(
     private_key = signing_key or rsa.generate_private_key(public_exponent=65537, key_size=2048)
     jwk = RSAAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
     jwk["alg"] = "RS256"
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     return pyjwt.encode(
         {"aud": audience, "iat": now, "nonce": nonce},
         private_key,  # type: ignore[arg-type]
@@ -96,7 +96,7 @@ async def _ready_usecase(
 ) -> tuple[OID4VCIIssuerUseCase, str]:
     """Prépare un émetteur avec une clé active et un access token valide."""
     token_manager = _token_manager()
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     await token_manager._key_manager.ensure_active_key(2048, JWTAlgorithm.RS256)  # type: ignore[attr-defined]
     token = await token_manager.create_access_token(
         algorithm=JWTAlgorithm.RS256,
@@ -295,7 +295,7 @@ def test_issuer_rejects_revoked_access_token() -> None:
         await revoked.save(
             RevokedToken(
                 token_hash=token_hash(token),
-                expires_at=datetime.now(timezone.utc) + timedelta(seconds=600),
+                expires_at=datetime.now(UTC) + timedelta(seconds=600),
             )
         )
         nonce = (await usecase.issue_nonce())["c_nonce"]
@@ -554,7 +554,7 @@ def test_key_attestation_valid_signature_accepted() -> None:
     att_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     att_jwk = RSAAlgorithm.to_jwk(att_key.public_key(), as_dict=True)
     att_jwk["alg"] = "RS256"
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     attestation = pyjwt.encode(
         {"iat": now, "exp": now + 300, "attested_keys": {"keys": [bind_jwk]}},
         att_key,
@@ -600,7 +600,7 @@ def test_key_attestation_invalid_signature_rejected() -> None:
     att_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     att_jwk = RSAAlgorithm.to_jwk(att_key.public_key(), as_dict=True)
     att_jwk["alg"] = "RS256"
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     attestation = pyjwt.encode(
         {"iat": now, "exp": now + 300},
         att_key,
@@ -665,12 +665,12 @@ def test_key_attestation_x509_valid_accepted() -> None:
         .issuer_name(subject)
         .public_key(ec_key.public_key())
         .serial_number(_x509.random_serial_number())
-        .not_valid_before(datetime.now(timezone.utc))
-        .not_valid_after(datetime.now(timezone.utc) + __import__("datetime").timedelta(hours=1))
+        .not_valid_before(datetime.now(UTC))
+        .not_valid_after(datetime.now(UTC) + __import__("datetime").timedelta(hours=1))
         .sign(ec_key, hashes.SHA256())
     )
     x5c = base64.b64encode(cert.public_bytes(serialization.Encoding.DER)).decode()
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     attestation = pyjwt.encode(
         {"iat": now, "exp": now + 300},
         ec_key,

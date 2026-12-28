@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 import jwt as pyjwt
@@ -191,7 +191,7 @@ class SsfReceiverUseCase:
         ``jti`` : l'appelant doit alors s'abstenir d'agir (issue #350).
         """
         digest = _replay_digest(claims)
-        expires_at = datetime.now(timezone.utc) + timedelta(seconds=_REPLAY_WINDOW_SECONDS)
+        expires_at = datetime.now(UTC) + timedelta(seconds=_REPLAY_WINDOW_SECONDS)
         replay = DPoPReplay(jti_hash=digest, expires_at=expires_at)
         if not await self._replays.save_if_absent(replay):
             return False
@@ -222,9 +222,7 @@ class SsfReceiverUseCase:
         nos propres streams (une révocation reçue ne déclenche pas de
         boucle locale).
         """
-        expires_at = datetime.now(timezone.utc) + timedelta(
-            seconds=self._config.access_token_ttl_seconds
-        )
+        expires_at = datetime.now(UTC) + timedelta(seconds=self._config.access_token_ttl_seconds)
         await self._revoked_tokens.save_subject(
             RevokedSubject(subject=subject, expires_at=expires_at)
         )

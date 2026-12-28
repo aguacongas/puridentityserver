@@ -7,7 +7,7 @@ bâtie sur SQLAlchemy 2.0, compatible SQLite, PostgreSQL et MySQL.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import JSON, DateTime, Integer, String, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
@@ -138,10 +138,10 @@ def _from_row(row: DeviceAuthorizationRow) -> DeviceAuthorization:
     """Reconstruit une session domaine depuis une ligne persistée."""
     expires_at = row.expires_at
     if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
+        expires_at = expires_at.replace(tzinfo=UTC)
     last_polled_at = row.last_polled_at
     if last_polled_at is not None and last_polled_at.tzinfo is None:
-        last_polled_at = last_polled_at.replace(tzinfo=timezone.utc)
+        last_polled_at = last_polled_at.replace(tzinfo=UTC)
     return DeviceAuthorization(
         device_code_hash=row.device_code_hash,
         user_code=row.user_code,

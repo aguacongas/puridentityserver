@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import cbor2
 import jwt as pyjwt
@@ -58,7 +58,7 @@ def _ec_proof(nonce: str, *, audience: str = ISSUER) -> str:
     private_key = ec.generate_private_key(ec.SECP256R1())
     jwk = ECAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
     jwk["alg"] = "ES256"
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     return pyjwt.encode(
         {"aud": audience, "iat": now, "nonce": nonce},
         private_key,  # type: ignore[arg-type]
@@ -71,7 +71,7 @@ async def _ready_usecase() -> tuple[object, str]:
     """Prépare un émetteur avec une clé active et un access token valide."""
     token_manager = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
     await token_manager._key_manager.ensure_active_key(2048, JWTAlgorithm.RS256)  # type: ignore[attr-defined]
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     token = await token_manager.create_access_token(
         algorithm=JWTAlgorithm.RS256,
         issuer=ISSUER,
@@ -259,7 +259,7 @@ def test_mdoc_rejects_rsa_binding_key() -> None:
         private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         jwk = RSAAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
         jwk["alg"] = "RS256"
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         rsa_proof = pyjwt.encode(
             {"aud": ISSUER, "iat": now, "nonce": nonce},
             private_key,  # type: ignore[arg-type]
@@ -315,7 +315,7 @@ def test_repository_backed_usecase_material_is_stable() -> None:
 
         token_manager = PyJWTTokenManager(DefaultKeyManager(InMemoryKeyPairRepository()))
         await token_manager._key_manager.ensure_active_key(2048, JWTAlgorithm.RS256)
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         token = await token_manager.create_access_token(
             algorithm=JWTAlgorithm.RS256,
             issuer=ISSUER,

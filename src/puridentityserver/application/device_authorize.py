@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 
 from puridentityserver.application.client_auth import (
@@ -131,7 +131,7 @@ class DeviceAuthorizationUseCase:
 
         device_code = token_urlsafe()
         user_code = self._generate_user_code()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         ttl = resolve_lifetime_seconds(
             client.device_code_lifetime_seconds, self._config.ttl_seconds
         )
@@ -180,7 +180,7 @@ class DeviceAuthorizationUseCase:
         stored = await self._device_codes.find_by_user_code(code)
         if stored is None:
             return DeviceDecision(False, "Code inconnu : vérifiez la saisie.")
-        if stored.expires_at < datetime.now(timezone.utc):
+        if stored.expires_at < datetime.now(UTC):
             await self._device_codes.delete(stored.device_code_hash)
             return DeviceDecision(False, "Ce code a expiré : relancez la demande sur l'appareil.")
         if stored.status == DeviceAuthorizationStatus.APPROVED:

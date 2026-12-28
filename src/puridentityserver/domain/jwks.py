@@ -7,12 +7,12 @@ le domaine ne contient ici que des entités pures, sans aucune dépendance.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from uuid import uuid4
 
 
-class KeyType(str, Enum):
+class KeyType(StrEnum):
     """Famille de clé cryptographique publiée dans un JWK (RFC 7518 §6)."""
 
     RSA = "RSA"
@@ -20,7 +20,7 @@ class KeyType(str, Enum):
     OCT = "oct"
 
 
-class KeyUse(str, Enum):
+class KeyUse(StrEnum):
     """Usage de la paire de clés (RFC 7517 §4.2).
 
     ``sig``    : signature des tokens OIDC (id_token / access_token),
@@ -69,7 +69,7 @@ class KeyUse(str, Enum):
     CREDENTIAL = "credential"
 
 
-class JWTAlgorithm(str, Enum):
+class JWTAlgorithm(StrEnum):
     """Algorithmes de signature supportés (JWA RFC 7518).
 
     Les familles asymétriques (RS*/PS*/ES*) reposent sur des paires de
@@ -228,7 +228,7 @@ class KeyPair:
     kid: str = field(default_factory=lambda: f"{uuid4().hex[:12]}")
     private_key_pem: str = ""
     public_key_pem: str = ""
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     is_active: bool = True
     # Slot de famille : la ligne portant ``(use, slot)`` est la cle *courante*
     # de sa famille, toutes les autres sont en drain (``NULL``). L'unicite de

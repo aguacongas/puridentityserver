@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import jwt as pyjwt
 
@@ -170,7 +170,7 @@ class PyJWTSignedRequestObjectVerifier:
             return _refus("claims exp/nbf invalides (entiers attendus)")
         if exp - nbf > MAX_REQUEST_OBJECT_LIFETIME_SECONDS:
             return _refus("durée de vie (exp - nbf) supérieure à 60 minutes (FAPI-CIBA-ID1 §5.2.2)")
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         if exp > now + MAX_REQUEST_OBJECT_LIFETIME_SECONDS:
             return _refus("claim exp plus de 60 minutes dans le futur (FAPI1-ADV-5.2.2-13)")
         if nbf < now - MAX_REQUEST_OBJECT_LIFETIME_SECONDS:
@@ -192,7 +192,7 @@ class PyJWTSignedRequestObjectVerifier:
         if not isinstance(jti, str) or not jti:
             return _refus("claim jti absent ou vide")
         digest = jti_hash(f"{namespace}{jti}")
-        exp = datetime.fromtimestamp(_timestamp(claims, "exp"), tz=timezone.utc)
+        exp = datetime.fromtimestamp(_timestamp(claims, "exp"), tz=UTC)
         replay = DPoPReplay(jti_hash=digest, expires_at=exp)
         if not await self._replays.save_if_absent(replay):
             return _refus("claim jti déjà présenté (anti-replay)")

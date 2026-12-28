@@ -5,7 +5,7 @@ import base64
 import time
 from collections.abc import Awaitable
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TypeVar
 
@@ -467,7 +467,7 @@ def _is_valid_base64url(value: str) -> bool:
 
 def _plant_keys(manager: DefaultKeyManager, algorithm: JWTAlgorithm, *ages_days: int) -> None:
     """Remplit le magasin avec des clés datées artificiellement (en jours)."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for age in ages_days:
         run(
             manager._repository.save(
@@ -483,7 +483,7 @@ def _plant_key(manager: DefaultKeyManager, algorithm: JWTAlgorithm, age: timedel
     """Remplit le magasin avec une clé datée artificiellement (précision seconde)."""
     aged = replace(
         run(manager.generate_key_pair(_KEY_SIZE, algorithm)),
-        created_at=datetime.now(timezone.utc) - age,
+        created_at=datetime.now(UTC) - age,
     )
     run(manager._repository.save(aged))
     return aged
@@ -581,7 +581,7 @@ class TestSigningKeyRotation:
             manager,
         )
         token_manager = PyJWTTokenManager(manager)
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         token = run(
             token_manager.create_id_token(
                 algorithm=JWTAlgorithm.RS256,
