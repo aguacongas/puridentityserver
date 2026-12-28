@@ -24,7 +24,8 @@ class StaticBearerVerifier:
         """
         self._expected_token = expected_token
 
-    async def verify_token(self, token: str) -> AccessToken | None:
+    # S7503 : async imposé par le Protocol TokenVerifier du SDK (le serveur await le vérificateur).
+    async def verify_token(self, token: str) -> AccessToken | None:  # NOSONAR(S7503)
         """Vérifie le bearer présenté sur l'endpoint MCP.
 
         Args:

@@ -289,7 +289,7 @@ class _RecorderHandler(BaseHTTPRequestHandler):
         """Silencieux : les tests n'affichent pas les requêtes."""
 
 
-@pytest.fixture()
+@pytest.fixture
 def api_server() -> Iterator[str]:
     """Démarre l'enregistreur HTTP local et rend son URL de base.
 
@@ -411,10 +411,12 @@ def test_identifier_is_percent_encoded(api_server: str) -> None:
     assert _RecorderHandler.records[-1]["path"] == "/clients/a%2Fb"
 
 
-def test_api_error_status_is_returned_untouched(api_server: str) -> None:
+def test_api_error_status_is_returned_untouched(
+    api_server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Un 409 de l'API est restitué tel quel dans le résultat du tool."""
-    _RecorderHandler.response_status = 409
-    _RecorderHandler.response_body = b'{"error": "invalid_client_metadata"}'
+    monkeypatch.setattr(_RecorderHandler, "response_status", 409)
+    monkeypatch.setattr(_RecorderHandler, "response_body", b'{"error": "invalid_client_metadata"}')
     server = build_server(_settings(api_server))
     result = _call(server, "create_client", {"metadata": {"client_id": "app"}})
 
@@ -433,14 +435,16 @@ def test_missing_settings_fail_fast() -> None:
         ),
     )
     for overrides, expected in cases:
+        settings = _settings(_BASE_URL, **overrides)
         with pytest.raises(ValueError, match=expected):
-            build_server(_settings(_BASE_URL, **overrides))
+            build_server(settings)
 
 
 def test_unknown_transport_is_rejected() -> None:
     """Un transport hors liste est refusé au démarrage."""
+    settings = _settings(_BASE_URL, mcp_transport="carrier-pigeon")
     with pytest.raises(ValueError, match="Transport MCP inconnu"):
-        build_server(_settings(_BASE_URL, mcp_transport="carrier-pigeon"))
+        build_server(settings)
 
 
 def test_http_transport_wires_the_bearer_verifier() -> None:
@@ -489,9 +493,11 @@ def test_client_restitutes_error_bodies(api_server: str) -> None:
     assert response.status == 200
 
 
-def test_non_json_body_is_returned_as_text(api_server: str) -> None:
+def test_non_json_body_is_returned_as_text(
+    api_server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Une réponse dont le corps n'est pas JSON est restituée en texte brut."""
-    _RecorderHandler.response_body = b"<html>oops</html>"
+    monkeypatch.setattr(_RecorderHandler, "response_body", b"<html>oops</html>")
     server = build_server(_settings(api_server))
 
     result = _call(server, "list_clients", {})
