@@ -4,7 +4,7 @@ import asyncio
 import base64
 import hashlib
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TypeVar
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -172,7 +172,7 @@ def run(awaitable: Awaitable[_T]) -> _T:
 
 def _future_expiry() -> datetime:
     """Date d'expiration dans le futur (évite l'expiration immédiate du défaut)."""
-    return datetime.now(timezone.utc) + timedelta(minutes=10)
+    return datetime.now(UTC) + timedelta(minutes=10)
 
 
 def _s256_challenge(verifier: str) -> str:
@@ -937,7 +937,7 @@ class TestProtectedResourceEndpoint:
         usecase = ProtectedResourceUseCase(
             ProtectedResourceConfig(issuer=_ISSUER), token_manager, revoked
         )
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         token = run(
             token_manager.create_access_token(
                 algorithm=JWTAlgorithm.RS256,

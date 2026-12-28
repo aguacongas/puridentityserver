@@ -2,7 +2,7 @@
 
 ## Prérequis
 
-- **Python ≥ 3.10** (testé sur 3.13)
+- **Python ≥ 3.11** (testé sur 3.13)
 - **uv** — gestionnaire de dépendances Python : <https://docs.astral.sh/uv/getting-started/installation/>
 - **Git**
 

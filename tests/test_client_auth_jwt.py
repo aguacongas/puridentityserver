@@ -14,7 +14,7 @@ import asyncio
 import base64
 import hashlib
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 
 import jwt as pyjwt
@@ -102,7 +102,7 @@ def _seal_ring() -> tuple[AsymmetricSecretCipher, DefaultKeyManager, InMemoryKey
 
 def _future() -> datetime:
     """Date d'expiration dans le futur pour les codes d'autorisation."""
-    return datetime.now(timezone.utc) + timedelta(minutes=10)
+    return datetime.now(UTC) + timedelta(minutes=10)
 
 
 def _rsa_key() -> tuple[RSAPrivateKey, dict[str, object]]:
@@ -130,7 +130,7 @@ def _self_signed_cert() -> tuple[bytes, str]:
     """Génère un certificat auto-signé (DER + sujet RFC 4514) valide 48h."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "tls-client.example")])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -154,7 +154,7 @@ def _assertion(
     kid: str | None = None,
 ) -> str:
     """Asserte une assertion JWT (HMAC ou RSA) avec ``exp``/``iat`` valides."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "iss": iss,
         "sub": sub,
@@ -308,7 +308,7 @@ class TestClientAssertionVerifier:
             method=TokenEndpointAuthMethod.CLIENT_SECRET_JWT,
             ciphertext=run(cipher.encrypt(_SECRET)),
         )
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         token = pyjwt.encode(
             {
                 "iss": "jwt-app",
@@ -339,7 +339,7 @@ class TestClientAssertionVerifier:
             method=TokenEndpointAuthMethod.CLIENT_SECRET_JWT,
             ciphertext=run(cipher.encrypt(_SECRET)),
         )
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         token = pyjwt.encode(
             {
                 "iss": "jwt-app",
@@ -371,7 +371,7 @@ class TestClientAssertionVerifier:
             method=TokenEndpointAuthMethod.CLIENT_SECRET_JWT,
             ciphertext=run(cipher.encrypt(_SECRET)),
         )
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         token = pyjwt.encode(
             {
                 "iss": "jwt-app",

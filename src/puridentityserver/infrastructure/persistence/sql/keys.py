@@ -6,7 +6,7 @@ PostgreSQL et MySQL ; le dialecte est dérivé du DSN fourni.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, select
 from sqlalchemy.exc import IntegrityError
@@ -132,7 +132,7 @@ def _from_row(row: KeyPairRow) -> KeyPair:
     """Reconstruit une KeyPair domaine depuis une ligne persistée."""
     created_at = row.created_at
     if created_at.tzinfo is None:
-        created_at = created_at.replace(tzinfo=timezone.utc)
+        created_at = created_at.replace(tzinfo=UTC)
     return KeyPair(
         algorithm=JWTAlgorithm(row.algorithm),
         kid=row.kid,

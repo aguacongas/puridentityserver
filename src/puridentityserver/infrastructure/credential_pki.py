@@ -20,7 +20,7 @@ import base64
 import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -109,7 +109,7 @@ def generate_credential_pki(now: datetime | None = None) -> CredentialPKI:
     Returns:
         La paire racine / leaf prete a signer des credentials SD-JWT.
     """
-    generated_at = now or datetime.now(timezone.utc)
+    generated_at = now or datetime.now(UTC)
     root_key = rsa.generate_private_key(
         public_exponent=_RSA_PUBLIC_EXPONENT, key_size=_RSA_KEY_SIZE
     )

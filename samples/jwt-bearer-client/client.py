@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urljoin
 
 import httpx
@@ -67,7 +67,7 @@ def _register(register_endpoint: str) -> dict[str, object]:
 
 def _assertion(*, iss: str, sub: str, aud: str, secret: str, expires_in: int = 600) -> str:
     """Signe une assertion JWT HMAC partagée (``exp``/``iat`` valides)."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return pyjwt.encode(
         {
             "iss": iss,

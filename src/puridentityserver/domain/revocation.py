@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +24,7 @@ class RevokedToken:
 
     token_hash: str
     expires_at: datetime
-    revoked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    revoked_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,7 +40,7 @@ class RevokedSubject:
 
     subject: str
     expires_at: datetime
-    revoked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    revoked_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 def token_hash(token: str) -> str:

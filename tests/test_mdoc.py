@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import cbor2
 import pytest
@@ -65,7 +65,7 @@ def test_document_signer_certificate_obeys_iso_18013_table_b3() -> None:
     ``oid4vci-mdoc`` même sans aucun module FAILED.
     """
     issuer = "https://op.example.com"
-    generated = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    generated = datetime(2026, 1, 1, tzinfo=UTC)
     pki = generate_mdoc_pki(issuer, generated)
     ds = pki.signer_certificate
     iaca = pki.issuer_certificate
@@ -138,7 +138,7 @@ def test_iaca_certificate_obeys_iso_18013_table_b1() -> None:
     ``oid4vci-mdoc`` (ValidateMdocTrustAnchorIacaCertificateProfile).
     """
     contact = "https://op.example.com"
-    iaca = generate_mdoc_iaca(contact, datetime(2026, 1, 1, tzinfo=timezone.utc))
+    iaca = generate_mdoc_iaca(contact, datetime(2026, 1, 1, tzinfo=UTC))
     certificate = iaca.certificate
     critical = {ext.oid for ext in certificate.extensions if ext.critical}
 
@@ -196,7 +196,7 @@ def test_generate_mdoc_pki_reuses_supplied_iaca() -> None:
     Le CDP du signer reste calé sur l'émetteur courant (contact runtime),
     pas sur le contact de documentation de l'IACA persistée.
     """
-    generated = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    generated = datetime(2026, 1, 1, tzinfo=UTC)
     iaca = generate_mdoc_iaca("https://docs.example.com", generated)
     pki = generate_mdoc_pki("https://op.example.com", generated, iaca=iaca)
 
@@ -270,8 +270,8 @@ def test_issuer_common_name_falls_back_to_rfc4514_subject() -> None:
         .issuer_name(name)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(datetime.now(timezone.utc) - timedelta(minutes=1))
-        .not_valid_after(datetime.now(timezone.utc) + timedelta(days=1))
+        .not_valid_before(datetime.now(UTC) - timedelta(minutes=1))
+        .not_valid_after(datetime.now(UTC) + timedelta(days=1))
         .sign(key, hashes.SHA256())
     )
     assert _issuer_common_name(certificate) == name.rfc4514_string()

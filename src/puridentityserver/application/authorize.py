@@ -33,7 +33,7 @@ import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 
 from puridentityserver.application.authorization_details import (
@@ -803,7 +803,7 @@ class AuthorizeUseCase:
         code_ttl = resolve_lifetime_seconds(
             client.authorization_code_lifetime_seconds, self._config.code_ttl_seconds
         )
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         value = token_urlsafe(32)
         code = AuthorizationCode(
             code=value,
@@ -856,7 +856,7 @@ class AuthorizeUseCase:
         token_ttl = resolve_lifetime_seconds(
             client.access_token_lifetime_seconds, self._config.access_token_ttl_seconds
         )
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         issued_at = int(now.timestamp())
         expires_epoch = int((now + timedelta(seconds=token_ttl)).timestamp())
         subject_material = request.session_id or code

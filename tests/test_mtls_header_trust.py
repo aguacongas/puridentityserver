@@ -13,7 +13,7 @@ reste toujours accepté : c'est l'OP qui l'a vu, aucun secret n'est requis.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from ssl import SSLSocket
 
 import httpx
@@ -45,7 +45,7 @@ def _certificate(common_name: str) -> tuple[bytes, bytes]:
     """Certificat auto-signé de test : couple ``(DER, PEM)``."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(name)

@@ -14,7 +14,7 @@ import base64
 import hashlib
 import json
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 from urllib.parse import parse_qs, urlparse
 
@@ -462,7 +462,7 @@ def _saved_code(codes: InMemoryAuthorizationCodeRepository, **fields: object) ->
         subject="alice",
         scopes=frozenset({Scope.OPENID}),
         nonce="n-claims",
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
         **fields,  # type: ignore[arg-type]
     )
     run(codes.save(code))

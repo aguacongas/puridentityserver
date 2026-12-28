@@ -256,6 +256,14 @@ Le fichier contient actuellement :
   `admin` → `puridentityadmin.server:app` (CRUD seuls), `full` →
   `puridentityfull.server:app` (les deux par-dessus les mêmes stores) ; la
   façade historique `puridentityserver.server:app` dispatche sur `role`.
+- le **serveur MCP d'administration** (`mcp_transport`, `mcp_api_url`,
+  `mcp_admin_token`, `mcp_http_host`, `mcp_http_port`, `mcp_http_token`) —
+  adaptateur en langage naturel sur les routes ci-dessus (37 outils en
+  miroir), **jamais renseigné en dur** : `mcp_api_url` et `mcp_admin_token`
+  sont exigés au démarrage du MCP (fail-fast nommant la variable manquante),
+  `mcp_http_token` s'ajoute sur le transport `streamable-http`. Aucune valeur
+  par défaut n'est opérationnelle : le MCP ne démarre pas « à moitié
+  configuré ». Voir [docs/mcp.md](mcp.md).
 - l'**exposition de la documentation OpenAPI** (`docs_enabled`) : Swagger UI
   (`/docs`), ReDoc (`/redoc`) et schéma JSON (`/openapi.json`) ; `false` retire
   les trois routes **et** la génération du schéma (voir

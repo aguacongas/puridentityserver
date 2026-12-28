@@ -3,7 +3,7 @@
 import asyncio
 import hashlib
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 
 from fastapi import FastAPI
@@ -238,7 +238,7 @@ class TestIntrospectUseCase:
         km = DefaultKeyManager(InMemoryKeyPairRepository())
         tm = PyJWTTokenManager(km)
         token = _access_token(tm)
-        expires = datetime.now(timezone.utc) + timedelta(minutes=10)
+        expires = datetime.now(UTC) + timedelta(minutes=10)
         run(blacklist.save(RevokedToken(token_hash=token_hash(token), expires_at=expires)))
         clients = InMemoryClientRepository()
         run(clients.save(_CONFIDENTIAL_CLIENT))

@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 from collections.abc import Awaitable
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TypeVar
 
@@ -83,7 +83,7 @@ def run(awaitable: Awaitable[_T]) -> _T:
 
 def _future_expiry() -> datetime:
     """Date d'expiration dans le futur (évite l'expiration immédiate du défaut)."""
-    return datetime.now(timezone.utc) + timedelta(minutes=10)
+    return datetime.now(UTC) + timedelta(minutes=10)
 
 
 def _make_usecase(
@@ -131,7 +131,7 @@ class TestTokenUseCaseErrors:
             client_id="web-app",
             redirect_uri="https://app.example/callback",
             scopes=frozenset({Scope.OPENID}),
-            expires_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+            expires_at=datetime.now(UTC) - timedelta(minutes=5),
         )
         run(codes.save(expired))
 
@@ -450,7 +450,7 @@ class TestRefreshGrant:
         consumed: bool = False,
     ) -> RefreshToken:
         value = f"refresh-{client_id}"
-        expires = datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes)
+        expires = datetime.now(UTC) + timedelta(minutes=ttl_minutes)
         return RefreshToken(
             token_hash=token_hash(value),
             client_id=client_id,
@@ -1075,7 +1075,7 @@ class TestPreAuthorizedCodeGrant:
             redirect_uri="",
             subject="user-1",
             scopes=frozenset({Scope.OID4VCI}),
-            expires_at=datetime.now(timezone.utc) + timedelta(seconds=expires_in),
+            expires_at=datetime.now(UTC) + timedelta(seconds=expires_in),
             pre_authorized=True,
             tx_code_hash=tx_code_hash,
         )

@@ -6,7 +6,7 @@ PostgreSQL et MySQL (dialecte dérivé du DSN fourni).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
@@ -305,7 +305,7 @@ def _text(value: str | None) -> str:
 def _utc(value: datetime) -> datetime:
     """Horodatage naïf interprété en UTC (colonnes SQLite sans fuseau)."""
     if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
+        return value.replace(tzinfo=UTC)
     return value
 
 

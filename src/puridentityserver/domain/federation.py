@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from puridentityserver.domain.authorization import (
@@ -457,7 +457,7 @@ def _required_timestamp(claims: Mapping[str, Any], name: str) -> datetime:
     value = claims.get(name)
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise FederationError(f"claim '{name}' requis et numérique")
-    return datetime.fromtimestamp(float(value), tz=timezone.utc)
+    return datetime.fromtimestamp(float(value), tz=UTC)
 
 
 def _string_array(claims: Mapping[str, Any], name: str) -> tuple[str, ...]:

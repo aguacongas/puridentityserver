@@ -10,7 +10,7 @@ import secrets
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import jwt as pyjwt
@@ -578,7 +578,7 @@ class OID4VCIIssuerUseCase:
 
     async def _signed_metadata_payload(self) -> dict[str, Any]:
         """Construit le payload des métadonnées signées (commun aux 2 clés)."""
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         payload: dict[str, Any] = dict(self.issuer_metadata())
         encryption_jwks = await self.encryption_jwks()
         if encryption_jwks is not None:
@@ -1015,7 +1015,7 @@ class OID4VCIIssuerUseCase:
         private_key = cast(
             AllowedPrivateKeys, load_pem_private_key(key.private_key_pem.encode("ascii"), None)
         )
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         payload: dict[str, object] = {
             "iss": self._issuer,
             "iat": now,
@@ -1097,8 +1097,8 @@ class OID4VCIIssuerUseCase:
         """
         pki = self._ensure_mdoc_pki()
         elements = dict(MDL_MANDATORY_ELEMENTS)
-        now = int(datetime.now(timezone.utc).timestamp())
-        rounded_now = datetime.fromtimestamp((now // 3600) * 3600, tz=timezone.utc)
+        now = int(datetime.now(UTC).timestamp())
+        rounded_now = datetime.fromtimestamp((now // 3600) * 3600, tz=UTC)
         credentials: list[dict[str, str]] = []
         for binding_jwk in binding_jwks or []:
             try:
@@ -1131,7 +1131,7 @@ class OID4VCIIssuerUseCase:
         (RFC 9901 s4.2.6).
         """
         material = await self._sd_jwt_signing_material()
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         # Arrondi à l'heure pour éviter la corrélation inter-credential du lot
         # (RFC 9901 §10.1) ; voir ``VCIEnsureBatchTimeClaimsNotLinkable``.
         rounded_now = (now // 3600) * 3600
@@ -1343,7 +1343,7 @@ class CredentialOfferUseCase:
         if isinstance(resolved_subject, CredentialError):
             return resolved_subject
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         tx_code_value = _transaction_code() if tx_code else ""
         code = AuthorizationCode(
             code=secrets.token_urlsafe(32),
@@ -1385,7 +1385,7 @@ class CredentialOfferUseCase:
         usage unique.
         """
         offer = await self._offers.find_by_id(offer_id)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if offer is None or offer.is_expired(now):
             return self._unknown_offer()
         code = await self._codes.find_by_code(offer.pre_authorized_code)

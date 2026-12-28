@@ -8,7 +8,7 @@ au sein de la ligne du stream (RFC 8936 §2.4).
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, String, delete, select
@@ -29,7 +29,7 @@ _TABLE_NAME = "ssf_stream"
 
 def _utcnow() -> datetime:
     """Horodatage UTC courant pour la colonne ``created_at``."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class SsfStreamRow(PersistenceBase):
@@ -109,7 +109,7 @@ def _to_row(stream: SsfStream) -> SsfStreamRow:
         delivery_authorization_header=stream.delivery.authorization_header,
         events_requested_json=json.dumps(list(stream.events_requested)),
         pending_sets_json=json.dumps([_dump_set(item) for item in stream.pending_sets]),
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
 
 

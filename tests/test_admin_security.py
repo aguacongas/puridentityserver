@@ -13,7 +13,7 @@ import base64
 import hashlib
 import json
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -797,7 +797,7 @@ class TestUserRoleOnAdminRoutes:
 
 def _in_five_minutes() -> datetime:
     """Échéance courante + 5 minutes (fenêtre d'expiration des entrées denylist)."""
-    return datetime.now(timezone.utc) + timedelta(minutes=5)
+    return datetime.now(UTC) + timedelta(minutes=5)
 
 
 class _StubTokenManager:

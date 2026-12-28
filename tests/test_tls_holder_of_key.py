@@ -11,7 +11,7 @@ holder-of-key), la liaison des refresh tokens au certificat d'émission
 import asyncio
 import base64
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 
 import httpx
@@ -102,7 +102,7 @@ def _certificate(common_name: str) -> tuple[bytes, bytes]:
     """Certificat auto-signé de test : couple ``(DER, PEM)``."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -182,7 +182,7 @@ _PLAIN_CLIENT = Client(
 
 def _assertion(client_id: str = _CLIENT_ID) -> str:
     """Assertion ``private_key_jwt`` fraîche (``iss = sub = client_id``)."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "iss": client_id,
         "sub": client_id,
@@ -245,7 +245,7 @@ def _make_ciba_usecase(client: Client) -> BackchannelAuthenticationUseCase:
 
 def _future_expiry() -> datetime:
     """Date d'expiration dans le futur pour les codes d'autorisation."""
-    return datetime.now(timezone.utc) + timedelta(minutes=10)
+    return datetime.now(UTC) + timedelta(minutes=10)
 
 
 def _offline_code(client_id: str) -> AuthorizationCode:

@@ -3,7 +3,7 @@
 import asyncio
 import sqlite3
 from collections.abc import Awaitable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypeVar
 
@@ -303,7 +303,7 @@ def test_memory_code_repo_delete() -> None:
 
 
 def test_sql_client_row_preserves_aware_datetime() -> None:
-    aware = datetime.now(timezone.utc)
+    aware = datetime.now(UTC)
     row = ClientRow(
         client_id="web-app",
         redirect_uris=["https://app.example/callback"],
@@ -317,7 +317,7 @@ def test_sql_client_row_preserves_aware_datetime() -> None:
     client = _from_client_row(row)
 
     assert client.created_at.tzinfo is not None
-    assert client.created_at.tzinfo == timezone.utc
+    assert client.created_at.tzinfo == UTC
 
 
 def test_sql_client_row_preserves_grant_types() -> None:
@@ -329,7 +329,7 @@ def test_sql_client_row_preserves_grant_types() -> None:
         grant_types=["authorization_code", "refresh_token"],
         client_type="confidential",
         client_secret_hash="a" * 64,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
         is_active=True,
     )
 
@@ -339,7 +339,7 @@ def test_sql_client_row_preserves_grant_types() -> None:
 
 
 def test_sql_code_row_preserves_aware_datetime() -> None:
-    aware = datetime.now(timezone.utc)
+    aware = datetime.now(UTC)
     row = AuthorizationCodeRow(
         code="auth-code-1",
         client_id="web-app",
@@ -352,7 +352,7 @@ def test_sql_code_row_preserves_aware_datetime() -> None:
     code = _from_code_row(row)
 
     assert code.expires_at.tzinfo is not None
-    assert code.expires_at.tzinfo == timezone.utc
+    assert code.expires_at.tzinfo == UTC
 
 
 def test_sql_code_repo_consume_missing_is_noop(tmp_path: Path) -> None:

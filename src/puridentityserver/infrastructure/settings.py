@@ -761,6 +761,21 @@ class Settings(BaseSettings):
     admin_required_claim: str = "scope"
     admin_required_claim_values: Annotated[tuple[str, ...], NoDecode] = ("admin",)
 
+    # Serveur MCP d'administration (issue #387) : adaptateur en langage
+    # naturel sur l'API admin, sans capacité au-delà des routes — chaque
+    # appel tool porte `mcp_admin_token` (jeton Bearer claim admin à
+    # fournir par l'opérateur, jamais en dur) contre `mcp_api_url`.
+    # Fail-fast au démarrage si l'un des deux manque. Transport `stdio`
+    # (défaut, agent local) ou `streamable-http` : ce dernier exige en
+    # plus `mcp_http_token` (bearer exigé sur l'endpoint /mcp lui-même)
+    # et se déploie en loopback derrière un reverse proxy TLS.
+    mcp_transport: str = "stdio"
+    mcp_api_url: str = ""
+    mcp_admin_token: str = ""
+    mcp_http_host: str = "127.0.0.1"
+    mcp_http_port: int = 8765
+    mcp_http_token: str = ""
+
     # Mode d'autorisation de `POST /register` : `static` (défaut, initial
     # access tokens hachés de `registration_initial_access_tokens`), `jwt`
     # (Bearer JWT validé contre l'issuer de gestion + claim configurable

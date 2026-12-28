@@ -19,7 +19,7 @@ Contrats OIDC respectés :
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from puridentityserver.domain.authorization import Client
@@ -165,7 +165,7 @@ class LogoutUseCase:
         ]
         if not targets:
             return
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         issued_at = int(now.timestamp())
         expires_at = issued_at + self._config.logout_token_ttl_seconds
         for candidate in targets:

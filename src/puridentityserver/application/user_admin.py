@@ -13,7 +13,7 @@ rôles via le profil ``UserClaims`` — les deux sont reliés par le
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from puridentityserver.application.pagination import DEFAULT_PAGE_SIZE
 from puridentityserver.domain.account import (
@@ -340,7 +340,7 @@ class UserAdminUseCase:
         await self._revoked.save_subject(
             RevokedSubject(
                 subject=subject,
-                expires_at=datetime.now(timezone.utc) + self._revocation_window,
+                expires_at=datetime.now(UTC) + self._revocation_window,
             )
         )
         await self._refresh.delete_by_subject(subject)

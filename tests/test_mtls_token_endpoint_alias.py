@@ -13,7 +13,7 @@ import base64
 import hashlib
 import itertools
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
 import jwt as pyjwt
@@ -94,7 +94,7 @@ def _app() -> FastAPI:
 
 def _assertion(audience: str) -> str:
     """Assertion ``private_key_jwt`` fraîche (``iss = sub = client_id``)."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "iss": _JWT_CLIENT_ID,
         "sub": _JWT_CLIENT_ID,

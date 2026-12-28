@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -61,7 +61,7 @@ _DEADLINE = 60
 
 def _assertion(*, iss: str, sub: str, aud: str, secret: str, expires_in: int = 600) -> str:
     """Signe une assertion JWT HMAC partagée (``exp``/``iat`` valides)."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return pyjwt.encode(
         {
             "iss": iss,

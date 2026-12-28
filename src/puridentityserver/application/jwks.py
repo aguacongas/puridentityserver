@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from puridentityserver.domain.jwks import (
     ALL_SIGNING_ALGORITHMS,
@@ -30,9 +30,7 @@ def _age_seconds(created_at: datetime, now: datetime) -> float:
     Les magasins relationnels (SQLite) ne conservent pas le fuseau : la
     lecture peut renvoyer un horodatage naïf, que l'on interprets en UTC.
     """
-    reference = (
-        created_at if created_at.tzinfo is not None else created_at.replace(tzinfo=timezone.utc)
-    )
+    reference = created_at if created_at.tzinfo is not None else created_at.replace(tzinfo=UTC)
     return (now - reference).total_seconds()
 
 
@@ -187,7 +185,7 @@ class JWKSetUseCase:
         """
         if self._config.rotation_seconds <= 0:
             return
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         for algorithm in self._rotation_algorithms():
             active = [
                 key

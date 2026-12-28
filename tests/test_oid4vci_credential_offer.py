@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TypeVar
 
@@ -210,7 +210,7 @@ def test_offer_creation_refuses_revoked_access_token() -> None:
         revoked.save(
             RevokedToken(
                 token_hash=token_hash(token),
-                expires_at=datetime.now(timezone.utc) + timedelta(seconds=300),
+                expires_at=datetime.now(UTC) + timedelta(seconds=300),
             )
         )
     )
@@ -292,7 +292,7 @@ def test_resolve_consumed_offer_is_gone() -> None:
 
 def test_resolve_expired_offer_is_gone() -> None:
     harness = _Harness()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     offer = CredentialOffer(
         offer_id="expired",
         credential_configuration_ids=(CREDENTIAL_CONFIGURATION_ID,),
@@ -311,7 +311,7 @@ def test_resolve_expired_offer_is_gone() -> None:
 
 def test_resolve_offer_without_code_is_gone() -> None:
     harness = _Harness()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     offer = CredentialOffer(
         offer_id="orphan",
         credential_configuration_ids=(CREDENTIAL_CONFIGURATION_ID,),
@@ -355,7 +355,7 @@ def test_memory_repository_delete_is_idempotent() -> None:
 
 def test_memory_repository_round_trip() -> None:
     repo = InMemoryCredentialOfferRepository()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     offer = CredentialOffer(
         offer_id="offer-1",
         credential_configuration_ids=(CREDENTIAL_CONFIGURATION_ID,),
@@ -379,7 +379,7 @@ async def _sql_repo(tmp_path: Path) -> SQLCredentialOfferRepository:
 
 def test_sql_repository_round_trip(tmp_path: Path) -> None:
     repo = run(_sql_repo(tmp_path))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     offer = CredentialOffer(
         offer_id="offer-sql",
         credential_configuration_ids=(CREDENTIAL_CONFIGURATION_ID,),

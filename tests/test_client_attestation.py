@@ -13,7 +13,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import Awaitable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, TypeVar
 from urllib.parse import parse_qs, urlparse
 
@@ -74,7 +74,7 @@ def run(awaitable: Awaitable[_T]) -> _T:
 
 
 def _now() -> int:
-    return int(datetime.now(timezone.utc).timestamp())
+    return int(datetime.now(UTC).timestamp())
 
 
 def _new_key() -> ec.EllipticCurvePrivateKey:

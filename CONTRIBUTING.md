@@ -6,7 +6,7 @@ Ce guide énonce les règles de codage Python du projet. **L'arbitre machine est
 
 ## Prérequis
 
-- **Python ≥ 3.10** (cible de développement : 3.14)
+- **Python ≥ 3.11** (cible de développement : 3.14)
 - **uv** pour la gestion des dépendances (ou l'outil PyPA de ton choix)
 - Outils dev : `ruff`, `mypy`, `pytest`, `pytest-cov` (voir `pyproject.toml`)
 
