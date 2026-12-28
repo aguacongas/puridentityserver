@@ -197,7 +197,7 @@ Points clés (identiques au proxy local de certification) :
   la conserve telle quelle. Les pages ne sont pas exposées dans le schéma
   OpenAPI (`include_in_schema=False`). Le spider ZAP pivote sur `/` : sans page
   200, il n'explore pas la surface réelle.
-- Durcissement des réponses (issue #358, alertes ZAP #332/#334) : `server_tokens off;` (plus de version dans `Server:`), HSTS `max-age=31536000; includeSubDomains` en `always`, masquage des marqueurs de proxy amont (`X-Render-Origin-Server`, `Rndr-Id`, `Via` — divulgation de chaîne, ZAP 40025), et politique de `Cache-Control` explicite via un `map` sur `"$upstream_http_cache_control|$upstream_status|$uri"` (issue #365, ZAP 10049 ; resserrée le 27/12/2026, ZAP 10015/10049) : valeur amont conservée telle quelle quand elle existe (jamais de doublon), sinon `public, max-age=60` **uniquement** sur les chemins publics idempotents connus (`/`, `/.well-known/*`, `/static/*`, robots.txt, sitemap.xml, favicon, branding.css) et `no-store` partout ailleurs (pages dynamiques — login, authorize, formulaires — et 5xx : erreurs proxy/backend). Avant ce resserrement, tout non-5xx sans `Cache-Control` amont recevait `public, max-age=60`, y compris `/login`. Le `map` est au niveau http, le fichier est inclus via `conf.d/`. L’alerte ZAP 10104 (User Agent Fuzzer, informational) sur `/lang/*` est un faux positif assumé : la réponse est un 302 déterministe à corps vide, seul le comparateur de ZAP voit une différence.
+- Durcissement des réponses (issue #358, alertes ZAP #332/#334) : `server_tokens off;` (plus de version dans `Server:`), HSTS `max-age=31536000; includeSubDomains` en `always`, masquage des marqueurs de proxy amont (`X-Render-Origin-Server`, `Rndr-Id`, `Via` — divulgation de chaîne, ZAP 40025), et politique de `Cache-Control` explicite via un `map` sur `"$upstream_http_cache_control|$upstream_status|$uri"` (issue #365, ZAP 10049 ; resserrée le 27/12/2026, ZAP 10015/10049) : valeur amont conservée telle quelle quand elle existe (jamais de doublon), sinon `public, max-age=60` **uniquement** sur les chemins publics idempotents connus (`/`, `/.well-known/*`, `/static/*`, robots.txt, sitemap.xml, favicon, branding.css) et `no-store` partout ailleurs (pages dynamiques — login, authorize, formulaires — et 5xx : erreurs proxy/backend). Avant ce resserrement, tout non-5xx sans `Cache-Control` amont recevait `public, max-age=60`, y compris `/login`. Le `map` est au niveau http, le fichier est inclus via `conf.d/`. Les alertes ZAP restantes après ce durcissement sont des écarts acceptés formalisés dans `.zap/rules.conf` — voir la section « Alertes ZAP acceptées » ci-dessous.
  - Durcissement du **port 80** (issue #334, alerte ZAP 40025) : bloc serveur dédié `listen 80 default_server;` (idem `[::]:80`) qui prime sur le serveur par défaut du `nginx.conf` d'origine (celui de l'OS, qui servait une page versionnée `nginx/1.20.1` + banner). Il répond **405** à TRACE/TRACK, **404** à OPTIONS (mêmes statuts que le port 443, mêmes banners masqués : ZAP ne détecte alors plus deux nœuds et n'alerte plus sur la divulgation du proxy) et **301 permanent** vers HTTPS pour tout le reste (GET/POST/... ; `Location` construit sur le nom d'hôte réel via `{HOSTNAME}`/`$request_uri`, aucun open redirect). HSTS n'est posé que sur le port 443 (une HSTS sur une 301 en clair serait ignorée par les navigateurs ; le navigateur est déjà redirigé vers HTTPS en une étape). Le port 80 reste exposé (le blind-spot de l'alerte 40025 balaie aussi ce port en HTTP clair).
 
 ```bash
@@ -253,6 +253,34 @@ une **no-op** sur le canal 1.20.1 ; le numéro exact peut ne pas changer quand l
 backporte). Après redéploiement et patch, relancer le scan
 (`workflow_dispatch` sur `zap-full-scan.yml`) : les issues #332/#334 sont
 auto-gérées par l'action et se mettront à jour.
+
+## 5ter. Alertes ZAP acceptées (issue #430)
+
+Les scans ZAP (baseline dans `certification.yml` `plan=zap`, full scan dans
+`zap-full-scan.yml`) tournent sur l'OP public via le proxy DuckDNS et portent
+`fail_action: false` : un run vert n'est donc pas une absence d'alertes. Les
+alertes restantes après les durcissements #358/#427/#428 sont des **écarts
+acceptés**, formalisés dans `.zap/rules.conf` (câblé via `rules_file_name` dans
+les deux workflows, avec un checkout préalable) plutôt que masquées : toute
+nouvelle alerte non couverte par ce fichier réapparaît en WARN dans le rapport.
+Chaque règle doit être purgée dès qu'elle n'est plus consommée (un run sans
+l'alerte correspondante doit faire repasser la règle à `WARN`).
+
+| Plugin | Alerte | Portée | Justification |
+|---|---|---|---|
+| 10055 | CSP: Failure to Define Directive with No Fallback | `OUTOFSCOPE` sur `/session_state` uniquement | La page porte `frame-ancestors *` par nécessité : OIDC Session Management 1.0 §3.2 impose que `check_session_iframe` soit embarquable par tout RP (origines arbitraires). Restreindre casserait la spec ; la directive est présente, c'est le `*` que ZAP signale. |
+| 10104 | User Agent Fuzzer | `OUTOFSCOPE` sur `/lang/*` uniquement | Faux positif : `/lang/*` répond un 302 déterministe à corps vide, seul le comparateur de ZAP voit une différence. |
+| 40025 | Proxy Disclosure | `IGNORE` global | Inévitable : `Server: nginx` sans version (`server_tokens off`) et en-têtes `CF-RAY`/`Via` ajoutés par Cloudflare **après** le proxy. Les marqueurs amont Render (`Rndr-Id`, `X-Render-Origin-Server`, `Via` nginx) sont masqués par le `map` du template. |
+| 10015 | Re-examine Cache-control Directives | `IGNORE` global | Politique délibérée (#428) : `public, max-age=60` sur allowlist de chemins publics idempotents, `no-store` partout ailleurs. |
+| 10049 | Non-Storable / Storable and Cacheable Content | `IGNORE` global | Même politique : les `no-store` sont voulus sur les pages dynamiques, les contenus stockables sont exactement l'allowlist ci-dessus. |
+| 90027 | Cookie Slack Detector | `IGNORE` global | Le cookie `puridentityserver_locale` (`Path=/`, 1 an, `SameSite=Lax`) est intentionnel ; il ne modifie que la langue des pages, jamais les réponses JSON. |
+
+Ne jamais étendre une règle `OUTOFSCOPE`/`IGNORE` à une URL ou un plugin sans
+avoir inspecté les instances du rapport JSON du dernier run (artefact
+`zap-baseline` / `zap-full-scan`) : une règle globale masquerait un régressif
+réel ailleurs. Après chaque changement de règles, relancer les deux scans et
+vérifier que le chargement du fichier ne produit pas d'erreur et que les
+alertes acceptées comptent en `IGNORE`/`OUTOFSCOPE` dans le résumé.
 
 ## 5bis. Notes Oracle Linux 9 (SELinux / firewalld)
 
