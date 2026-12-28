@@ -279,8 +279,18 @@ Ne jamais étendre une règle `OUTOFSCOPE`/`IGNORE` à une URL ou un plugin sans
 avoir inspecté les instances du rapport JSON du dernier run (artefact
 `zap-baseline` / `zap-full-scan`) : une règle globale masquerait un régressif
 réel ailleurs. Après chaque changement de règles, relancer les deux scans et
-vérifier que le chargement du fichier ne produit pas d'erreur et que les
-alertes acceptées comptent en `IGNORE`/`OUTOFSCOPE` dans le résumé.
+vérifier que le chargement du fichier ne produit pas d'erreur (log du job :
+`rules_file_name: .zap/rules.conf` puis `zap-*-scan.py ... -c .zap/rules.conf`).
+
+Précision vérifiée sur les runs 52284342178 / 52284346749 (main, post #431) :
+`OUTOFSCOPE` et `IGNORE` agissent sur le **comptage console** des scripts
+packagés (`zap_get_alerts` dans `zap_common.py` : `WARN-NEW: 0`, `IGNORE: N`,
+exit code 0), mais les artefacts HTML/MD/JSON sont des rapports bruts
+`zap.core.*report()` **non filtrés** — les instances hors-périmètre
+(`10055` sur `/session_state`, `10104` sur `/lang/*`) y restent listées,
+limitées aux seules URLs visées. Le résumé console du log du job est donc la
+source de vérité pour le statut, les artefacts pour l'inspection des
+instances.
 
 ## 5bis. Notes Oracle Linux 9 (SELinux / firewalld)
 
