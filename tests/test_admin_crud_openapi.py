@@ -483,6 +483,7 @@ class TestSerializerSchemaEquality:
             is_verified=False,
             roles=("admin",),
             mfa_enabled=False,
+            claims={"name": "Alice A", "address": {"locality": "Paris"}},
         )
         consent = ConsentEntryData(
             client_id="app",

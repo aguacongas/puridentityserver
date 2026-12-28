@@ -233,7 +233,9 @@ Le fichier contient actuellement :
    `GET/PUT/DELETE /clients/{client_id}` — liste paginée `offset`/`limit`,
    issue #384 : même validation que le DCR, secret renvoyé une seule fois)
    **et les comptes utilisateurs** (`GET /users` liste paginée fusionnant
-   compte, profil (`roles`) et état MFA, `GET/PUT/DELETE /users/{subject}`,
+   compte, profil (`roles` et `claims` complet en lecture seule — dont
+   `address` quand il est renseigné, issue #423) et état MFA,
+   `GET/PUT/DELETE /users/{subject}`,
    `POST .../password` (reset par l'opérateur — le projet n'envoie **aucun
    email** : pas de lien de réinitialisation, le mot de passe est fourni
    directement et n'est jamais renvoyé), `POST .../mfa/reset`,
@@ -347,9 +349,10 @@ Les trois serveurs (protocol, admin, full) posent un middleware
 d'en-têtes de sécurité sur **toutes** les réponses, sans réglage :
 
 - `Content-Security-Policy` stricte (`default-src 'self'`,
-  `frame-ancestors 'none'`, `form-action 'self'`, `script-src 'self'`)
-  — le style inline reste toléré (`style-src … 'unsafe-inline'`,
-  gabarits de pages) ; `form-action` est **toujours** émis (sans lui,
+  `frame-ancestors 'none'`, `form-action 'self'`, `script-src 'self'`,
+  `style-src 'self'`) — ni script ni style inline (styles externalisés :
+  `base.css` versionnée et `/branding.css` dynamique ; alerte ZAP 10055
+  `style-src`, issues #332/#334) ; `form-action` est **toujours** émis (sans lui,
   la directive ne se replie pas sur `default-src` : ZAP 10055) et le
   middleware y ajoute l'origine du RP sur les **pages formulaire de
   l'OP** (`/login`, `/signup`, `/mfa`) quand la requête porte un

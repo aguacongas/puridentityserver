@@ -45,17 +45,14 @@ _PERMISSIONS_POLICY = (
 )
 
 # Politique stricte des pages de l'OP, construite par
-# :func:`strict_content_security_policy`. `script-src 'self'` sans aucun
-# inline : aucune page ne porte de script hors `form_post` et
-# `session_state`, qui émettent leur propre CSP avec nonce. Le style
-# inline reste toléré (`'unsafe-inline'`) : 16 blocs `<style>` émaillent
-# les gabarits (landing, login, consent, erreurs) — le verrou de
-# sécurité est le script, pas la feuille de style.
+# :func:`strict_content_security_policy`. Ni script ni style inline :
+# aucune page ne porte de script hors `form_post` et `session_state`
+# (CSP propre avec nonce), et les styles sont tous externalisés
+# (`static/css/base.css` versionnée et `/branding.css` dynamique,
+# même origine) — `'unsafe-inline'` n'a donc plus lieu d'être
+# (alerte ZAP 10055 `style-src`, issues #332/#334).
 _POLICY_PREFIX = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
-_POLICY_SUFFIX = (
-    "script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; font-src 'self' data:"
-)
+_POLICY_SUFFIX = "script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:"
 
 
 def strict_content_security_policy(*extra_form_actions: str) -> str:

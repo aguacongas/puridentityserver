@@ -251,7 +251,7 @@ async def _json_body(request: Request) -> dict[str, object] | UserAdminError:
 
 
 def _user_json(account: UserAccount) -> dict[str, object]:
-    """Sérialise un compte administré (jamais de secret)."""
+    """Sérialise un compte administré et son profil (jamais de secret)."""
     return {
         "subject": account.subject,
         "email": account.email,
@@ -259,6 +259,7 @@ def _user_json(account: UserAccount) -> dict[str, object]:
         "is_verified": account.is_verified,
         "roles": list(account.roles),
         "mfa_enabled": account.mfa_enabled,
+        "claims": dict(account.claims),
     }
 
 

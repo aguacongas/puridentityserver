@@ -226,12 +226,42 @@ class TestUsersRoutes:
         assert alice["roles"] == ["admin"]
         assert bob["roles"] == ["member"]
         assert carol["roles"] == []
+        assert alice["claims"]["roles"] == ["admin"]
+        assert "address" in alice["claims"]
+        assert carol["claims"] == {}
         for account in (alice, bob, carol):
             assert account["is_active"] is True
             assert account["is_verified"] is False
             assert account["mfa_enabled"] is False
             assert "password" not in account
             assert "hashed_password" not in account
+
+    def test_profile_claims_are_exposed_including_address(self) -> None:
+        """Les claims du profil (dont address, issue #423) sont exposés en lecture."""
+        address = {
+            "formatted": "1 rue de la Paix\n75002 Paris",
+            "locality": "Paris",
+            "postal_code": "75002",
+            "country": "FR",
+        }
+        seed = {"alice": {"roles": ["admin"], "name": "Alice A", "address": address}}
+        with TestClient(_app(users_seed=seed)) as client:
+            token = _token(client)
+            accounts = _accounts(client, token)
+            alice_subject = _subject_of(accounts, "alice.users-admin@example.com")
+            carol_subject = _subject_of(accounts, "carol.users-admin@example.com")
+            alice = client.get(f"/users/{alice_subject}", headers=_headers(token))
+            carol = client.get(f"/users/{carol_subject}", headers=_headers(token))
+
+        assert alice.status_code == 200, alice.text
+        claims = alice.json()["claims"]
+        # Le seed fusionne le profil fourni avec le profil de démonstration
+        # par défaut : on vérifie l'inclusion, pas l'égalité stricte.
+        for key, value in address.items():
+            assert claims["address"][key] == value
+        assert claims["name"].startswith("Alice")
+        assert claims["roles"] == ["admin"]
+        assert carol.json()["claims"] == {}
 
     def test_list_requires_admin_token(self) -> None:
         """Sans jeton portant le claim admin, la liste est refusée (401 Bearer)."""

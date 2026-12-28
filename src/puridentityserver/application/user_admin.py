@@ -12,7 +12,7 @@ rôles via le profil ``UserClaims`` — les deux sont reliés par le
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from puridentityserver.application.pagination import DEFAULT_PAGE_SIZE
@@ -43,7 +43,12 @@ _PATCH_FIELDS = frozenset({"email", "is_active", "password", "roles"})
 
 @dataclass(frozen=True, slots=True)
 class UserAccount:
-    """Compte administré retourné par les routes ``/users`` (issue #385)."""
+    """Compte administré retourné par les routes ``/users`` (issues #385, #423).
+
+    ``claims`` est le profil OIDC complet tel que stocké (``UserClaims``),
+    en lecture seule : il contient notamment ``address`` quand il est
+    renseigné, et ``roles`` (aussi projeté en champ dédié ci-dessus).
+    """
 
     subject: str
     email: str
@@ -51,6 +56,7 @@ class UserAccount:
     is_verified: bool
     roles: tuple[str, ...]
     mfa_enabled: bool
+    claims: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,7 +370,7 @@ class UserAdminUseCase:
             return unknown_user_error(account.subject)
 
     async def _describe(self, account: Account) -> UserAccount:
-        """Fusionne le compte avec son profil (rôles) et son enrollment MFA."""
+        """Fusionne le compte avec son profil (rôles, claims) et son enrollment MFA."""
         profile = await self._profiles.find_by_subject(account.subject)
         return UserAccount(
             subject=account.subject,
@@ -373,6 +379,7 @@ class UserAdminUseCase:
             is_verified=account.is_verified,
             roles=_roles_of(profile),
             mfa_enabled=await self._mfa_enabled(account.subject),
+            claims=dict(profile.claims) if profile is not None else {},
         )
 
     async def _mfa_enabled(self, subject: str) -> bool:

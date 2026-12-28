@@ -88,6 +88,8 @@ def test_landing_carries_security_headers() -> None:
     assert "form-action 'self';" in policy
     assert "script-src 'self'" in policy
     assert "'unsafe-inline'" not in policy.split("script-src")[1].split(";")[0]
+    assert "style-src 'self';" in policy
+    assert "'unsafe-inline'" not in policy
 
 
 def test_json_response_carries_security_headers() -> None:

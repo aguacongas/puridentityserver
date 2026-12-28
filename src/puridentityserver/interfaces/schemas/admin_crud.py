@@ -396,6 +396,10 @@ class UserAccount(BaseModel):
     is_verified: bool = Field(description="L'e-mail du compte est vérifié")
     roles: list[str] = Field(description="Rôles du compte")
     mfa_enabled: bool = Field(description="Le compte a un enrollment MFA activé")
+    claims: dict[str, object] = Field(
+        description="Claims du profil OIDC de l'utilisateur (nom → valeur, "
+        "dont address le cas échéant ; vide si aucun profil)"
+    )
 
 
 class UserPage(BaseModel):
