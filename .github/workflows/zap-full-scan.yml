@@ -29,6 +29,8 @@ jobs:
       contents: read
       issues: write
     steps:
+      - name: Checkout du dépôt
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Réveil et vérification de l'OP Render
         run: |
           set -euo pipefail
@@ -54,6 +56,8 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           target: ${{ env.OP_URL }}
+          # Alertes acceptées documentées (docs/certification-proxy.md).
+          rules_file_name: '.zap/rules.conf'
           # Limite le spider initial à 10 minutes et active aussi le Modern Spider.
           # Le scan actif complet est ensuite exécuté par ZAP.
           cmd_options: '-m 10 -j'
