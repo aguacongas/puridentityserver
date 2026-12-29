@@ -66,6 +66,22 @@ curl -s -i -X POST http://127.0.0.1:8000/clients \
 
 # relecture : le secret n'apparaît plus (haché côté serveur)
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/clients/demo-app
+
+# mapping de claims (#425) : déclaré par client, appliqué à la délivrance
+# (id_token / /userinfo) — `mail` devient `email` en minuscules, `city`
+# est projeté depuis le sous-champ `address.locality`, `source` est une
+# constante. Les autres claims du profil sont conservés tels quels.
+curl -s -X PUT http://127.0.0.1:8000/clients/demo-app \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":"demo-app",
+       "redirect_uris":["https://demo.example/callback"],
+       "grant_types":["authorization_code"],
+       "token_endpoint_auth_method":"client_secret_basic",
+       "scope":"openid",
+       "claim_mappings":[{"source":"mail","target":"email","transform":"lowercase"},
+                         {"source":"address.locality","target":"city"},
+                         {"target":"source","value":"external"}]}'
 ```
 
 Résultat attendu :
@@ -114,6 +130,10 @@ Le test démarre le serveur et vérifie les 10 étapes :
 - **Erreurs** : `404 invalid_client` pour un identifiant inconnu,
   `409 invalid_client` pour un identifiant déjà pris,
   `400 invalid_client_metadata` pour des métadonnées invalides.
+- **Mapping de claims (#425)** : `claim_mappings` projette le profil vers
+  la délivrance (`id_token`, `/userinfo`) pour ce seul client — renommage,
+  sous-champs pointés, constantes et transformations `lowercase`/`uppercase`/
+  `trim`. Sans règle, la délivrance est inchangée.
 - **Seed non écrasant** : `clients_seed` est *insert-if-absent* — un client
   créé ou modifié via l'API (ou le DCR) n'est jamais réécrit au
   redémarrage.

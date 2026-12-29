@@ -60,6 +60,7 @@ from puridentityserver.application.authorization_details import (
 )
 from puridentityserver.application.claims_request import (
     ClaimsRequest,
+    client_mapped_claims,
     parse_claims_parameter,
     requested_userinfo_payload,
     resolve_requested_claims,
@@ -1502,6 +1503,9 @@ class TokenUseCase:
             )
             if verified_claims is not None:
                 additional[VERIFIED_CLAIMS_MEMBER] = verified_claims
+        # Projection du profil déclarée par le client (#425) : fusion sur
+        # les claims déjà résolus, indépendamment des scopes.
+        additional.update(await client_mapped_claims(client, subject, self._claims_provider))
         openid20_id = await self._openid20_identifier(
             scopes, subject, id_token_context.openid2_realm
         )

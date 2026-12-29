@@ -65,6 +65,7 @@ from puridentityserver.domain.authorization import (
     der_certificate_hash,
     origin_of_uri,
 )
+from puridentityserver.domain.claim_mapping import CLAIM_MAPPING_TRANSFORMS, ClaimMapping
 from puridentityserver.domain.identity_resource import DEFAULT_IDENTITY_RESOURCES
 from puridentityserver.domain.jwe import (
     ALL_ENCRYPTION_ALGORITHMS,
@@ -237,6 +238,8 @@ class RegistrationMetadata:
     external_providers: tuple[str, ...] | None = None
     #: Login local autorisé pour ce client (défaut ``True``, issue #391).
     local_login_enabled: bool = True
+    #: Projection du profil vers la délivrance pour ce client (issue #425).
+    claim_mappings: tuple[ClaimMapping, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,6 +333,8 @@ class ClientRegistration:
     external_providers: list[str] | None = None
     #: Login local autorisé ; ``False`` seulement est échoé dans la réponse.
     local_login_enabled: bool = True
+    #: Projection du profil vers la délivrance (issue #425) ; liste vide = omis.
+    claim_mappings: list[dict[str, object]] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -458,6 +463,7 @@ class RegistrationUseCase:
             default_acr_values=metadata.default_acr_values,
             external_providers=metadata.external_providers,
             local_login_enabled=metadata.local_login_enabled,
+            claim_mappings=metadata.claim_mappings,
             require_dpop=metadata.dpop_bound_access_tokens,
             tls_client_certificate_bound_access_tokens=(
                 metadata.tls_client_certificate_bound_access_tokens
@@ -590,6 +596,7 @@ class RegistrationUseCase:
             default_acr_values=metadata.default_acr_values,
             external_providers=metadata.external_providers,
             local_login_enabled=metadata.local_login_enabled,
+            claim_mappings=metadata.claim_mappings,
             require_dpop=metadata.dpop_bound_access_tokens,
             tls_client_certificate_bound_access_tokens=(
                 metadata.tls_client_certificate_bound_access_tokens
@@ -1097,6 +1104,7 @@ class RegistrationUseCase:
                 list(client.external_providers) if client.external_providers is not None else None
             ),
             local_login_enabled=client.local_login_enabled,
+            claim_mappings=[_mapping_json(m) for m in client.claim_mappings],
             dpop_bound_access_tokens=client.require_dpop,
             tls_client_certificate_bound_access_tokens=(
                 client.tls_client_certificate_bound_access_tokens
@@ -1202,6 +1210,7 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
         backchannel_authentication_request_signing_alg,
         external_providers,
         local_login_enabled,
+        claim_mappings,
     ) = extras
 
     client_type = ClientType.PUBLIC if auth_method == "none" else ClientType.CONFIDENTIAL
@@ -1254,6 +1263,7 @@ def _parse_metadata(  # ruff: ignore[complex-structure]
         sse_transmitter=sse_transmitter,
         external_providers=external_providers,
         local_login_enabled=local_login_enabled,
+        claim_mappings=claim_mappings,
     )
 
 
@@ -1289,6 +1299,7 @@ def _parse_metadata_extras(
         str,
         tuple[str, ...] | None,
         bool,
+        tuple[ClaimMapping, ...],
     ]
     | RegistrationError
 ):
@@ -1368,6 +1379,7 @@ def _parse_metadata_extras(
         ("backchannel_user_code_parameter", lambda raw, _known: _parse_ciba_user_code(raw)),
         ("external_providers", lambda raw, _known: _parse_external_providers(raw)),
         ("local_login_enabled", lambda raw, _known: _parse_local_login_enabled(raw)),
+        ("claim_mappings", lambda raw, _known: _parse_claim_mappings(raw)),
     )
     results: dict[str, object] = {}
     for name, parser in parsers:
@@ -1406,6 +1418,7 @@ def _assemble_extras(
     str,
     tuple[str, ...] | None,
     bool,
+    tuple[ClaimMapping, ...],
 ]:
     """Recompose le tuple de métadonnées extraites (types garantis par les parseurs)."""
     return (
@@ -1434,6 +1447,7 @@ def _assemble_extras(
         cast(str, results["backchannel_authentication_request_signing_alg"]),
         cast("tuple[str, ...] | None", results["external_providers"]),
         cast(bool, results["local_login_enabled"]),
+        cast("tuple[ClaimMapping, ...]", results["claim_mappings"]),
     )
 
 
@@ -1795,6 +1809,66 @@ def _parse_require_mfa(raw: dict[str, object]) -> bool | RegistrationError:
     ``Settings.mfa_enabled`` est éteint (interrupteur maître).
     """
     return _parse_bool_flag(raw, "require_mfa", default=False)
+
+
+def _mapping_json(mapping: ClaimMapping) -> dict[str, object]:
+    """Sérialise une règle de mapping (``value`` émis seulement en constante)."""
+    item: dict[str, object] = {
+        "source": mapping.source,
+        "target": mapping.target,
+        "transform": mapping.transform,
+    }
+    if mapping.has_value:
+        item["value"] = mapping.value
+    return item
+
+
+def _parse_claim_mappings(raw: dict[str, object]) -> tuple[ClaimMapping, ...] | RegistrationError:
+    """Lit ``claim_mappings`` (projection du profil par client, issue #425)."""
+    value = raw.get("claim_mappings", [])
+    if not isinstance(value, list):
+        return RegistrationError("invalid_client_metadata", "claim_mappings doit être un tableau")
+    if len(value) > 100:
+        return RegistrationError("invalid_client_metadata", "claim_mappings : maximum 100 règles")
+    mappings: list[ClaimMapping] = []
+    seen_targets: set[str] = set()
+    for item in value:
+        parsed = _parse_claim_mapping(item, seen_targets)
+        if isinstance(parsed, RegistrationError):
+            return parsed
+        seen_targets.add(parsed.target)
+        mappings.append(parsed)
+    return tuple(mappings)
+
+
+def _parse_claim_mapping(item: object, seen_targets: set[str]) -> ClaimMapping | RegistrationError:
+    """Valide une règle de mapping unique et la construit."""
+    if not isinstance(item, dict):
+        return RegistrationError("invalid_client_metadata", "claim_mappings : règle invalide")
+    target = item.get("target")
+    if not isinstance(target, str) or not target:
+        return RegistrationError("invalid_client_metadata", "claim_mappings : cible requise")
+    if target in seen_targets:
+        return RegistrationError(
+            "invalid_client_metadata", f"claim_mappings : cible dupliquée {target!r}"
+        )
+    source = item.get("source", "")
+    if "value" not in item and (not isinstance(source, str) or not source):
+        return RegistrationError(
+            "invalid_client_metadata", "claim_mappings : source requise sans constante"
+        )
+    transform = item.get("transform", "")
+    if not isinstance(transform, str) or (transform and transform not in CLAIM_MAPPING_TRANSFORMS):
+        return RegistrationError(
+            "invalid_client_metadata", f"claim_mappings : transformation inconnue {transform!r}"
+        )
+    return ClaimMapping(
+        source=source if isinstance(source, str) else "",
+        target=target,
+        transform=transform,
+        has_value="value" in item,
+        value=item.get("value"),
+    )
 
 
 def _parse_local_login_enabled(raw: dict[str, object]) -> bool | RegistrationError:

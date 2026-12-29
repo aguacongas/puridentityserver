@@ -987,3 +987,16 @@ login local est désactivé et qu'un seul provider est autorisé, la page
 n'est pas affichée : redirection directe vers le départ de ce provider.
 Le départ et le callback externes revérifient l'autorisation du provider
 pour le client du flow.
+
+**Mapping de claims par client (#425).** Un client peut déclarer
+`claim_mappings` : une liste ordonnée de règles `{source, target,
+transform?, value?}` appliquée **à la délivrance** (`id_token` de
+`/authorize` et du token endpoint, réponses `/userinfo`) — jamais à
+l'écriture du profil. `source` est un chemin pointé dans le profil
+(`address.locality`) ; `transform` vaut `lowercase`, `uppercase` ou
+`trim` (valeurs texte) ; une règle avec `value` injecte une constante.
+Les règles sont une surcouche fusion : les claims mappés écrasent les
+claims rendus de même nom, les autres claims sont conservés (indépendamment
+des scopes). Sans règle déclarée, la délivrance est inchangée. Déclaration
+via la registration DCR ou le CRUD admin des clients (`POST`/`PUT
+/clients`), relue dans la réponse.

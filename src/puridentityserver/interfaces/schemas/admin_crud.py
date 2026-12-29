@@ -139,6 +139,22 @@ class IdentityProviderRequest(BaseModel):
     metadata_url: str = Field(default="", description="URL des métadonnées SAML")
 
 
+class ClaimMapping(BaseModel):
+    """Règle de projection d'un claim de profil vers la délivrance (issue #425).
+
+    ``source`` : chemin pointé dans le profil (ex. ``address.locality``) ;
+    ``target`` : nom du claim délivré. ``value`` présent = constante injectée
+    (``source`` ignoré) ; ``transform`` : ``lowercase``, ``uppercase`` ou ``trim``.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    source: str = Field(default="", description="Chemin pointé du claim de profil")
+    target: str = Field(description="Nom du claim délivré")
+    transform: str = Field(default="", description="lowercase, uppercase ou trim (valeurs texte)")
+    value: object = Field(default=None, description="Constante injectée (source ignorée)")
+
+
 class ClientRegistration(BaseModel):
     """Enregistrement de client (RFC 7591 §3.2.1) ; champs optionnels omis si vides."""
 
@@ -253,6 +269,10 @@ class ClientRegistration(BaseModel):
         default=None,
         description="Login local par mot de passe pour ce client — "
         "échoé seulement quand il est désactivé (false)",
+    )
+    claim_mappings: list[ClaimMapping] | None = Field(
+        default=None,
+        description="Règles ordonnées de projection du profil vers la délivrance — omis si aucune",
     )
 
 
@@ -373,6 +393,10 @@ class ClientRegistrationRequest(BaseModel):
     local_login_enabled: bool | None = Field(
         default=None,
         description="Login local par mot de passe pour ce client (défaut true)",
+    )
+    claim_mappings: list[ClaimMapping] | None = Field(
+        default=None,
+        description="Règles ordonnées de projection du profil vers la délivrance",
     )
 
 

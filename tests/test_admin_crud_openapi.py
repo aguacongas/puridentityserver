@@ -538,6 +538,7 @@ class TestSerializerSchemaEquality:
             sse_transmitter={"issuer": "https://tx.example", "events": ["urn:example:event"]},
             external_providers=["idp"],
             local_login_enabled=False,
+            claim_mappings=[{"source": "mail", "target": "email", "transform": "lowercase"}],
         )
         assert set(registration_json(sample)) == _fields(ClientRegistrationSchema)
 
