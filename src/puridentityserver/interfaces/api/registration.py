@@ -203,6 +203,8 @@ def registration_json(result: ClientRegistration) -> dict[str, object]:
         data["external_providers"] = result.external_providers
     if not result.local_login_enabled:
         data["local_login_enabled"] = False
+    if result.claim_mappings:
+        data["claim_mappings"] = result.claim_mappings
     return data
 
 

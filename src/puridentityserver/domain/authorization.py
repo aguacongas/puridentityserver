@@ -17,6 +17,7 @@ from typing import ClassVar
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from puridentityserver.domain.claim_mapping import ClaimMapping
 from puridentityserver.domain.password_policy import PasswordPolicyPatch
 from puridentityserver.domain.ssf import SseTransmitter
 
@@ -409,6 +410,9 @@ class Client:
     external_providers: tuple[str, ...] | None = None
     #: Login local (mot de passe) autorisé pour ce client (issue #391).
     local_login_enabled: bool = True
+    #: Règles ordonnées de mapping du profil vers la délivrance (issue #425) ;
+    #: liste vide = comportement historique (aucune projection).
+    claim_mappings: tuple[ClaimMapping, ...] = ()
 
     @property
     def effective_auth_method(self) -> TokenEndpointAuthMethod:

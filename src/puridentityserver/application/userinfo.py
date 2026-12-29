@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from puridentityserver.application.audience import audience_matches, expected_audience_set
 from puridentityserver.application.claims_request import (
     allowed_scope_claims,
+    client_mapped_claims,
     requested_userinfo_claims,
 )
 from puridentityserver.application.identity_assurance import (
@@ -221,6 +222,9 @@ class UserInfoUseCase:
         user_claims = await self._claims_provider.get_claims(str(subject))
         client = await self._emitting_client(claims)
         rendered = {name: value for name, value in user_claims.claims.items() if name in allowed}
+        # Projection du profil déclarée par le client (#425) : fusion sur
+        # les claims rendus, indépendamment des scopes.
+        rendered.update(await client_mapped_claims(client, str(subject), self._claims_provider))
         # Le membre `verified_claims` est rendu depuis sa version résolue
         # (identité assurance) : le profil brut du user store ne doit jamais
         # être servi tel quel.

@@ -19,6 +19,7 @@ from puridentityserver.domain.authorization import (
     SubjectType,
     TokenEndpointAuthMethod,
 )
+from puridentityserver.domain.claim_mapping import ClaimMapping
 from puridentityserver.domain.ssf import SseTransmitter, parse_sse_transmitter
 
 from .base import (
@@ -145,6 +146,11 @@ class ClientRow(PersistenceBase):
     local_login_enabled: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("1")
     )
+    #: Projection du profil vers la délivrance (issue #425) : liste JSON de
+    #: règles ``{source, target, transform, has_value, value}`` (auto-migrée).
+    claim_mappings: Mapped[list[dict[str, object]]] = mapped_column(
+        JSON, default=list, server_default=text("'[]'")
+    )
 
 
 class SQLClientRepository:
@@ -265,6 +271,31 @@ def _to_row(client: Client) -> ClientRow:
             list(client.external_providers) if client.external_providers is not None else None
         ),
         local_login_enabled=client.local_login_enabled,
+        claim_mappings=[_mapping_to_row(m) for m in client.claim_mappings],
+    )
+
+
+def _mapping_to_row(mapping: ClaimMapping) -> dict[str, object]:
+    """Sérialise une règle de mapping (constante portée par ``value``)."""
+    return {
+        "source": mapping.source,
+        "target": mapping.target,
+        "transform": mapping.transform,
+        "has_value": mapping.has_value,
+        "value": mapping.value,
+    }
+
+
+def _mapping_from_row(raw: object) -> ClaimMapping:
+    """Reconstruit une règle de mapping depuis son JSON persisté."""
+    if not isinstance(raw, dict):
+        return ClaimMapping()
+    return ClaimMapping(
+        source=str(raw.get("source") or ""),
+        target=str(raw.get("target") or ""),
+        transform=str(raw.get("transform") or ""),
+        has_value=bool(raw.get("has_value")),
+        value=raw.get("value"),
     )
 
 
@@ -384,4 +415,5 @@ def _from_row(row: ClientRow) -> Client:
         local_login_enabled=(
             bool(row.local_login_enabled) if row.local_login_enabled is not None else True
         ),
+        claim_mappings=tuple(_mapping_from_row(item) for item in (row.claim_mappings or ())),
     )

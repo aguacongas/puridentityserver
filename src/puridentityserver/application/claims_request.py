@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from puridentityserver.application.claim_mapping import apply_claim_mappings
+from puridentityserver.domain.authorization import Client
 from puridentityserver.domain.identity_resource import DEFAULT_IDENTITY_RESOURCES
 from puridentityserver.interfaces.domain.userinfo import ClaimsProvider
 from puridentityserver.interfaces.repositories.readers import IdentityResourceReader
@@ -140,6 +142,21 @@ async def allowed_scope_claims(
         if resource.name in scope_names:
             allowed |= set(resource.user_claims)
     return allowed
+
+
+async def client_mapped_claims(
+    client: Client | None, subject: str, claims_provider: ClaimsProvider | None
+) -> dict[str, object]:
+    """Claims mappés du profil pour la délivrance à ``client`` (issue #425).
+
+    Surcouche fusion : les règles du client projettent le profil, leurs
+    résultats écrasent les claims rendus de même nom. Sans client, sans
+    règle ou sans provider, aucun claim n'est ajouté.
+    """
+    if client is None or not client.claim_mappings or claims_provider is None or not subject:
+        return {}
+    profile = await claims_provider.get_claims(subject)
+    return apply_claim_mappings(profile.claims, client.claim_mappings)
 
 
 async def resolve_requested_claims(
