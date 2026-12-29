@@ -763,18 +763,28 @@ class Settings(BaseSettings):
 
     # Serveur MCP d'administration (issue #387) : adaptateur en langage
     # naturel sur l'API admin, sans capacité au-delà des routes — chaque
-    # appel tool porte `mcp_admin_token` (jeton Bearer claim admin à
-    # fournir par l'opérateur, jamais en dur) contre `mcp_api_url`.
-    # Fail-fast au démarrage si l'un des deux manque. Transport `stdio`
-    # (défaut, agent local) ou `streamable-http` : ce dernier exige en
-    # plus `mcp_http_token` (bearer exigé sur l'endpoint /mcp lui-même)
-    # et se déploie en loopback derrière un reverse proxy TLS.
+    # appel tool porte un jeton Bearer claim admin contre `mcp_api_url` :
+    # soit `mcp_admin_token` (statique, jeton fourni par l'opérateur,
+    # jamais en dur), soit un jeton obtenu et renouvelé par le MCP lui-même
+    # (mode credentials, issue #434). Fail-fast au démarrage si la
+    # configuration est incomplète. Transport `stdio` (défaut, agent local)
+    # ou `streamable-http` : ce dernier exige en plus `mcp_http_token`
+    # (bearer exigé sur l'endpoint /mcp lui-même) et se déploie en loopback
+    # derrière un reverse proxy TLS.
     mcp_transport: str = "stdio"
     mcp_api_url: str = ""
     mcp_admin_token: str = ""
     mcp_http_host: str = "127.0.0.1"
     mcp_http_port: int = 8765
     mcp_http_token: str = ""
+    # Renouvellement proactif du jeton admin (issue #434) : si `mcp_admin_client_id`
+    # et `mcp_admin_client_secret` sont fournis, le MCP obtient lui-même son jeton
+    # (grant `client_credentials`) et le renouvelle avant expiration ; `mcp_admin_token`
+    # devient alors optionnel (jeton initial réutilisé s'il est encore frais).
+    # Sans credentials, le jeton statique `mcp_admin_token` reste requis.
+    mcp_admin_client_id: str = ""
+    mcp_admin_client_secret: str = ""
+    mcp_token_refresh_skew_seconds: int = 60
 
     # Mode d'autorisation de `POST /register` : `static` (défaut, initial
     # access tokens hachés de `registration_initial_access_tokens`), `jwt`

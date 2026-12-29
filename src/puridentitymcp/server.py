@@ -18,6 +18,7 @@ from pydantic import AnyHttpUrl
 
 from puridentitymcp.auth import StaticBearerVerifier
 from puridentitymcp.client import AdminApiClient
+from puridentitymcp.refresh import TokenManager
 from puridentitymcp.tools import AdminTools, tool_names
 from puridentityserver.infrastructure.settings import Settings
 
@@ -80,7 +81,8 @@ def _missing_settings(settings: Settings) -> list[str]:
     missing: list[str] = []
     if not settings.mcp_api_url:
         missing.append("PURIDENTITYSERVER_MCP_API_URL")
-    if not settings.mcp_admin_token:
+    has_credentials = bool(settings.mcp_admin_client_id) and bool(settings.mcp_admin_client_secret)
+    if not has_credentials and not settings.mcp_admin_token:
         missing.append("PURIDENTITYSERVER_MCP_ADMIN_TOKEN")
     if settings.mcp_transport == "streamable-http" and not settings.mcp_http_token:
         missing.append("PURIDENTITYSERVER_MCP_HTTP_TOKEN")
@@ -103,6 +105,11 @@ def build_server(settings: Settings) -> MCPServer:
     Raises:
         ValueError: Si un réglage obligatoire manque ou si le transport est inconnu.
     """
+    if bool(settings.mcp_admin_client_id) != bool(settings.mcp_admin_client_secret):
+        raise ValueError(
+            "PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID et PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET "
+            "doivent être fournis ensemble"
+        )
     missing = _missing_settings(settings)
     if missing:
         raise ValueError(
@@ -114,7 +121,11 @@ def build_server(settings: Settings) -> MCPServer:
             f" (attendu : {', '.join(_TRANSPORTS)})"
         )
 
-    client = AdminApiClient(settings.mcp_api_url, settings.mcp_admin_token)
+    token_manager = _build_token_manager(settings)
+    if token_manager is not None:
+        client = AdminApiClient(settings.mcp_api_url, token_manager=token_manager)
+    else:
+        client = AdminApiClient(settings.mcp_api_url, settings.mcp_admin_token)
     server = MCPServer(
         name="puridentitymcp",
         title="PurIdentityServer admin",
@@ -131,6 +142,26 @@ def build_server(settings: Settings) -> MCPServer:
         "serveur MCP construit : transport=%s tools=%d", settings.mcp_transport, len(tool_names())
     )
     return server
+
+
+def _build_token_manager(settings: Settings) -> TokenManager | None:
+    """Construit le gestionnaire de jeton proactif (mode credentials).
+
+    Args:
+        settings: Réglages de l'application.
+
+    Returns:
+        Le ``TokenManager`` prêt à l'emploi, ``None`` en mode statique.
+    """
+    if not settings.mcp_admin_client_id or not settings.mcp_admin_client_secret:
+        return None
+    return TokenManager(
+        settings.mcp_api_url,
+        settings.mcp_admin_client_id,
+        settings.mcp_admin_client_secret,
+        skew_seconds=settings.mcp_token_refresh_skew_seconds,
+        initial_token=settings.mcp_admin_token or None,
+    )
 
 
 def _http_auth_settings(settings: Settings) -> AuthSettings | None:

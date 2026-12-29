@@ -2,8 +2,9 @@
 
 Le MCP est un simple adaptateur : chaque tool traduit une commande en
 langage naturel vers un appel HTTP sur les routes d'administration
-existantes, avec le jeton Bearer claim admin fourni par l'opérateur.
-Aucune logique métier ne vit ici — validation, 409, 404 restent côté
+existantes, avec le jeton Bearer claim admin fourni par l'opérateur (jeton
+statique) ou par le ``TokenManager`` (renouvellement proactif, issue #434).
+Aucune logique métier ne vit ici - validation, 409, 404 restent côté
 API, le client restitue le statut et le corps tels quels.
 """
 
@@ -14,6 +15,8 @@ from typing import Any
 
 import httpx
 from pydantic import BaseModel
+
+from puridentitymcp.refresh import TokenManager
 
 _logger = logging.getLogger("puridentitymcp")
 
@@ -31,30 +34,52 @@ class ApiResponse(BaseModel):
 
 
 class AdminApiClient:
-    """Appelle les routes d'administration avec le jeton Bearer claim admin."""
+    """Appelle les routes d'administration avec le jeton Bearer claim admin.
+
+    Le jeton est résolu **à chaque appel** : jeton statique fourni, ou jeton
+    frais issu du ``TokenManager`` (renouvellement proactif avant expiration).
+    """
 
     def __init__(
         self,
         base_url: str,
-        token: str,
+        token: str | None = None,
         *,
+        token_manager: TokenManager | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: float = _DEFAULT_TIMEOUT,
     ) -> None:
-        """Prépare le client HTTP ``httpx`` sur ``base_url`` avec le Bearer fourni.
+        """Prépare le client HTTP ``httpx`` sur ``base_url``.
 
         Args:
             base_url: URL de base de l'API d'administration (ex. ``http://127.0.0.1:8000``).
-            token: Jeton Bearer claim admin, envoyé sur chaque appel.
+            token: Jeton Bearer claim admin statique (ignoré si ``token_manager`` est fourni).
+            token_manager: Gestionnaire du cycle de vie du jeton (renouvellement proactif).
             transport: Transport injectable (tests : ``MockTransport`` / ``ASGITransport``).
             timeout: Délai maximum d'un appel, en secondes.
+
+        Raises:
+            ValueError: Si ni jeton statique ni gestionnaire ne sont fournis.
         """
+        if token_manager is None and not token:
+            raise ValueError("AdminApiClient requiert un jeton statique ou un TokenManager")
+        self._token = token
+        self._manager = token_manager
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/") + "/",
-            headers={"Authorization": f"Bearer {token}"},
             timeout=timeout,
             transport=transport,
         )
+
+    async def _authorization(self) -> str:
+        """Résout l'en-tête ``Authorization`` de l'appel en cours.
+
+        Returns:
+            L'en-tête ``Bearer <jeton>``, frais si un ``TokenManager`` est en place.
+        """
+        if self._manager is not None:
+            return f"Bearer {await self._manager.current_token()}"
+        return f"Bearer {self._token}"
 
     async def request(
         self,
@@ -80,21 +105,42 @@ class AdminApiClient:
 
         Returns:
             La réponse avec son statut HTTP et son corps décodé.
+
+        Raises:
+            TokenRefreshError: Si l'obtention d'un jeton proactif échoue (4xx, réseau épuisé).
         """
+        query = {key: value for key, value in (params or {}).items() if value is not None}
+        auth = await self._authorization()
         response = await self._client.request(
             method,
             path,
-            params={key: value for key, value in (params or {}).items() if value is not None},
+            params=query,
+            headers={"Authorization": auth},
             json=json_body,
             data=data,
             files=files,
         )
+        if response.status_code == 401 and self._manager is not None:
+            # Un jeton proactif ne devrait jamais expirer ici ; un 401 signale
+            # un jeton révoqué ou forgery - rafraîchir et retenter une fois.
+            auth = f"Bearer {await self._manager.force_refresh()}"
+            response = await self._client.request(
+                method,
+                path,
+                params=query,
+                headers={"Authorization": auth},
+                json=json_body,
+                data=data,
+                files=files,
+            )
         _logger.info("tool=%s %s %s -> HTTP %s", tool, method.upper(), path, response.status_code)
         return ApiResponse(status=response.status_code, body=_decode_body(response))
 
     async def aclose(self) -> None:
-        """Ferme le client HTTP (connexions libérées à l'arrêt du serveur)."""
+        """Ferme le client HTTP et le gestionnaire de jeton (connexions libérées)."""
         await self._client.aclose()
+        if self._manager is not None:
+            await self._manager.aclose()
 
 
 def _decode_body(response: httpx.Response) -> object:

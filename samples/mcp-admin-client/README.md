@@ -17,13 +17,14 @@ Aucune connaissance préalable du projet n'est nécessaire : suivez les étapes.
 
 - `smoke_test.py` : scénario automatique de bout en bout sur un serveur dédié
   (port 8141) :
-  1. obtention d'un jeton admin (`client_credentials`, scope `admin`) ;
-  2. démarrage du MCP en transport **stdio** : handshake `initialize`,
-     **37 outils** exposés ;
-  3. `create_client` -> `201` (le `client_secret` n'est émis qu'à cette
+  1. démarrage du MCP en transport **stdio** : handshake `initialize`,
+     **37 outils** exposés ; le MCP obtient lui-même son jeton admin
+     (`client_credentials`) et le renouvelle proactivement avant expiration
+     (issue #434) ;
+  2. `create_client` -> `201` (le `client_secret` n'est émis qu'à cette
      étape), puis `get_client` -> `200` ;
-  4. `list_users` -> `200` puis `reset_user_mfa` sur un compte réel -> `204` ;
-  5. transport **streamable-http** (port 8142) : sans bearer de transport ->
+  3. `list_users` -> `200` puis `reset_user_mfa` sur un compte réel -> `204` ;
+  4. transport **streamable-http** (port 8142) : sans bearer de transport ->
      `401`, avec le bearer -> handshake et les 37 outils ; `delete_client`
      -> `204` (nettoyage).
 
@@ -40,34 +41,44 @@ Depuis la **racine du dépôt**, lancez le serveur par défaut (port 8000) :
 uv run python -m puridentityserver
 ```
 
-Dans un second terminal, obtenez le jeton admin à confier au MCP :
-
-```sh
-# le client sample-admin-client porte le scope admin (config.toml du dépôt)
-curl -s -X POST http://127.0.0.1:8000/token \
-  -d grant_type=client_credentials \
-  -d client_id=sample-admin-client \
-  -d client_secret=admin-demo-secret \
-  -d scope=admin | python -c "import sys,json;print(json.load(sys.stdin)['access_token'])"
-```
-
-Copiez la valeur du jeton, puis lancez le serveur MCP en définissant les
-deux variables obligatoires (**fail-fast** : sans elles, il refuse de
-démarrer et nomme la variable manquante) :
+Le MCP gère lui-même son jeton admin : il suffit de lui confier le
+**client admin** (id + secret, `client_credentials`) — plus besoin de copier
+un jeton. Le client `sample-admin-client` porte le scope `admin`
+(`config.toml` du dépôt) :
 
 ```sh
 # PowerShell
 $env:PURIDENTITYSERVER_MCP_API_URL = "http://127.0.0.1:8000"
-$env:PURIDENTITYSERVER_MCP_ADMIN_TOKEN = "<jeton obtenu ci-dessus>"
+$env:PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID = "sample-admin-client"
+$env:PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET = "admin-demo-secret"
 uv run python -m puridentitymcp
 ```
 
 ```sh
 # bash / git-bash
 export PURIDENTITYSERVER_MCP_API_URL="http://127.0.0.1:8000"
-export PURIDENTITYSERVER_MCP_ADMIN_TOKEN="<jeton obtenu ci-dessus>"
+export PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID="sample-admin-client"
+export PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET="admin-demo-secret"
 uv run python -m puridentitymcp
 ```
+
+Le MCP obtient lui-même son jeton (`POST /token`) et le renouvelle
+proactivement avant expiration — aucune variable `PURIDENTITYSERVER_MCP_ADMIN_TOKEN`
+n'est nécessaire (elle reste disponible en mode statique, voir la section
+« Rotation »).
+
+**Mode statique** (jeton figé, sans renouvellement) : fournissez
+`PURIDENTITYSERVER_MCP_ADMIN_TOKEN` à la place des credentials :
+
+```sh
+# PowerShell
+$env:PURIDENTITYSERVER_MCP_ADMIN_TOKEN = "<jeton client_credentials, scope admin>"
+uv run python -m puridentitymcp
+```
+
+Dans tous les cas, **fail-fast** : sans `mcp_api_url`, sans jeton statique
+(mode statique) ou sans `mcp_http_token` en transport HTTP, le serveur
+refuse de démarrer et nomme la variable manquante.
 
 Le serveur reste en écoute sur stdin/stdout (le transport stdio du protocole
 MCP) : c'est un client MCP qui le pilote, pas un navigateur. Passez à
@@ -92,7 +103,8 @@ Ajoutez ce bloc à votre `opencode.json(c)` (projet ou
         ],
         "environment": {
           "PURIDENTITYSERVER_MCP_API_URL": "http://127.0.0.1:8000",
-          "PURIDENTITYSERVER_MCP_ADMIN_TOKEN": "{env:PURIDENTITYSERVER_MCP_ADMIN_TOKEN}"
+          "PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID": "{env:PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID}",
+          "PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET": "{env:PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET}"
         }
       }
     }
@@ -103,7 +115,7 @@ Ajoutez ce bloc à votre `opencode.json(c)` (projet ou
 Points d'attention :
 
 - `{env:...}` réalise la substitution depuis l'environnement : **ne placez
-  jamais le jeton en clair dans le fichier de config** ;
+  jamais le secret ni le jeton en clair dans le fichier de config** ;
 - `uv run --directory` pointe vers la racine du dépôt (dépendances du projet) ;
 - OpenCode nomme les outils `<serveur>_<outil>` : `puridentity-admin_list_clients`,
   `puridentity-admin_create_client`, `puridentity-admin_reset_user_mfa`… ;
@@ -157,7 +169,7 @@ uv run python samples/mcp-admin-client/smoke_test.py
 Résultat attendu (≈ 8 s) :
 
 ```text
-  [1/5] jeton admin obtenu (… caractères)
+  [1/5] MCP en mode credentials (jeton géré par le MCP)
   [2/5] transport stdio : handshake OK, 37 outils exposés
   [3/5] create_client -> 201 (secret émis : True)
   [4/5] get_client -> 200, list_users -> 200, reset_user_mfa -> 204
@@ -166,16 +178,22 @@ Résultat attendu (≈ 8 s) :
 === SCÉNARIO OK en 8.0s ===
 ```
 
-## Rotation du jeton admin
+## Rotation du jeton admin (renouvellement proactif)
 
-Le jeton confié au MCP est un access token `client_credentials` : il expire
-(horodaté `exp`). Quand il expire, chaque appel outil restitue `401` — le
-message de l'agent le signale sans ambiguïté.
+En mode credentials, le jeton n'est **pas** figé : le MCP obtient lui-même un
+jeton `client_credentials` (scope `admin`) via `POST /token` et le
+**renouvelle proactivement** à l'approche de l'expiration (marge
+`PURIDENTITYSERVER_MCP_TOKEN_REFRESH_SKEW_SECONDS`, 60 s par défaut). Le claim
+`exp` du jeton est décodé (non vérifié — scheduling uniquement) pour ordonnancer
+le renouvellement ; en l'absence de `exp`, l'`expires_in` de la réponse sert de
+repli. Le renouvellement est paresseux (à l'appel d'outil qui en a besoin),
+protégé par un verrou asynchrone, et retenté espacé sur 5xx/réseau (6 tentatives
+× 10 s, cold start Render). Un `401` persistant après rafraîchissement forcé est
+restitué tel quel.
 
-1. émettez un nouveau jeton (étape 1) ;
-2. remplacez `PURIDENTITYSERVER_MCP_ADMIN_TOKEN` (variable d'environnement
-   ou config OpenCode) ;
-3. `/reload` dans OpenCode (le MCP local redémarre avec la nouvelle valeur).
+**Mode statique** (jeton fourni via `PURIDENTITYSERVER_MCP_ADMIN_TOKEN`) :
+comportement inchangé — jeton figé, `401` à l'expiration, rotation manuelle
+(émettre un nouveau jeton, remplacer la variable, `/reload`).
 
 Le jeton de transport HTTP (`PURIDENTITYSERVER_MCP_HTTP_TOKEN`) est statique
 et distinct : il ne suit pas la rotation du jeton admin, et inversement.
