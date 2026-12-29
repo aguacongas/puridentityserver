@@ -17,10 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import binascii
 import json
 import logging
 import time
+from typing import NoReturn
 
 import httpx
 
@@ -51,7 +51,7 @@ def decode_token_expiry(token: str) -> float | None:
         return None
     try:
         claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
-    except (ValueError, binascii.Error):
+    except ValueError:
         return None
     if not isinstance(claims, dict):
         return None
@@ -169,34 +169,70 @@ class TokenManager:
         }
         last_error = "erreur inconnue"
         for attempt in range(1, self._max_attempts + 1):
-            try:
-                response = await self._client.post("token", data=body)
-            except httpx.HTTPError as error:
-                last_error = str(error)
-            else:
-                if response.status_code == 200:
-                    token, expires_at = _parse_token_response(response)
-                    if token is None:
-                        last_error = "reponse sans access_token"
-                    else:
-                        self._token = token
-                        self._expires_at = expires_at
-                        _logger.info("jeton admin renouvele (exp : %s)", format_expiry(expires_at))
-                        return token
-                elif 400 <= response.status_code < 500:
-                    detail = response.text[:200]
-                    raise TokenRefreshError(
-                        f"l'OP a rejete l'identification (HTTP {response.status_code} : "
-                        f"{detail}). Verifiez que PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID et "
-                        "PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET correspondent bien au "
-                        "client d'administration."
-                    )
-                else:
-                    last_error = f"HTTP {response.status_code} : {response.text[:200]}"
+            token, error = await self._try_once(body)
+            if token is not None:
+                return token
+            last_error = error
             if attempt < self._max_attempts and self._retry_delay_seconds > 0:
                 await asyncio.sleep(self._retry_delay_seconds)
         raise TokenRefreshError(
             f"jeton admin indisponible apres {self._max_attempts} tentatives ({last_error})"
+        )
+
+    async def _try_once(self, body: dict[str, str]) -> tuple[str | None, str]:
+        """Tente un échange de jeton ; retourne le jeton ou l'erreur à retenter.
+
+        Args:
+            body: Corps de la requête ``client_credentials``.
+
+        Returns:
+            Le jeton (et ``""``) en cas de succès, ``(None, erreur)`` sinon.
+
+        Raises:
+            TokenRefreshError: Si l'identification est rejetée (4xx).
+        """
+        try:
+            response = await self._client.post("token", data=body)
+        except httpx.HTTPError as error:
+            return None, str(error)
+        if response.status_code == 200:
+            return self._store_token(response)
+        if 400 <= response.status_code < 500:
+            self._raise_auth_error(response)
+        return None, f"HTTP {response.status_code} : {response.text[:200]}"
+
+    def _store_token(self, response: httpx.Response) -> tuple[str | None, str]:
+        """Valide une réponse 200, la conserve en mémoire et la rend lisible.
+
+        Args:
+            response: Réponse HTTP 200 du endpoint ``/token``.
+
+        Returns:
+            Le jeton (et ``""``) s'il est exploitable, ``(None, erreur)`` sinon.
+        """
+        token, expires_at = _parse_token_response(response)
+        if token is None:
+            return None, "reponse sans access_token"
+        self._token = token
+        self._expires_at = expires_at
+        _logger.info("jeton admin renouvele (exp : %s)", format_expiry(expires_at))
+        return token, ""
+
+    def _raise_auth_error(self, response: httpx.Response) -> NoReturn:
+        """Rejette l'échange quand l'OP refuse l'identification (4xx).
+
+        Args:
+            response: Réponse HTTP 4xx du endpoint ``/token``.
+
+        Raises:
+            TokenRefreshError: Toujours (l'identification est rejetée).
+        """
+        detail = response.text[:200]
+        raise TokenRefreshError(
+            f"l'OP a rejete l'identification (HTTP {response.status_code} : "
+            f"{detail}). Verifiez que PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID et "
+            "PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET correspondent bien au "
+            "client d'administration."
         )
 
     async def aclose(self) -> None:

@@ -400,14 +400,17 @@ def test_client_authorization_resolved_per_call() -> None:
     assert all(token and token.startswith("Bearer ") for token in tokens_seen)
 
 
-def test_build_server_rejects_half_credentials() -> None:
-    """`client_id` sans `client_secret` (ou inverse) est refusé."""
-    for overrides in (
+@pytest.mark.parametrize(
+    "overrides",
+    [
         {"mcp_admin_client_id": "id-seul", "mcp_admin_token": ""},
         {"mcp_admin_client_secret": "secret-seul", "mcp_admin_token": ""},
-    ):
-        with pytest.raises(ValueError, match="ensemble"):
-            build_server(_settings(_BASE_URL, **overrides))
+    ],
+)
+def test_build_server_rejects_half_credentials(overrides: dict[str, str]) -> None:
+    """`client_id` sans `client_secret` (ou inverse) est refusé."""
+    with pytest.raises(ValueError, match="ensemble"):
+        build_server(_settings(_BASE_URL, **overrides))
 
 
 def test_build_server_accepts_credentials_without_static_token() -> None:
