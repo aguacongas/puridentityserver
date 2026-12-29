@@ -1833,39 +1833,42 @@ def _parse_claim_mappings(raw: dict[str, object]) -> tuple[ClaimMapping, ...] | 
     mappings: list[ClaimMapping] = []
     seen_targets: set[str] = set()
     for item in value:
-        if not isinstance(item, dict):
-            return RegistrationError("invalid_client_metadata", "claim_mappings : règle invalide")
-        target = item.get("target")
-        if not isinstance(target, str) or not target:
-            return RegistrationError("invalid_client_metadata", "claim_mappings : cible requise")
-        if target in seen_targets:
-            return RegistrationError(
-                "invalid_client_metadata", f"claim_mappings : cible dupliquée {target!r}"
-            )
-        seen_targets.add(target)
-        has_value = "value" in item
-        source = item.get("source", "")
-        if not has_value and (not isinstance(source, str) or not source):
-            return RegistrationError(
-                "invalid_client_metadata", "claim_mappings : source requise sans constante"
-            )
-        transform = item.get("transform", "")
-        if not isinstance(transform, str) or (
-            transform and transform not in CLAIM_MAPPING_TRANSFORMS
-        ):
-            return RegistrationError(
-                "invalid_client_metadata", f"claim_mappings : transformation inconnue {transform!r}"
-            )
-        mappings.append(
-            ClaimMapping(
-                source=source if isinstance(source, str) else "",
-                target=target,
-                transform=transform,
-                has_value=has_value,
-                value=item.get("value"),
-            )
-        )
+        parsed = _parse_claim_mapping(item, seen_targets)
+        if isinstance(parsed, RegistrationError):
+            return parsed
+        seen_targets.add(parsed.target)
+        mappings.append(parsed)
     return tuple(mappings)
+
+
+def _parse_claim_mapping(item: object, seen_targets: set[str]) -> ClaimMapping | RegistrationError:
+    """Valide une règle de mapping unique et la construit."""
+    if not isinstance(item, dict):
+        return RegistrationError("invalid_client_metadata", "claim_mappings : règle invalide")
+    target = item.get("target")
+    if not isinstance(target, str) or not target:
+        return RegistrationError("invalid_client_metadata", "claim_mappings : cible requise")
+    if target in seen_targets:
+        return RegistrationError(
+            "invalid_client_metadata", f"claim_mappings : cible dupliquée {target!r}"
+        )
+    source = item.get("source", "")
+    if "value" not in item and (not isinstance(source, str) or not source):
+        return RegistrationError(
+            "invalid_client_metadata", "claim_mappings : source requise sans constante"
+        )
+    transform = item.get("transform", "")
+    if not isinstance(transform, str) or (transform and transform not in CLAIM_MAPPING_TRANSFORMS):
+        return RegistrationError(
+            "invalid_client_metadata", f"claim_mappings : transformation inconnue {transform!r}"
+        )
+    return ClaimMapping(
+        source=source if isinstance(source, str) else "",
+        target=target,
+        transform=transform,
+        has_value="value" in item,
+        value=item.get("value"),
+    )
 
 
 def _parse_local_login_enabled(raw: dict[str, object]) -> bool | RegistrationError:

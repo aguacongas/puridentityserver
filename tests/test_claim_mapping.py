@@ -219,7 +219,8 @@ def test_userinfo_applies_client_mapping_as_fusion() -> None:
     assert mapped.claims["source"] == "external"
     assert mapped.claims["name"] == "Alice"
     plain = run(usecase.execute(UserInfoRequest(access_token=_token("plain-app"))))
-    assert "email" not in plain.claims and "city" not in plain.claims
+    assert "email" not in plain.claims
+    assert "city" not in plain.claims
     # Le profil stocké n'est pas muté par la délivrance.
     assert run(users.find_by_subject("alice")).claims["mail"] == "ALICE@example.com"
     # Helper direct : sans client / sans règle, rien.
