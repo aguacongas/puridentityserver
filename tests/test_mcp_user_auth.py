@@ -16,6 +16,7 @@ import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -456,3 +457,384 @@ class TestBuildServerUserMode:
         )
         with pytest.raises(ValueError, match="PURIDENTITYSERVER_MCP_ADMIN_TOKEN"):
             build_server(settings)
+
+
+async def _raw_callback(
+    manager: UserTokenManager,
+    request_line: str,
+    *,
+    redirect_uri: str = _REDIRECT_URI,
+    state: str = "state-de-test",
+) -> tuple[bytes, str | None]:
+    """Envoie une requête HTTP brute au serveur de callback du gestionnaire.
+
+    Args:
+        manager: Gestionnaire dont le serveur de callback est démarré.
+        request_line: Première ligne de la requête (ex. ``GET /callback?... HTTP/1.1``).
+        redirect_uri: URI de redirection écoutée.
+        state: State attendu par le gestionnaire.
+
+    Returns:
+        Le couple (réponse brute reçue, code renvoyé ou `None` si rejet).
+    """
+    task = asyncio.create_task(manager._listen_for_callback(redirect_uri, state))
+    port = int(urlparse(redirect_uri).port or 0)
+    reader: asyncio.StreamReader | None = None
+    writer: asyncio.StreamWriter | None = None
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", port), timeout=0.2
+            )
+            break
+        except OSError:
+            await asyncio.sleep(0.02)
+    assert writer is not None, "le serveur de callback n'a pas démarré"
+    writer.write(f"{request_line}\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".encode())
+    await writer.drain()
+    response = await asyncio.wait_for(reader.read(), timeout=2.0)
+    writer.close()
+    await writer.wait_closed()
+    try:
+        code = await asyncio.wait_for(task, timeout=2.0)
+    except UserAuthError:
+        code = None
+    return response, code
+
+
+class TestCallbackListener:
+    """Écoute loopback du callback : succès, rejets, gardes, délai."""
+
+    def test_callback_success_returns_code_and_200(self, tmp_path: Path) -> None:
+        """Un callback valide renvoie 200 et le code d'autorisation."""
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(tmp_path / "tokens.json"),
+        )
+
+        async def run() -> tuple[bytes, str | None]:
+            return await _raw_callback(
+                manager,
+                "GET /callback?code=code-42&state=state-de-test HTTP/1.1",
+            )
+
+        response, code = asyncio.run(run())
+        assert response.startswith(b"HTTP/1.1 200 OK")
+        assert code == "code-42"
+
+    def test_callback_wrong_path_is_rejected(self, tmp_path: Path) -> None:
+        """Un chemin inattendu renvoie 400 et rejette la future."""
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(tmp_path / "tokens.json"),
+        )
+
+        async def run() -> tuple[bytes, str | None]:
+            return await _raw_callback(
+                manager,
+                "GET /autre?code=code-42&state=state-de-test HTTP/1.1",
+            )
+
+        response, code = asyncio.run(run())
+        assert response.startswith(b"HTTP/1.1 400 Bad Request")
+        assert code is None
+
+    def test_callback_error_param_is_rejected(self, tmp_path: Path) -> None:
+        """Un callback portant `error` renvoie 400 et rejette la future."""
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(tmp_path / "tokens.json"),
+        )
+
+        async def run() -> tuple[bytes, str | None]:
+            return await _raw_callback(
+                manager,
+                "GET /callback?error=access_denied&state=state-de-test HTTP/1.1",
+            )
+
+        response, code = asyncio.run(run())
+        assert response.startswith(b"HTTP/1.1 400 Bad Request")
+        assert code is None
+
+    def test_callback_missing_code_is_rejected(self, tmp_path: Path) -> None:
+        """Un callback sans code renvoie 400 et rejette la future."""
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(tmp_path / "tokens.json"),
+        )
+
+        async def run() -> tuple[bytes, str | None]:
+            return await _raw_callback(manager, "GET /callback?state=state-de-test HTTP/1.1")
+
+        response, code = asyncio.run(run())
+        assert response.startswith(b"HTTP/1.1 400 Bad Request")
+        assert code is None
+
+    def test_callback_wrong_state_is_rejected(self, tmp_path: Path) -> None:
+        """Un state différent de l'attendu renvoie 400 et rejette la future."""
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(tmp_path / "tokens.json"),
+        )
+
+        async def run() -> tuple[bytes, str | None]:
+            return await _raw_callback(
+                manager,
+                "GET /callback?code=code-42&state=autre-state HTTP/1.1",
+            )
+
+        response, code = asyncio.run(run())
+        assert response.startswith(b"HTTP/1.1 400 Bad Request")
+        assert code is None
+
+    def test_redirect_uri_without_port_is_rejected(self, tmp_path: Path) -> None:
+        """Un redirect_uri sans port explicite lève UserAuthError."""
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(tmp_path / "tokens.json"),
+        )
+
+        async def run() -> None:
+            await manager._listen_for_callback("http://127.0.0.1/callback", "state")
+
+        with pytest.raises(UserAuthError, match="port explicite"):
+            asyncio.run(run())
+
+    def test_bind_failure_is_reported(self, tmp_path: Path) -> None:
+        """Un port déjà occupé lève UserAuthError."""
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(tmp_path / "tokens.json"),
+        )
+
+        async def run() -> None:
+            async with (
+                await asyncio.start_server(lambda r, w: None, "127.0.0.1", 8766) as dummy,
+                dummy,
+            ):
+                await manager._listen_for_callback(_REDIRECT_URI, "state")
+
+        with pytest.raises(UserAuthError, match="impossible d'écouter"):
+            asyncio.run(run())
+
+    def test_callback_timeout_raises(self, tmp_path: Path) -> None:
+        """Sans connexion dans le délai, `_listen_for_callback` lève UserAuthError."""
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(tmp_path / "tokens.json"),
+            callback_timeout=0.05,
+        )
+
+        async def run() -> None:
+            await manager._listen_for_callback(_REDIRECT_URI, "state")
+
+        with pytest.raises(UserAuthError, match="délai d'attente"):
+            asyncio.run(run())
+
+
+class TestTokenParsingAndLoad:
+    """Parsing des réponses token endpoint et chargement du fichier persisté."""
+
+    def test_non_json_token_response_raises(self, tmp_path: Path) -> None:
+        """Une réponse 200 non JSON lève UserAuthError."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, text="pas du json")
+
+        manager = _user_manager(handler, str(tmp_path / "tokens.json"), max_attempts=1)
+
+        async def run() -> None:
+            await manager.current_token()
+
+        with pytest.raises(UserAuthError, match="pas du JSON"):
+            asyncio.run(run())
+
+    def test_non_object_json_token_response_raises(self, tmp_path: Path) -> None:
+        """Une réponse 200 JSON non objet lève UserAuthError."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=["access_token"])
+
+        manager = _user_manager(handler, str(tmp_path / "tokens.json"), max_attempts=1)
+
+        async def run() -> None:
+            await manager.current_token()
+
+        with pytest.raises(UserAuthError, match="pas un objet JSON"):
+            asyncio.run(run())
+
+    def test_expires_in_missing_falls_back_to_jwt_exp(self, tmp_path: Path) -> None:
+        """Sans `expires_in`, l'expiration est lue dans le claim `exp` du jeton."""
+        calls: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            body: dict[str, Any] = {"access_token": _jwt(time.time() + 3600)}
+            return httpx.Response(200, json=body)
+
+        manager = _user_manager(handler, str(tmp_path / "tokens.json"))
+
+        async def run() -> tuple[str, str]:
+            first = await manager.current_token()
+            second = await manager.current_token()
+            await manager.aclose()
+            return first, second
+
+        first, second = asyncio.run(run())
+        assert first == second
+        assert len(calls) == 1
+
+    def test_no_expires_in_and_no_exp_refetches(self, tmp_path: Path) -> None:
+        """Sans `expires_in` ni `exp`, l'expiration est inconnue : le jeton est refait."""
+        calls: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            return httpx.Response(200, json={"access_token": _jwt(None)})
+
+        manager = _user_manager(handler, str(tmp_path / "tokens.json"))
+
+        async def run() -> tuple[str, str]:
+            first = await manager.current_token()
+            second = await manager.current_token()
+            await manager.aclose()
+            return first, second
+
+        first, second = asyncio.run(run())
+        assert first == second
+        assert len(calls) == 2
+
+    def test_network_error_retried_then_success(self, tmp_path: Path) -> None:
+        """Une erreur réseau transitoire est retentée avant succès."""
+        attempts = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise httpx.ConnectError("refusé", request=request)
+            return httpx.Response(200, json=_token_response())
+
+        manager = _user_manager(handler, str(tmp_path / "tokens.json"))
+
+        async def run() -> str:
+            return await manager.current_token()
+
+        assert asyncio.run(run())
+        assert attempts == 2
+
+    def test_network_error_exhausted_raises(self, tmp_path: Path) -> None:
+        """Des erreurs réseau persistantes lèvent UserAuthError."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("refusé", request=request)
+
+        manager = _user_manager(handler, str(tmp_path / "tokens.json"))
+
+        async def run() -> None:
+            await manager.current_token()
+
+        with pytest.raises(UserAuthError):
+            asyncio.run(run())
+
+    def test_5xx_retried_then_success(self, tmp_path: Path) -> None:
+        """Un 5xx transitoire est retenté avant succès."""
+        attempts = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return httpx.Response(503, text="busy")
+            return httpx.Response(200, json=_token_response())
+
+        manager = _user_manager(handler, str(tmp_path / "tokens.json"))
+
+        async def run() -> str:
+            return await manager.current_token()
+
+        assert asyncio.run(run())
+        assert attempts == 2
+
+    def test_aclose_is_idempotent(self, tmp_path: Path) -> None:
+        """`aclose` avant tout appel et répété ne lève pas."""
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(tmp_path / "tokens.json"),
+        )
+
+        async def run() -> None:
+            await manager.aclose()
+            await manager.current_token()
+            await manager.aclose()
+            await manager.aclose()
+
+        asyncio.run(run())
+
+    def test_corrupt_stored_file_falls_back_to_browser(self, tmp_path: Path) -> None:
+        """Un fichier persisté corrompu est ignoré : le flow navigateur reprend."""
+        token_file = tmp_path / "tokens.json"
+        token_file.write_text("{corrompu", encoding="utf-8")
+        opened: list[str] = []
+
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(token_file),
+            open_url=lambda url: opened.append(url),
+        )
+
+        async def run() -> str:
+            return await manager.current_token()
+
+        assert asyncio.run(run())
+        assert opened
+
+    def test_non_object_stored_file_is_ignored(self, tmp_path: Path) -> None:
+        """Un fichier persisté JSON non objet est ignoré."""
+        token_file = tmp_path / "tokens.json"
+        token_file.write_text(json.dumps(["jeton"]), encoding="utf-8")
+        opened: list[str] = []
+
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(token_file),
+            open_url=lambda url: opened.append(url),
+        )
+
+        async def run() -> str:
+            return await manager.current_token()
+
+        assert asyncio.run(run())
+        assert opened
+
+    def test_stored_file_without_access_token_is_ignored(self, tmp_path: Path) -> None:
+        """Un fichier persisté sans access_token est ignoré."""
+        token_file = tmp_path / "tokens.json"
+        _write_stored(token_file, access_token="")
+        opened: list[str] = []
+
+        manager = _user_manager(
+            lambda r: httpx.Response(200, json=_token_response()),
+            str(token_file),
+            open_url=lambda url: opened.append(url),
+        )
+
+        async def run() -> str:
+            return await manager.current_token()
+
+        assert asyncio.run(run())
+        assert opened
+
+    def test_default_open_url_delegates_to_webbrowser(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Le défaut d'ouverture de navigateur délègue à `webbrowser.open`."""
+        import webbrowser
+
+        from puridentitymcp.user_auth import _default_open_url
+
+        opened: list[str] = []
+        monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
+        _default_open_url("http://127.0.0.1:9000/authorize?x=1")
+        assert opened == ["http://127.0.0.1:9000/authorize?x=1"]
