@@ -409,8 +409,9 @@ def test_client_authorization_resolved_per_call() -> None:
 )
 def test_build_server_rejects_half_credentials(overrides: dict[str, str]) -> None:
     """`client_id` sans `client_secret` (ou inverse) est refusé."""
+    settings = _settings(_BASE_URL, **overrides)
     with pytest.raises(ValueError, match="ensemble"):
-        build_server(_settings(_BASE_URL, **overrides))
+        build_server(settings)
 
 
 def test_build_server_accepts_credentials_without_static_token() -> None:
