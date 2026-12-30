@@ -785,6 +785,18 @@ class Settings(BaseSettings):
     mcp_admin_client_id: str = ""
     mcp_admin_client_secret: str = ""
     mcp_token_refresh_skew_seconds: int = 60
+    # Mode utilisateur (issue #436) : le MCP obtient le jeton admin via le
+    # grant authorization_code + PKCE — l'utilisateur se connecte dans son
+    # navigateur avec un compte admin. `mcp_admin_user_client_id` est le
+    # client public enregistré (authorization_code + offline_access),
+    # `mcp_admin_user_redirect_uri` le callback loopback (ex.
+    # http://127.0.0.1:8766/callback), `mcp_admin_user_token_file` le fichier
+    # de persistance JSON du jeton (access + refresh). Aucun secret n'y est
+    # stocké en clair — le fichier porte le jeton lui-même, jamais le secret.
+    mcp_admin_user_client_id: str = ""
+    mcp_admin_user_redirect_uri: str = ""
+    mcp_admin_user_token_file: str = "~/.puridentitymcp/tokens.json"  # ruff: ignore[hardcoded-password-string] (chemin de fichier, pas un secret)
+    mcp_admin_user_callback_timeout_seconds: int = 600
 
     # Mode d'autorisation de `POST /register` : `static` (défaut, initial
     # access tokens hachés de `registration_initial_access_tokens`), `jwt`
