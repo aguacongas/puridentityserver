@@ -161,7 +161,8 @@ class TestBrowserFlow:
         assert opened, "le navigateur doit être ouvert"
         assert "/authorize" in opened[0]
         assert "code_challenge=" in opened[0]
-        assert calls and calls[0]["grant_type"] == "authorization_code"
+        assert calls
+        assert calls[0]["grant_type"] == "authorization_code"
         assert calls[0]["code"] == "code-de-test"
         payload = json.loads(token_file.read_text(encoding="utf-8"))
         assert payload["access_token"] == token
@@ -208,8 +209,9 @@ class TestBrowserFlow:
         async def run() -> str:
             return await manager.current_token()
 
+        run_coro = run()
         with pytest.raises(UserAuthError):
-            asyncio.run(run())
+            asyncio.run(run_coro)
 
     def test_4xx_on_exchange_raises(self, tmp_path: Path) -> None:
         """Un 4xx sur l'échange du code lève UserAuthError (pas de fallback)."""
@@ -223,8 +225,9 @@ class TestBrowserFlow:
         async def run() -> str:
             return await manager.current_token()
 
+        run_coro = run()
         with pytest.raises(UserAuthError, match="rejeté"):
-            asyncio.run(run())
+            asyncio.run(run_coro)
 
     def test_non_loopback_redirect_uri_rejected(self, tmp_path: Path) -> None:
         """Un redirect_uri non loopback lève UserAuthError avant tout écoute."""
@@ -240,8 +243,9 @@ class TestBrowserFlow:
                 "http://example.com:8766/callback", "state-de-test"
             )
 
+        run_coro = run()
         with pytest.raises(UserAuthError, match="loopback"):
-            asyncio.run(run())
+            asyncio.run(run_coro)
 
     def test_5xx_retries_then_raises(self, tmp_path: Path) -> None:
         """Les 5xx sont retentés, puis UserAuthError."""
@@ -258,8 +262,9 @@ class TestBrowserFlow:
         async def run() -> str:
             return await manager.current_token()
 
+        run_coro = run()
         with pytest.raises(UserAuthError):
-            asyncio.run(run())
+            asyncio.run(run_coro)
         assert attempts == 2
 
     def test_no_access_token_in_response_raises(self, tmp_path: Path) -> None:
@@ -274,8 +279,9 @@ class TestBrowserFlow:
         async def run() -> str:
             return await manager.current_token()
 
+        run_coro = run()
         with pytest.raises(UserAuthError, match="access_token"):
-            asyncio.run(run())
+            asyncio.run(run_coro)
 
 
 class TestRefreshFlow:
@@ -317,7 +323,8 @@ class TestRefreshFlow:
 
         token = asyncio.run(run())
         assert token
-        assert calls and calls[0]["grant_type"] == "refresh_token"
+        assert calls
+        assert calls[0]["grant_type"] == "refresh_token"
         assert calls[0]["refresh_token"] == "refresh-1"
         payload = json.loads(token_file.read_text(encoding="utf-8"))
         assert payload["refresh_token"] == "refresh-2"
@@ -598,8 +605,9 @@ class TestCallbackListener:
         async def run() -> None:
             await manager._listen_for_callback("http://127.0.0.1/callback", "state")
 
+        run_coro = run()
         with pytest.raises(UserAuthError, match="port explicite"):
-            asyncio.run(run())
+            asyncio.run(run_coro)
 
     def test_bind_failure_is_reported(self, tmp_path: Path) -> None:
         """Un port déjà occupé lève UserAuthError."""
@@ -615,8 +623,9 @@ class TestCallbackListener:
             ):
                 await manager._listen_for_callback(_REDIRECT_URI, "state")
 
+        run_coro = run()
         with pytest.raises(UserAuthError, match="impossible d'écouter"):
-            asyncio.run(run())
+            asyncio.run(run_coro)
 
     def test_callback_timeout_raises(self, tmp_path: Path) -> None:
         """Sans connexion dans le délai, `_listen_for_callback` lève UserAuthError."""
@@ -629,8 +638,9 @@ class TestCallbackListener:
         async def run() -> None:
             await manager._listen_for_callback(_REDIRECT_URI, "state")
 
+        run_coro = run()
         with pytest.raises(UserAuthError, match="délai d'attente"):
-            asyncio.run(run())
+            asyncio.run(run_coro)
 
 
 class TestTokenParsingAndLoad:
@@ -647,8 +657,9 @@ class TestTokenParsingAndLoad:
         async def run() -> None:
             await manager.current_token()
 
+        run_coro = run()
         with pytest.raises(UserAuthError, match="pas du JSON"):
-            asyncio.run(run())
+            asyncio.run(run_coro)
 
     def test_non_object_json_token_response_raises(self, tmp_path: Path) -> None:
         """Une réponse 200 JSON non objet lève UserAuthError."""
@@ -661,8 +672,9 @@ class TestTokenParsingAndLoad:
         async def run() -> None:
             await manager.current_token()
 
+        run_coro = run()
         with pytest.raises(UserAuthError, match="pas un objet JSON"):
-            asyncio.run(run())
+            asyncio.run(run_coro)
 
     def test_expires_in_missing_falls_back_to_jwt_exp(self, tmp_path: Path) -> None:
         """Sans `expires_in`, l'expiration est lue dans le claim `exp` du jeton."""
@@ -735,8 +747,9 @@ class TestTokenParsingAndLoad:
         async def run() -> None:
             await manager.current_token()
 
+        run_coro = run()
         with pytest.raises(UserAuthError):
-            asyncio.run(run())
+            asyncio.run(run_coro)
 
     def test_5xx_retried_then_success(self, tmp_path: Path) -> None:
         """Un 5xx transitoire est retenté avant succès."""

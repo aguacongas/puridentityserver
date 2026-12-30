@@ -472,8 +472,9 @@ def test_refresh_retry_waits_between_attempts() -> None:
     async def _run() -> None:
         await manager.current_token()
 
+    coro = _run()
     with pytest.raises(TokenRefreshError):
-        asyncio.run(_run())
+        asyncio.run(coro)
     assert attempts == 2
 
 
@@ -488,8 +489,9 @@ def test_refresh_rejects_non_json_body() -> None:
     async def _run() -> None:
         await manager.current_token()
 
+    coro = _run()
     with pytest.raises(TokenRefreshError):
-        asyncio.run(_run())
+        asyncio.run(coro)
 
 
 def test_refresh_rejects_non_object_json_body() -> None:
@@ -503,8 +505,9 @@ def test_refresh_rejects_non_object_json_body() -> None:
     async def _run() -> None:
         await manager.current_token()
 
+    coro = _run()
     with pytest.raises(TokenRefreshError):
-        asyncio.run(_run())
+        asyncio.run(coro)
 
 
 def test_token_without_exp_or_expires_in_is_refetched() -> None:
