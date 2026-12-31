@@ -245,11 +245,12 @@ module (l'appel est conditionné par les variables d'environnement
 `KEY_ROTATION_ENDPOINT` et `KEY_ROTATION_TOKEN`, absentes ⇒ aucune rotation
 et le module reproduit son écart attendu). Le jeton est un access token
 d'administration obtenu par le grant `client_credentials` sur le client seed
-`certification-admin` (`certification/local/admin-token.sh`) ; l'autorisation
-de l'API d'administration est branchée sur le claim `client_id`
-(`admin_required_claim` / `admin_required_claim_values` de
-`certification/config.render.toml`) — le scope `admin` par défaut n'étant pas
-enregistré, il serait impossible à un client d'obtenir un jeton d'administration.
+`certification-admin` avec le scope `admin`
+(`certification/local/admin-token.sh`) ; l'autorisation de l'API
+d'administration exige ce scope (`admin_required_claim` /
+`admin_required_claim_values` de `certification/config.render.toml`, resource
+`management`). Le même scope ouvre l'administration aux jetons utilisateur du
+MCP (client public `mcp-admin-user`, issue #439).
 
 Le **secret** du client `certification-admin` n'est **jamais committé** : le
 seed le référence par `${CERTIFICATION_ADMIN_CLIENT_SECRET}` (résolu dans

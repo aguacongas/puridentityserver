@@ -3,7 +3,7 @@
 #
 # Le client `certification-admin` (seed de certification/config.render.toml,
 # meme configuration pour l'instance Render hebergee) obtient un jeton par le
-# grant `client_credentials` ; son claim `client_id` satisfait la regle
+# grant `client_credentials` avec le scope `admin`, qui satisfait la regle
 # d'autorisation de l'API d'administration (`admin_required_claim`).
 #
 # Le jeton est utilise par le patch `conformance-key-rotation` du driver de
@@ -39,6 +39,7 @@ max_attempts=6
 while [ "$attempt" -le "$max_attempts" ]; do
   if token="$(curl -sk --max-time 20 -X POST "${op_url%/}/token" \
     --data-urlencode "grant_type=client_credentials" \
+    --data-urlencode "scope=admin" \
     --data-urlencode "client_id=${client_id}" \
     --data-urlencode "client_secret=${client_secret}" \
     | sed -n 's/.*"access_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')" \

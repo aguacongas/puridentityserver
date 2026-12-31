@@ -228,7 +228,7 @@ def main() -> int:
         file=sys.stderr,
     )
     admin_token = _client_token(
-        base, _ADMIN_CLIENT_ID, os.environ.get("CERTIFICATION_ADMIN_CLIENT_SECRET", ""), ""
+        base, _ADMIN_CLIENT_ID, os.environ.get("CERTIFICATION_ADMIN_CLIENT_SECRET", ""), "admin"
     )
     stream_id = _wait_for_new_stream(base, ssf_token, baseline, watch_seconds)
     if stream_id is None:

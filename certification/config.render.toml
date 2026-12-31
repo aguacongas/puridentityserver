@@ -111,13 +111,21 @@ oid4vp_credential_jwks = '{"keys": [{"kty": "EC", "crv": "P-256", "x": "l-amZbOB
 openid20_migration_enabled = true
 federation_trust_anchors = ["https://www.certification.openid.net/test/a/puridentityserver-federation/trust-anchor"]
 
-# API d'administration (issue #194) : l'autorisation est branchee sur le
-# claim `client_id` (porte par tout access token) plutot que sur le scope
-# `admin` - ce scope n'etant pas enregistre, il serait impossible a un
-# client d'obtenir un jeton d'administration. Seul le client seed
-# `certification-admin` (ci-dessous) satisfait alors la regle.
-admin_required_claim = "client_id"
-admin_required_claim_values = ["certification-admin"]
+# API d'administration (issue #194) : l'autorisation exige le scope `admin`
+# (enregistre ci-dessous via la resource `management`). Un jeton machine
+# (`client_credentials`, client seed `certification-admin`) comme un jeton
+# utilisateur (client public `mcp-admin-user`, issue #439) satisfait alors
+# la regle ; pour un jeton utilisateur, le role `admin` du profil est en
+# plus exige (issue #345).
+admin_required_claim = "scope"
+admin_required_claim_values = ["admin"]
+
+# resource dont le scope `admin` alimente le claim `scope` des jetons de
+# gestion (protège les CRUD d'administration) — voir `admin_required_claim_values`.
+[[settings.api_resources_seed]]
+name = "management"
+display_name = "API de gestion"
+scopes = ["admin"]
 
 # Subject types (OIDC Core 1.0 §8.1, ESID 1.0 §4) : seed de dérivation
 # des `sub` pairwise/ephemeral exigé par les modules
@@ -191,6 +199,7 @@ birthdate = "1990-04-12"
 zoneinfo = "Europe/Paris"
 locale = "fr-FR"
 updated_at = 1738000000
+roles = ["admin"]
 email = "alice.martin@example.com"
 email_verified = true
 phone_number = "+33142000000"
@@ -287,9 +296,25 @@ client_secret = "${CERTIFICATION_ADMIN_CLIENT_SECRET}"
 redirect_uris = []
 # `openid4vci` (issue #306) : le meme jeton client sert a creer les offres de
 # credential (POST /credential-offer) via l'initiateur oid4vci_initiator.py.
-scopes = "openid openid4vci"
+# `admin` (issue #439) : la regle d'administration exige le scope `admin`,
+# demande par le harnais (`admin-token.sh`, `ssf_event_trigger.py`).
+scopes = "openid openid4vci admin"
 grant_types = ["client_credentials"]
 client_type = "confidential"
+
+# Client public du serveur MCP d'administration en mode utilisateur
+# (issue #439) : un agent local y connecte un compte aillant le role
+# `admin` (alice) via le flow authorization_code + PKCE ; le scope
+# `admin` satisfait la regle d'administration et `offline_access`
+# fournit le refresh token. Aucun secret (client public) ; le redirect
+# loopback est celui de `puridentitymcp` (mcp_admin_user_redirect_uri).
+[[settings.clients_seed]]
+client_id = "mcp-admin-user"
+client_name = "MCP d'administration (utilisateur)"
+grant_types = ["authorization_code", "refresh_token"]
+redirect_uris = ["http://127.0.0.1:8766/callback"]
+scopes = "openid admin offline_access"
+client_type = "public"
 
 # Client de la suite pour le plan `ssf-transmitter` (issue #328) : la suite
 # l'authentifie en `client_secret_basic` pour obtenir l'access token
