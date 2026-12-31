@@ -11,14 +11,33 @@ API, le client restitue le statut et le corps tels quels.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from pydantic import BaseModel
 
-from puridentitymcp.refresh import TokenManager
-
 _logger = logging.getLogger("puridentitymcp")
+
+
+class TokenProvider(Protocol):
+    """Interface minimale d'un gestionnaire de jeton (credentials ou utilisateur).
+
+    Implémentée par ``refresh.TokenManager`` (mode credentials, issue #434) et
+    ``user_auth.UserTokenManager`` (mode utilisateur, issue #436).
+    """
+
+    async def current_token(self) -> str:
+        """Retourne le jeton admin frais (renouvelé au besoin)."""
+        ...
+
+    async def force_refresh(self) -> str:
+        """Renouvelle le jeton immédiatement (ignoré le seuil)."""
+        ...
+
+    async def aclose(self) -> None:
+        """Ferme le client HTTP partagé."""
+        ...
+
 
 _DEFAULT_TIMEOUT = 10.0
 
@@ -45,7 +64,7 @@ class AdminApiClient:
         base_url: str,
         token: str | None = None,
         *,
-        token_manager: TokenManager | None = None,
+        token_manager: TokenProvider | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: float = _DEFAULT_TIMEOUT,
     ) -> None:
@@ -62,7 +81,7 @@ class AdminApiClient:
             ValueError: Si ni jeton statique ni gestionnaire ne sont fournis.
         """
         if token_manager is None and not token:
-            raise ValueError("AdminApiClient requiert un jeton statique ou un TokenManager")
+            raise ValueError("AdminApiClient requiert un jeton statique ou un TokenProvider")
         self._token = token
         self._manager = token_manager
         self._client = httpx.AsyncClient(

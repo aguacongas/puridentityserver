@@ -35,26 +35,38 @@ durable dans le code) :
 | `PURIDENTITYSERVER_MCP_ADMIN_TOKEN` | *(vide, **obligatoire** en mode statique)* | Jeton Bearer claim admin transmis sur **chaque** appel d'outil ; **optionnel** en mode credentials (jeton initial réutilisé s'il est encore frais) |
 | `PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID` | *(vide)* | Identifiant du client admin (grant `client_credentials`) — **pair** de `..._CLIENT_SECRET` |
 | `PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET` | *(vide)* | Secret du client admin (grant `client_credentials`) — **pair** de `..._CLIENT_ID` |
+| `PURIDENTITYSERVER_MCP_ADMIN_USER_CLIENT_ID` | *(vide)* | Identifiant du client public enregistré (grant `authorization_code` + PKCE) — **pair** de `..._USER_REDIRECT_URI` |
+| `PURIDENTITYSERVER_MCP_ADMIN_USER_REDIRECT_URI` | *(vide)* | URI loopback de redirection du client (ex. `http://127.0.0.1:8766/callback`) — **pair** de `..._USER_CLIENT_ID` |
+| `PURIDENTITYSERVER_MCP_ADMIN_USER_TOKEN_FILE` | `~/.puridentitymcp/tokens.json` | Fichier de persistance JSON du jeton utilisateur (access + refresh) |
+| `PURIDENTITYSERVER_MCP_ADMIN_USER_CALLBACK_TIMEOUT_SECONDS` | `600` | Délai d'attente du callback de redirection (s) |
 | `PURIDENTITYSERVER_MCP_TOKEN_REFRESH_SKEW_SECONDS` | `60` | Marge (secondes) avant l'expiration à laquelle le jeton est renouvelé proactivement |
 | `PURIDENTITYSERVER_MCP_HTTP_HOST` | `127.0.0.1` | Adresse de liaison du transport HTTP (loopback par défaut) |
 | `PURIDENTITYSERVER_MCP_HTTP_PORT` | `8765` | Port du transport HTTP |
 | `PURIDENTITYSERVER_MCP_HTTP_TOKEN` | *(vide, **obligatoire en HTTP**)* | Bearer exigé sur l'endpoint `/mcp` lui-même |
 
-**Deux modes de jeton** :
+**Trois modes de jeton** :
 
 - **credentials** (`mcp_admin_client_id` + `mcp_admin_client_secret`) : le MCP
   obtient lui-même son jeton (`POST /token`, grant `client_credentials`) et le
   **renouvelle proactivement** avant expiration — aucun jeton figé, aucune
   intervention de l'opérateur ; `mcp_admin_token` devient optionnel (jeton
   initial réutilisé s'il est encore frais) ;
-- **statique** (sans credentials) : `mcp_admin_token` est **obligatoire** et
-  figé — comportement d'origine, `401` à l'expiration.
+- **utilisateur** (`mcp_admin_user_client_id` + `mcp_admin_user_redirect_uri`) :
+  le MCP obtient lui-même son jeton via le grant `authorization_code` + PKCE —
+  l'utilisateur se connecte dans son navigateur avec un compte admin
+  (scope `admin` + rôle `admin` du profil, issue #345). Le jeton est persisté
+  (access + refresh) et renouvelé proactivement via le grant `refresh_token` ;
+  aucun jeton ni secret n'est fourni en clair ;
+- **statique** (sans credentials ni utilisateur) : `mcp_admin_token` est
+  **obligatoire** et figé — comportement d'origine, `401` à l'expiration.
 
-**Fail-fast** : sans `mcp_api_url`, sans jeton statique (mode statique), ou
-sans `mcp_http_token` en transport HTTP, le serveur refuse de démarrer et
-nomme la variable manquante. Si un seul des deux credentials est fourni, la
-construction échoue et demande la paire complète — il n'existe pas de MCP
-« à moitié configuré » qui rejetterait chaque appel a posteriori.
+**Fail-fast** : sans `mcp_api_url`, sans mode de jeton (aucun pair de
+credentials, aucun pair utilisateur, aucun jeton statique), ou sans
+`mcp_http_token` en transport HTTP, le serveur refuse de démarrer et nomme la
+variable manquante. La paire credentials (ou utilisateur) doit être fournie
+complète ; credentials et utilisateur sont exclusifs ; le jeton statique est
+interdit en mode utilisateur. Il n'existe pas de MCP « à moitié configuré »
+qui rejetterait chaque appel a posteriori.
 
 ## Les deux transports
 
@@ -68,7 +80,7 @@ n'est ouverte**. C'est la configuration recommandée pour un agent local.
 Le MCP écoute sur `mcp_http_host:mcp_http_port` (endpoint `/mcp`) :
 
 - **deux secrets distincts** : `mcp_http_token` protège le transport (le
-  handshake et la liste des outils), `mcp_admin_token` porte les appels
+  handshake et la liste des outils), le jeton admin porte les appels
   d'outils. Une rotation de l'un ne casse pas l'autre ;
 - comparaison du bearer en **temps constant** ;
 - protection DNS rebinding du SDK (hôtes/origines loopback autorisés) ;
@@ -128,7 +140,11 @@ renouvellement proactif) se trouve dans
 }
 ```
 
-Le mode statique (sans credentials) n'exige que `PURIDENTITYSERVER_MCP_ADMIN_TOKEN`.
+Le mode statique (sans credentials ni utilisateur) n'exige que
+`PURIDENTITYSERVER_MCP_ADMIN_TOKEN`. Le mode utilisateur (grant
+`authorization_code` + PKCE, issue #436) demande au contraire un client
+public enregistré et un redirect loopback — voir la section « Rotation »
+ci-dessous pour le détail.
 
 ## Rotation du jeton admin (renouvellement proactif)
 
@@ -146,6 +162,29 @@ par un verrou asynchrone (pas de renouvellement concurrent), et retenté espacé
 sur 5xx/réseau (6 tentatives × 10 s, cold start Render). Un 4xx est remonté
 immédiatement (identification rejetée — vérifiez client id/secret). En cas de
 `401` persistant après rafraîchissement forcé, le `401` est restitué tel quel.
+
+### Mode utilisateur (grant `authorization_code` + PKCE)
+
+En mode utilisateur, le MCP obtient le jeton admin via le grant
+`authorization_code` + PKCE :
+
+1. l'utilisateur se connecte **une fois** dans son navigateur (compte admin —
+   scope `admin` + rôle `admin` du profil, issue #345) ; le flow passe par le
+   redirect loopback (`mcp_admin_user_redirect_uri`), où le MCP écoute le
+   callback sur le loopback (anti-CSRF : `state` aléatoire vérifié, PKCE :
+   `code_challenge`/`code_verifier`) ;
+2. le jeton (access + refresh) est **persisté** dans
+   `mcp_admin_user_token_file` (mode 600) et **réutilisé** tant qu'il est frais
+   (marge `mcp_token_refresh_skew_seconds`) ;
+3. à l'approche de l'expiration, le MCP renouvelle via le grant
+   `refresh_token` (scope `offline_access`, émission du refresh token) —
+   **sans repasser par le navigateur** ;
+4. si le refresh est rejeté (4xx), le MCP retombe sur le flow navigateur complet.
+
+Le fichier de persistance porte le jeton — jamais le secret ni le
+`code_verifier`. Le jeton est lié à l'URL de l'OP et au client : un fichier
+invalidé (OP différent, client différent) est ignoré. Aucun jeton ni secret
+n'est journalisé (log = `exp` formaté).
 
 En mode statique (jeton fourni), le comportement est inchangé : jeton figé,
 `401` à l'expiration, rotation manuelle (émettre un nouveau jeton, remplacer
@@ -169,7 +208,9 @@ rotation.
   — démo pas-à-pas + `smoke_test.py` (stdio complet et transport HTTP) ;
 - tests dédiés : `tests/test_mcp_server.py` (registre des 37 outils,
   mapping outil ↔ route via enregistreur HTTP, fail-fast, bearer de
-  transport, absence du jeton dans les journaux) et
+  transport, absence du jeton dans les journaux),
   `tests/test_mcp_refresh.py` (décodage de `exp`, renouvellement proactif,
   retries 5xx/réseau, échec net sur 4xx, retry unique sur 401, mode
-  credentials accepté/refusé).
+  credentials accepté/refusé) et `tests/test_mcp_user_auth.py` (persistance
+  du jeton, refresh proactif, repli flow navigateur, retries 5xx/réseau,
+  échec net sur 4xx, fail-fast du mode utilisateur).

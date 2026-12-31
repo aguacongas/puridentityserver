@@ -446,3 +446,92 @@ def test_build_server_with_credentials_uses_token_manager() -> None:
     )
     server = build_server(settings)
     assert server is not None
+
+
+def test_decode_token_expiry_rejects_bad_payload_segments() -> None:
+    """Un segment de payload illisible ou non objet restitue `None`."""
+    assert decode_token_expiry("aaa.@@@.sig") is None
+
+    def _b64(obj: object) -> str:
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).rstrip(b"=").decode()
+
+    assert decode_token_expiry(f"aaa.{_b64(['exp', 1])}.sig") is None
+
+
+def test_refresh_retry_waits_between_attempts() -> None:
+    """Avec un délai positif, les tentatives 5xx sont espacées puis abandonnées."""
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(503, text="busy")
+
+    manager = _token_manager(handler, max_attempts=2, retry_delay_seconds=0.01)
+
+    async def _run() -> None:
+        await manager.current_token()
+
+    coro = _run()
+    with pytest.raises(TokenRefreshError):
+        asyncio.run(coro)
+    assert attempts == 2
+
+
+def test_refresh_rejects_non_json_body() -> None:
+    """Une réponse 200 non JSON est traitée comme un échec de renouvellement."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="pas du json")
+
+    manager = _token_manager(handler, max_attempts=1)
+
+    async def _run() -> None:
+        await manager.current_token()
+
+    coro = _run()
+    with pytest.raises(TokenRefreshError):
+        asyncio.run(coro)
+
+
+def test_refresh_rejects_non_object_json_body() -> None:
+    """Une réponse 200 JSON non objet est traitée comme un échec de renouvellement."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=["access_token"])
+
+    manager = _token_manager(handler, max_attempts=1)
+
+    async def _run() -> None:
+        await manager.current_token()
+
+    coro = _run()
+    with pytest.raises(TokenRefreshError):
+        asyncio.run(coro)
+
+
+def test_token_without_exp_or_expires_in_is_refetched() -> None:
+    """Sans `exp` ni `expires_in`, l'expiration est inconnue : le jeton est refait."""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"access_token": _jwt(None)})
+
+    manager = _token_manager(handler)
+
+    async def _run() -> tuple[str, str]:
+        first = await manager.current_token()
+        second = await manager.current_token()
+        await manager.aclose()
+        return first, second
+
+    first, second = asyncio.run(_run())
+    assert first == second
+    assert len(calls) == 2
+
+
+def test_client_requires_token_or_manager() -> None:
+    """Sans jeton statique ni gestionnaire, `AdminApiClient` refuse la construction."""
+    with pytest.raises(ValueError, match="jeton statique"):
+        AdminApiClient(_BASE_URL)

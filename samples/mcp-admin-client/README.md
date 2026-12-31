@@ -7,9 +7,18 @@ d'administration, parlé sur le transport `stdio` (agent local) ou
 `streamable-http` (port dédié, bearer exigé).
 
 Le MCP ne fait qu'une chose : traduire chaque commande en appel HTTP sur
-l'API d'administration existante, avec le jeton Bearer claim admin que
-vous lui confiez. **Aucune logique métier n'est dupliquée** — validations,
+l'API d'administration existante, avec le jeton Bearer claim admin qu'il
+obtient lui-même. **Aucune logique métier n'est dupliquée** — validations,
 `409` doublons et `404` restent côté serveur.
+
+Trois modes de jeton admin :
+
+- **credentials** (`client_credentials`) : le MCP obtient lui-même son jeton
+  et le renouvelle proactivement (issue #434) ;
+- **utilisateur** (`authorization_code` + PKCE) : le MCP obtient le jeton via
+  le compte admin de l'utilisateur, qui se connecte dans son navigateur
+  (issue #436) — voir la section « Mode utilisateur » ;
+- **statique** : jeton figé fourni par l'opérateur (comportement d'origine).
 
 Aucune connaissance préalable du projet n'est nécessaire : suivez les étapes.
 
@@ -85,7 +94,51 @@ MCP) : c'est un client MCP qui le pilote, pas un navigateur. Passez à
 l'étape 2 pour le brancher à un agent, ou vérifiez-le avec le smoke test
 (étape 3).
 
-## 2. Brancher l'agent OpenCode
+## 2. Mode utilisateur — grant authorization_code + PKCE
+
+Pour administrer l'instance avec **le compte d'un utilisateur admin** (au
+lieu d'un client machine), configurez le MCP en mode utilisateur :
+
+```sh
+# PowerShell
+$env:PURIDENTITYSERVER_MCP_API_URL = "http://127.0.0.1:8000"
+$env:PURIDENTITYSERVER_MCP_ADMIN_USER_CLIENT_ID = "mcp-admin-user"
+$env:PURIDENTITYSERVER_MCP_ADMIN_USER_REDIRECT_URI = "http://127.0.0.1:8766/callback"
+uv run python -m puridentitymcp
+```
+
+**Prérequis** — enregistrez un client public côté OP (`config.toml` ou
+`/register`) :
+
+```toml
+[[clients]]
+client_id = "mcp-admin-user"
+client_type = "public"
+grant_types = ["authorization_code", "refresh_token"]
+redirect_uris = ["http://127.0.0.1:8766/callback"]
+scope = ["admin", "offline_access"]
+```
+
+Le scope `admin` porte le claim admin exigé par l'API ; le rôle `admin` du
+profil de l'utilisateur est exigé en plus (issue #345) — un compte sans rôle
+admin sera rejeté par l'API elle-même.
+
+**Premier appel** — le MCP ouvre votre navigateur sur la page de consentement
+(scope `admin offline_access`, PKCE, anti-CSRF `state`) ; vous vous connectez
+avec votre compte admin ; le MCP écoute le callback sur le loopback et échange
+le code contre access + refresh tokens. Le jeton est **persisté** dans
+`~/.puridentitymcp/tokens.json` (mode 600) et **réutilisé** tant qu'il est
+frais (marge 60 s).
+
+**Renouvellement** — à l'approche de l'expiration, le MCP renouvelle via le
+grant `refresh_token` (aucun re-login). Si le refresh est rejeté, il retombe
+sur le flow navigateur complet.
+
+**En mode utilisateur**, `PURIDENTITYSERVER_MCP_ADMIN_TOKEN` est **interdit**
+(le jeton est géré par le fichier de persistance), et la paire credentials
+est **exclue** — choisissez l'un ou l'autre.
+
+## 3. Brancher l'agent OpenCode
 
 Ajoutez ce bloc à votre `opencode.json(c)` (projet ou
 `~/.config/opencode/opencode.json(c)`) — config V2 :
@@ -160,7 +213,9 @@ que les appels d'outils). Côté OpenCode :
 }
 ```
 
-## 3. Smoke test (preuve de bout en bout)
+## 4. Smoke test (preuve de bout en bout)
+
+Le smoke test exerce le mode **credentials** (pas de flow navigateur — celui-ci nécessite un vrai navigateur) :
 
 ```sh
 uv run python samples/mcp-admin-client/smoke_test.py
@@ -190,6 +245,13 @@ repli. Le renouvellement est paresseux (à l'appel d'outil qui en a besoin),
 protégé par un verrou asynchrone, et retenté espacé sur 5xx/réseau (6 tentatives
 × 10 s, cold start Render). Un `401` persistant après rafraîchissement forcé est
 restitué tel quel.
+
+**Mode utilisateur** : le jeton est persisté dans
+`PURIDENTITYSERVER_MCP_ADMIN_USER_TOKEN_FILE` (défaut
+`~/.puridentitymcp/tokens.json`) et renouvelé proactivement via
+`refresh_token` — aucun re-login, aucune action de l'opérateur ; à la
+première utilisation (ou après rejet du refresh), le MCP retombe sur le
+flow navigateur complet.
 
 **Mode statique** (jeton fourni via `PURIDENTITYSERVER_MCP_ADMIN_TOKEN`) :
 comportement inchangé — jeton figé, `401` à l'expiration, rotation manuelle

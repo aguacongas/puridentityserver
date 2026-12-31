@@ -4,6 +4,12 @@ Le serveur expose les outils en miroir des routes d'administration sur
 deux transports : ``stdio`` (défaut, agent local) et ``streamable-http``
 (port dédié, protégé par un bearer de transport). Le jeton admin porté
 par les outils et le jeton de transport HTTP sont deux secrets distincts.
+
+Le jeton admin est obtenu de trois façons, jamais en dur : jeton statique
+fourni par l'opérateur, grant ``client_credentials`` (renouvellement
+proactif, issue #434), ou grant ``authorization_code`` + PKCE en mode
+utilisateur (l'utilisateur se connecte dans son navigateur avec un compte
+admin, issue #436).
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ from puridentitymcp.auth import StaticBearerVerifier
 from puridentitymcp.client import AdminApiClient
 from puridentitymcp.refresh import TokenManager
 from puridentitymcp.tools import AdminTools, tool_names
+from puridentitymcp.user_auth import UserTokenManager
 from puridentityserver.infrastructure.settings import Settings
 
 _logger = logging.getLogger("puridentitymcp")
@@ -82,7 +89,10 @@ def _missing_settings(settings: Settings) -> list[str]:
     if not settings.mcp_api_url:
         missing.append("PURIDENTITYSERVER_MCP_API_URL")
     has_credentials = bool(settings.mcp_admin_client_id) and bool(settings.mcp_admin_client_secret)
-    if not has_credentials and not settings.mcp_admin_token:
+    has_user = bool(settings.mcp_admin_user_client_id) and bool(
+        settings.mcp_admin_user_redirect_uri
+    )
+    if not has_credentials and not has_user and not settings.mcp_admin_token:
         missing.append("PURIDENTITYSERVER_MCP_ADMIN_TOKEN")
     if settings.mcp_transport == "streamable-http" and not settings.mcp_http_token:
         missing.append("PURIDENTITYSERVER_MCP_HTTP_TOKEN")
@@ -109,6 +119,24 @@ def build_server(settings: Settings) -> MCPServer:
         raise ValueError(
             "PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID et PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET "
             "doivent être fournis ensemble"
+        )
+    if bool(settings.mcp_admin_user_client_id) != bool(settings.mcp_admin_user_redirect_uri):
+        raise ValueError(
+            "PURIDENTITYSERVER_MCP_ADMIN_USER_CLIENT_ID et "
+            "PURIDENTITYSERVER_MCP_ADMIN_USER_REDIRECT_URI doivent être fournis ensemble"
+        )
+    has_credentials = bool(settings.mcp_admin_client_id)
+    has_user = bool(settings.mcp_admin_user_client_id)
+    if has_credentials and has_user:
+        raise ValueError(
+            "Les modes credentials et utilisateur sont exclusifs : "
+            "fournissez soit PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID/SECRET, soit "
+            "PURIDENTITYSERVER_MCP_ADMIN_USER_CLIENT_ID/REDIRECT_URI"
+        )
+    if has_user and settings.mcp_admin_token:
+        raise ValueError(
+            "PURIDENTITYSERVER_MCP_ADMIN_TOKEN n'est pas utilisé en mode utilisateur "
+            "(le jeton est géré par le fichier de persistance) ; supprimez-le"
         )
     missing = _missing_settings(settings)
     if missing:
@@ -144,24 +172,34 @@ def build_server(settings: Settings) -> MCPServer:
     return server
 
 
-def _build_token_manager(settings: Settings) -> TokenManager | None:
-    """Construit le gestionnaire de jeton proactif (mode credentials).
+def _build_token_manager(settings: Settings) -> TokenManager | UserTokenManager | None:
+    """Construit le gestionnaire de jeton proactif (modes credentials ou utilisateur).
 
     Args:
         settings: Réglages de l'application.
 
     Returns:
-        Le ``TokenManager`` prêt à l'emploi, ``None`` en mode statique.
+        Le ``TokenManager`` (credentials) ou ``UserTokenManager`` (utilisateur)
+        prêt à l'emploi, ``None`` en mode statique.
     """
-    if not settings.mcp_admin_client_id or not settings.mcp_admin_client_secret:
-        return None
-    return TokenManager(
-        settings.mcp_api_url,
-        settings.mcp_admin_client_id,
-        settings.mcp_admin_client_secret,
-        skew_seconds=settings.mcp_token_refresh_skew_seconds,
-        initial_token=settings.mcp_admin_token or None,
-    )
+    if settings.mcp_admin_client_id and settings.mcp_admin_client_secret:
+        return TokenManager(
+            settings.mcp_api_url,
+            settings.mcp_admin_client_id,
+            settings.mcp_admin_client_secret,
+            skew_seconds=settings.mcp_token_refresh_skew_seconds,
+            initial_token=settings.mcp_admin_token or None,
+        )
+    if settings.mcp_admin_user_client_id and settings.mcp_admin_user_redirect_uri:
+        return UserTokenManager(
+            settings.mcp_api_url,
+            settings.mcp_admin_user_client_id,
+            settings.mcp_admin_user_redirect_uri,
+            settings.mcp_admin_user_token_file,
+            skew_seconds=settings.mcp_token_refresh_skew_seconds,
+            callback_timeout=settings.mcp_admin_user_callback_timeout_seconds,
+        )
+    return None
 
 
 def _http_auth_settings(settings: Settings) -> AuthSettings | None:
