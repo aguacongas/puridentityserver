@@ -2,9 +2,11 @@
 
 Lance un serveur « protocole + administration » (port 8141) puis enchaîne :
 
-1. obtention d'un jeton admin (``client_credentials``, scope ``admin``) ;
-2. démarrage du serveur MCP en transport ``stdio`` et handshake complet
-   (``initialize``) : la liste des 37 outils miroir des routes est exposée ;
+1. démarrage du serveur MCP en mode credentials (``client_credentials``) : le
+   MCP obtient lui-même son jeton admin et le renouvelle proactivement avant
+   expiration (issue #434) ;
+2. transport ``stdio`` et handshake complet (``initialize``) : la liste des 37
+   outils miroir des routes est exposée ;
 3. ``create_client`` -> ``201`` (secret émis) puis ``get_client`` -> ``200`` ;
 4. ``reset_user_mfa`` sur un compte réel -> ``204``, puis ``delete_client``
    -> ``204`` (nettoyage) ;
@@ -100,12 +102,11 @@ def _structured(result: object) -> dict[str, Any]:
 
 
 @asynccontextmanager
-async def _stdio_server(server_url: str, token: str) -> AsyncIterator[ClientSession]:
+async def _stdio_server(server_url: str) -> AsyncIterator[ClientSession]:
     """Démarre le serveur MCP en stdio et fournit une session initialisée.
 
     Args:
         server_url: URL de l'API d'administration à administrer.
-        token: Jeton Bearer claim admin transmis aux outils.
 
     Yields:
         La session MCP prête (``initialize`` effectué).
@@ -116,7 +117,8 @@ async def _stdio_server(server_url: str, token: str) -> AsyncIterator[ClientSess
         cwd=str(REPO_ROOT),
         env=_mcp_env(
             PURIDENTITYSERVER_MCP_API_URL=server_url,
-            PURIDENTITYSERVER_MCP_ADMIN_TOKEN=token,
+            PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID=ADMIN_CLIENT,
+            PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET=ADMIN_SECRET,
         ),
     )
     async with (
@@ -128,12 +130,11 @@ async def _stdio_server(server_url: str, token: str) -> AsyncIterator[ClientSess
 
 
 @contextmanager
-def _http_server(server_url: str, token: str) -> Iterator[str]:
+def _http_server(server_url: str) -> Iterator[str]:
     """Démarre le serveur MCP en transport HTTP et attend son port.
 
     Args:
         server_url: URL de l'API d'administration à administrer.
-        token: Jeton Bearer claim admin transmis aux outils.
 
     Yields:
         L'URL de l'endpoint MCP (``http://host:port/mcp``).
@@ -143,7 +144,8 @@ def _http_server(server_url: str, token: str) -> Iterator[str]:
         cwd=str(REPO_ROOT),
         env=_mcp_env(
             PURIDENTITYSERVER_MCP_API_URL=server_url,
-            PURIDENTITYSERVER_MCP_ADMIN_TOKEN=token,
+            PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID=ADMIN_CLIENT,
+            PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET=ADMIN_SECRET,
             PURIDENTITYSERVER_MCP_TRANSPORT="streamable-http",
             PURIDENTITYSERVER_MCP_HTTP_PORT=str(MCP_HTTP_PORT),
             PURIDENTITYSERVER_MCP_HTTP_TOKEN=HTTP_TOKEN,
@@ -160,39 +162,15 @@ def _http_server(server_url: str, token: str) -> Iterator[str]:
             pass
 
 
-async def _fetch_admin_token(server_url: str) -> str:
-    """Obtient le jeton admin ``client_credentials`` (scope ``admin``).
-
-    Args:
-        server_url: URL du serveur de démonstration.
-
-    Returns:
-        Le jeton d'accès à transmettre au serveur MCP.
-    """
-    async with httpx2.AsyncClient(timeout=_HTTP_TIMEOUT) as http:
-        response = await http.post(
-            f"{server_url}/token",
-            data={
-                "grant_type": "client_credentials",
-                "client_id": ADMIN_CLIENT,
-                "client_secret": ADMIN_SECRET,
-                "scope": "admin",
-            },
-        )
-    assert response.status_code == 200, response.text
-    return str(response.json()["access_token"])
-
-
 async def _run_scenario(server_url: str) -> None:
     """Enchaîne les vérifications sur les deux transports du serveur MCP.
 
     Args:
         server_url: URL de l'API d'administration de démonstration.
     """
-    token = await _fetch_admin_token(server_url)
-    print(f"  [1/{_STEPS}] jeton admin obtenu ({len(token)} caractères)")
+    print(f"  [1/{_STEPS}] MCP en mode credentials (jeton géré par le MCP)")
 
-    async with _stdio_server(server_url, token) as session:
+    async with _stdio_server(server_url) as session:
         tools = await session.list_tools()
         names = [tool.name for tool in tools.tools]
         assert len(names) == 37, names
@@ -232,7 +210,7 @@ async def _run_scenario(server_url: str) -> None:
         deleted = _structured(await session.call_tool("delete_client", {"client_id": DEMO_CLIENT}))
         assert deleted["status"] == 204, deleted
 
-    with _http_server(server_url, token) as mcp_url:
+    with _http_server(server_url) as mcp_url:
         payload = {
             "jsonrpc": "2.0",
             "id": 1,

@@ -32,15 +32,29 @@ durable dans le code) :
 | --- | --- | --- |
 | `PURIDENTITYSERVER_MCP_TRANSPORT` | `stdio` | `stdio` (agent local) ou `streamable-http` (port dédié) |
 | `PURIDENTITYSERVER_MCP_API_URL` | *(vide, **obligatoire**)* | URL de base de l'API d'administration à appeler |
-| `PURIDENTITYSERVER_MCP_ADMIN_TOKEN` | *(vide, **obligatoire**)* | Jeton Bearer claim admin transmis sur **chaque** appel d'outil |
+| `PURIDENTITYSERVER_MCP_ADMIN_TOKEN` | *(vide, **obligatoire** en mode statique)* | Jeton Bearer claim admin transmis sur **chaque** appel d'outil ; **optionnel** en mode credentials (jeton initial réutilisé s'il est encore frais) |
+| `PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID` | *(vide)* | Identifiant du client admin (grant `client_credentials`) — **pair** de `..._CLIENT_SECRET` |
+| `PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET` | *(vide)* | Secret du client admin (grant `client_credentials`) — **pair** de `..._CLIENT_ID` |
+| `PURIDENTITYSERVER_MCP_TOKEN_REFRESH_SKEW_SECONDS` | `60` | Marge (secondes) avant l'expiration à laquelle le jeton est renouvelé proactivement |
 | `PURIDENTITYSERVER_MCP_HTTP_HOST` | `127.0.0.1` | Adresse de liaison du transport HTTP (loopback par défaut) |
 | `PURIDENTITYSERVER_MCP_HTTP_PORT` | `8765` | Port du transport HTTP |
 | `PURIDENTITYSERVER_MCP_HTTP_TOKEN` | *(vide, **obligatoire en HTTP**)* | Bearer exigé sur l'endpoint `/mcp` lui-même |
 
-**Fail-fast** : sans `mcp_api_url` ni `mcp_admin_token` (ni sans
-`mcp_http_token` en transport HTTP), le serveur refuse de démarrer et nomme
-la variable manquante — il n'existe pas de MCP « à moitié configuré » qui
-rejetterait chaque appel a posteriori.
+**Deux modes de jeton** :
+
+- **credentials** (`mcp_admin_client_id` + `mcp_admin_client_secret`) : le MCP
+  obtient lui-même son jeton (`POST /token`, grant `client_credentials`) et le
+  **renouvelle proactivement** avant expiration — aucun jeton figé, aucune
+  intervention de l'opérateur ; `mcp_admin_token` devient optionnel (jeton
+  initial réutilisé s'il est encore frais) ;
+- **statique** (sans credentials) : `mcp_admin_token` est **obligatoire** et
+  figé — comportement d'origine, `401` à l'expiration.
+
+**Fail-fast** : sans `mcp_api_url`, sans jeton statique (mode statique), ou
+sans `mcp_http_token` en transport HTTP, le serveur refuse de démarrer et
+nomme la variable manquante. Si un seul des deux credentials est fourni, la
+construction échoue et demande la paire complète — il n'existe pas de MCP
+« à moitié configuré » qui rejetterait chaque appel a posteriori.
 
 ## Les deux transports
 
@@ -91,8 +105,8 @@ du MCP.
 
 ## Brancher un agent
 
-Le pas-à-pas complet (obtention du jeton, config OpenCode V2 stdio et HTTP,
-rotation) se trouve dans
+Le pas-à-pas complet (config OpenCode V2 stdio et HTTP,
+renouvellement proactif) se trouve dans
 [samples/mcp-admin-client/README.md](../samples/mcp-admin-client/README.md) :
 
 ```jsonc
@@ -105,7 +119,8 @@ rotation) se trouve dans
         "command": ["uv", "run", "--directory", "/chemin/du/depot", "python", "-m", "puridentitymcp"],
         "environment": {
           "PURIDENTITYSERVER_MCP_API_URL": "http://127.0.0.1:8000",
-          "PURIDENTITYSERVER_MCP_ADMIN_TOKEN": "{env:PURIDENTITYSERVER_MCP_ADMIN_TOKEN}"
+          "PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID": "{env:PURIDENTITYSERVER_MCP_ADMIN_CLIENT_ID}",
+          "PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET": "{env:PURIDENTITYSERVER_MCP_ADMIN_CLIENT_SECRET}"
         }
       }
     }
@@ -113,15 +128,28 @@ rotation) se trouve dans
 }
 ```
 
-## Rotation du jeton admin
+Le mode statique (sans credentials) n'exige que `PURIDENTITYSERVER_MCP_ADMIN_TOKEN`.
 
-`mcp_admin_token` est un access token `client_credentials` (scope `admin`)
-émis par l'OP : il expire. À l'expiration, chaque outil restitue `401` —
-l'agent le voit immédiatement. La rotation est donc :
+## Rotation du jeton admin (renouvellement proactif)
 
-1. émettre un nouveau jeton (`client_credentials`, scope `admin`) ;
-2. remplacer `PURIDENTITYSERVER_MCP_ADMIN_TOKEN` ;
-3. recharger la config de l'agent (`/reload` dans OpenCode).
+En mode credentials, `mcp_admin_token` n'est plus figé : le MCP obtient lui-même
+un jeton `client_credentials` (scope `admin`) via `POST /token` et le
+**renouvelle proactivement** à l'approche de l'expiration (marge
+`mcp_token_refresh_skew_seconds`, 60 s par défaut). Le claim `exp` du jeton est
+décodé (non vérifié — scheduling uniquement) pour ordonnancer le renouvellement ;
+en l'absence de claim `exp`, l'`expires_in` de la réponse est utilisé comme
+repli. Chaque appel d'outil garantit un jeton frais : aucun `401` lié à
+l'expiration, aucun `/reload` requis pour ça.
+
+Le renouvellement est paresseux (à l'appel d'outil qui en a besoin), protégé
+par un verrou asynchrone (pas de renouvellement concurrent), et retenté espacé
+sur 5xx/réseau (6 tentatives × 10 s, cold start Render). Un 4xx est remonté
+immédiatement (identification rejetée — vérifiez client id/secret). En cas de
+`401` persistant après rafraîchissement forcé, le `401` est restitué tel quel.
+
+En mode statique (jeton fourni), le comportement est inchangé : jeton figé,
+`401` à l'expiration, rotation manuelle (émettre un nouveau jeton, remplacer
+`PURIDENTITYSERVER_MCP_ADMIN_TOKEN`, `/reload`).
 
 Le jeton de transport `mcp_http_token` est statique et ne suit pas cette
 rotation.
@@ -141,4 +169,7 @@ rotation.
   — démo pas-à-pas + `smoke_test.py` (stdio complet et transport HTTP) ;
 - tests dédiés : `tests/test_mcp_server.py` (registre des 37 outils,
   mapping outil ↔ route via enregistreur HTTP, fail-fast, bearer de
-  transport, absence du jeton dans les journaux).
+  transport, absence du jeton dans les journaux) et
+  `tests/test_mcp_refresh.py` (décodage de `exp`, renouvellement proactif,
+  retries 5xx/réseau, échec net sur 4xx, retry unique sur 401, mode
+  credentials accepté/refusé).
