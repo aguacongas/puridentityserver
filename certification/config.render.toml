@@ -192,7 +192,6 @@ birthdate = "1990-04-12"
 zoneinfo = "Europe/Paris"
 locale = "fr-FR"
 updated_at = 1738000000
-roles = ["admin"]
 email = "alice.martin@example.com"
 email_verified = true
 phone_number = "+33142000000"
@@ -267,12 +266,30 @@ locality = "Paris"
 postal_code = "75014"
 country = "FR"
 
+# Compte administrateur dédié au MCP en mode utilisateur (issue #439) :
+# `roles = ["admin"]` est exigé par AdminRoleAuthorizer (issue #345) en plus
+# du scope `admin`. Compte séparé d'`alice` à dessein : le claim `roles`
+# apparaîtrait sinon dans /userinfo pour `alice` (scope `profile`), ce que le
+# plan fapi2 (`CheckForUnexpectedClaimsInUserinfo`) refuse.
+[settings.users_seed.mcp_admin]
+name = "MCP Admin"
+given_name = "MCP"
+family_name = "Admin"
+preferred_username = "mcp-admin"
+email = "mcp-admin@example.com"
+email_verified = true
+roles = ["admin"]
+
 [settings.identity_seed_users.alice]
 email = "alice@example.com"
 password = "password"
 
 [settings.identity_seed_users.bob]
 email = "bob@example.com"
+password = "password"
+
+[settings.identity_seed_users.mcp_admin]
+email = "mcp-admin@example.com"
 password = "password"
 
 # Client d'administration de la certification (issue #194) : le harnais
@@ -296,8 +313,9 @@ grant_types = ["client_credentials"]
 client_type = "confidential"
 
 # Client public du serveur MCP d'administration en mode utilisateur
-# (issue #439) : un agent local y connecte un compte aillant le role
-# `admin` (alice) via le flow authorization_code + PKCE ; le scope
+# (issue #439) : un agent local y connecte le compte dedie `mcp_admin`
+# (`mcp-admin@example.com` / `password`, role `admin`) via le flow
+# authorization_code + PKCE ; le scope
 # `admin` satisfait la regle d'administration et `offline_access`
 # fournit le refresh token. Aucun secret (client public) ; le redirect
 # loopback est celui de `puridentitymcp` (mcp_admin_user_redirect_uri).

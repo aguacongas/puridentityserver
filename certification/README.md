@@ -250,7 +250,10 @@ d'administration obtenu par le grant `client_credentials` sur le client seed
 d'administration exige ce scope (`admin_required_claim` /
 `admin_required_claim_values` de `certification/config.render.toml`, resource
 `management`). Le même scope ouvre l'administration aux jetons utilisateur du
-MCP (client public `mcp-admin-user`, issue #439).
+MCP (client public `mcp-admin-user`, issue #439), avec le rôle `admin` du
+profil : le compte dédié `mcp_admin` (`mcp-admin@example.com` / `password`) le
+porte — `alice` reste sans rôle pour que `/userinfo` ne renvoie pas de claim
+`roles` inattendu aux plans `fapi2` / `fapi2-message-signing`.
 
 Le **secret** du client `certification-admin` n'est **jamais committé** : le
 seed le référence par `${CERTIFICATION_ADMIN_CLIENT_SECRET}` (résolu dans
