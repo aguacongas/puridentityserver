@@ -120,13 +120,6 @@ federation_trust_anchors = ["https://www.certification.openid.net/test/a/puriden
 admin_required_claim = "scope"
 admin_required_claim_values = ["admin"]
 
-# resource dont le scope `admin` alimente le claim `scope` des jetons de
-# gestion (protège les CRUD d'administration) — voir `admin_required_claim_values`.
-[[settings.api_resources_seed]]
-name = "management"
-display_name = "API de gestion"
-scopes = ["admin"]
-
 # Subject types (OIDC Core 1.0 §8.1, ESID 1.0 §4) : seed de dérivation
 # des `sub` pairwise/ephemeral exigé par les modules
 # oidcc-registration-sector-* du plan dynamic (un client `pairwise`
@@ -488,6 +481,15 @@ scopes = ""
 grant_types = ["client_credentials"]
 client_type = "confidential"
 token_endpoint_auth_method = "client_secret_basic"
+
+# Resource dont le scope `admin` alimente le claim `scope` des jetons de
+# gestion (protege les CRUD d'administration) — voir plus haut
+# `admin_required_claim_values` (issue #439). Placee apres les cles scalaires
+# `[settings]` : une table `[[...]]` capture toutes les cles qui la suivent.
+[[settings.api_resources_seed]]
+name = "management"
+display_name = "API de gestion"
+scopes = ["admin"]
 
 # Politique AuthZEN (issue #174) : regles ORDONNEES repondant aux 9
 # decisions que le scenario de certification s4.4 valide (refus par defaut).
