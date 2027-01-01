@@ -204,7 +204,9 @@ def test_form_post_page_carries_nonce_and_rp_form_action() -> None:
     assert page_nonce is not None
     assert csp_nonce is not None
     assert page_nonce.group(1) == csp_nonce.group(1)
-    assert 'onload="document.forms[0].submit()"' in response.text
+    assert "onload=" not in response.text
+    assert f'<script nonce="{csp_nonce.group(1)}">' in response.text
+    assert "document.forms[0].submit()" in response.text
 
 
 def test_docs_paths_get_swagger_policy_when_enabled() -> None:

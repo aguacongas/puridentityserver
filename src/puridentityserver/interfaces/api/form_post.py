@@ -32,7 +32,8 @@ def form_post_page(
     L'``action`` du formulaire est la ``redirect_uri`` fournie — cible nue
     pour la réponse de succès, jamais enrichie de query : les paramètres
     voyagent dans le corps du ``POST``. L'auto-soumission s'appuie sur
-    ``onload`` avec repli ``<noscript>`` : le client doit pouvoir traiter
+    un script inline portant le ``nonce`` de la CSP avec repli
+    ``<noscript>`` : le client doit pouvoir traiter
     la réponse sans script (§2, « MUST be able to process the message
     without regard for the mechanism »). Les en-têtes
     ``Cache-Control: no-cache, no-store`` et ``Pragma: no-cache`` interdisent
@@ -42,8 +43,8 @@ def form_post_page(
     entités avant l'encodage ``x-www-form-urlencoded`` du corps.
 
     La page porte sa propre ``Content-Security-Policy`` (issue #396) :
-    ``script-src`` limité à un **nonce unique à la réponse** (l'attribut
-    ``onload`` inline), ``form-action`` limité à l'**origine** de la
+    ``script-src`` limité à un **nonce unique à la réponse** (le script
+    inline d'auto-soumission), ``form-action`` limité à l'**origine** de la
     ``redirect_uri`` (le POST part vers le RP, jamais ailleurs) — le
     middleware global n'écrase pas une CSP déjà présente.
     ``renderer`` rend la page via le gabarit ``form_post.html`` (marque
