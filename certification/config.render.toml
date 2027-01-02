@@ -164,15 +164,19 @@ require_login = true
 # - `authorization_code_ttl_seconds` = 60 : le module expired-auth-code
 #   expire son code avant le délai d'attente de la suite (défaut 600 s :
 #   le code était encore valable à l'usage, `ServerAllowedExpiredAuthCode`) ;
-# - `par_ttl_seconds` = 30 (validateur 5..600, `expires_in` ≥ 5 s exigé
+# - `par_ttl_seconds` = 45 (validateur 5..600, `expires_in` ≥ 5 s exigé
 #   par `CheckForPARResponseExpiresIn`) : le module
 #   par-attempt-to-use-expired-request_uri dort le temps de `expires_in`
-#   puis termine vers t≈31 s — sous les 60 s de grâce de
+#   puis termine vers t≈46 s — sous les 60 s de grâce de
 #   `conformance-screenshots.patch` (avec 90 s le placeholder n'était
-#   jamais rempli et le run restait bloqué sur ce module).
-# Invariant maintenu : par_ttl (30) < authorization_code_ttl (60).
+#   jamais rempli et le run restait bloqué sur ce module). 45 s au lieu
+#   de 30 s (issue #444) : le round-trip de login navigateur du module
+#   federation with-par (17 plans en parallèle sur l'instance gratuite
+#   Render) dépassait 30 s entre le 1er et le 2e `/authorize?request_uri`
+#   — la référence expirait entre les deux (`invalid_request_uri`).
+# Invariant maintenu : par_ttl (45) < authorization_code_ttl (60).
 authorization_code_ttl_seconds = 60
-par_ttl_seconds = 30
+par_ttl_seconds = 45
 
 # Comptes de connexion de démo (login navigateur pilote par la suite via la
 # config `browser` des plans) — voir `certification/README.md`.
