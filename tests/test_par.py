@@ -649,6 +649,42 @@ class TestParIntegrationHTTP:
         assert auth.status_code == 302
         assert _redirect_query(auth.headers["location"])["code"]
 
+    def test_par_login_next_carries_resolved_redirect_uri(self) -> None:
+        """Issue #443 : la ``next`` de /login porte la ``redirect_uri`` résolue.
+
+        Dans le flux PAR, la ``redirect_uri`` est cachée derrière
+        ``request_uri`` : sans injection en query, le CSP ``form-action`` de
+        la page /login omet l'origine du RP et le navigateur de la suite de
+        conformance avorte le saut final cross-origin vers le callback
+        (timeouts du plan federation).
+        """
+        app = _app(
+            require_login=True,
+            identity_seed_users={"alice": {"email": "alice@example.com", "password": "password"}},
+        )
+        with TestClient(app) as client:
+            push = client.post("/par", data=dict(_PARAMS))
+            assert push.status_code == 201
+
+            auth = client.get(
+                "/authorize",
+                params={"client_id": _CLIENT_ID, "request_uri": push.json()["request_uri"]},
+                follow_redirects=False,
+            )
+            assert auth.status_code == 302
+            location = auth.headers["location"]
+            assert location.startswith("/login?next=")
+            next_url = _redirect_query(location)["next"][0]
+
+            assert parse_qs(urlparse(next_url).query)["redirect_uri"] == [
+                "https://app.example/callback"
+            ]
+
+            login = client.get("/login", params={"next": next_url}, follow_redirects=False)
+        policy = login.headers["content-security-policy"]
+        form_action = policy.split("form-action")[1].split(";")[0]
+        assert "https://app.example" in form_action
+
 
 class TestParRequiredPerClient:
     """Obligation PAR par client (RFC 9126 §6.1) — comportement /authorize."""

@@ -124,7 +124,7 @@ retenue :
   # 2. cloner et démarrer la suite, comme le workflow (release-vX.Y.Z = dernière
   #    release publiée : les workflows la résolvent à l'exécution via
   #    git ls-remote, cf. issue #150 ; l'exemple ci-dessous la pinne) :
-  git clone --depth 1 --branch release-v5.3.5 https://gitlab.com/openid/conformance-suite.git
+  git clone --depth 1 --branch release-v5.3.7 https://gitlab.com/openid/conformance-suite.git
   cd conformance-suite && docker compose -f docker-compose-prebuilt.yml up -d
   # 3. substituer {OPURL} et {SUITEURL} dans les plans puis jouer un plan :
   export CONFORMANCE_SERVER=https://localhost.emobix.co.uk:8443/
@@ -156,7 +156,7 @@ driver (hôte) --API--> suite docker nginx :8443 (alias localhost.emobix.co.uk)
                      OP uvicorn (hôte :8000)
 ```
 
-- la **suite** (dernière release publiée, ex. `release-v5.3.5`) tourne en docker (mongodb + server + nginx) ;
+- la **suite** (dernière release publiée, ex. `release-v5.3.7`) tourne en docker (mongodb + server + nginx) ;
 - l'**OP local** tourne sur l'hôte (uvicorn), avec une config générée à partir de
   `config.render.toml` (issuer `https://op:9443`, `redirect_uris` = callbacks de
   la **suite locale**, SQLite éphémère) ;
@@ -245,11 +245,15 @@ module (l'appel est conditionné par les variables d'environnement
 `KEY_ROTATION_ENDPOINT` et `KEY_ROTATION_TOKEN`, absentes ⇒ aucune rotation
 et le module reproduit son écart attendu). Le jeton est un access token
 d'administration obtenu par le grant `client_credentials` sur le client seed
-`certification-admin` (`certification/local/admin-token.sh`) ; l'autorisation
-de l'API d'administration est branchée sur le claim `client_id`
-(`admin_required_claim` / `admin_required_claim_values` de
-`certification/config.render.toml`) — le scope `admin` par défaut n'étant pas
-enregistré, il serait impossible à un client d'obtenir un jeton d'administration.
+`certification-admin` avec le scope `admin`
+(`certification/local/admin-token.sh`) ; l'autorisation de l'API
+d'administration exige ce scope (`admin_required_claim` /
+`admin_required_claim_values` de `certification/config.render.toml`, resource
+`management`). Le même scope ouvre l'administration aux jetons utilisateur du
+MCP (client public `mcp-admin-user`, issue #439), avec le rôle `admin` du
+profil : le compte dédié `mcp_admin` (`mcp-admin@example.com` / `password`) le
+porte — `alice` reste sans rôle pour que `/userinfo` ne renvoie pas de claim
+`roles` inattendu aux plans `fapi2` / `fapi2-message-signing`.
 
 Le **secret** du client `certification-admin` n'est **jamais committé** : le
 seed le référence par `${CERTIFICATION_ADMIN_CLIENT_SECRET}` (résolu dans

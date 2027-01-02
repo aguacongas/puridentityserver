@@ -1083,6 +1083,45 @@ def test_authorize_accepts_rs256_request_object_and_issues_code() -> None:
     assert query["state"] == ["state-1"]
 
 
+def test_signed_jar_login_next_carries_resolved_redirect_uri() -> None:
+    """Issue #443 : la ``next`` de /login porte la ``redirect_uri`` résolue.
+
+    Dans le flux JAR, la ``redirect_uri`` est cachée dans le request object :
+    sans injection en query, le CSP ``form-action`` de la page /login omet
+    l'origine du RP et le navigateur de la suite de conformance avorte le saut
+    final cross-origin vers le callback (timeouts du plan federation).
+    """
+    claims = {**_base_params(client_id="signed-app"), "iss": "signed-app"}
+    app = create_app(
+        Settings(
+            issuer=_ISSUER,
+            base_url=_ISSUER,
+            jwks_algorithms=("RS256",),
+            clients_seed=(_SIGNED_CLIENT,),
+            require_login=True,
+        )
+    )
+    with TestClient(app) as client:
+        auth = client.get(
+            "/authorize",
+            params={"client_id": "signed-app", "request": _signed_jar(_JAR_KEY, claims=claims)},
+            follow_redirects=False,
+        )
+        assert auth.status_code == 302
+        location = auth.headers["location"]
+        assert location.startswith("/login?next=")
+        next_url = parse_qs(urlparse(location).query)["next"][0]
+
+        assert parse_qs(urlparse(next_url).query)["redirect_uri"] == [
+            "https://app.example/callback"
+        ]
+
+        login = client.get("/login", params={"next": next_url}, follow_redirects=False)
+    policy = login.headers["content-security-policy"]
+    form_action = policy.split("form-action")[1].split(";")[0]
+    assert "https://app.example" in form_action
+
+
 def test_authorize_refuses_rs256_request_object_signed_by_a_foreign_key() -> None:
     """OIDC Core 1.0 §10.3 : clé étrangère -> ``invalid_request_object`` redirigé au client."""
     foreign, _foreign_jwks = _jar_key()

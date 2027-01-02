@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, replace
 from typing import Annotated, Protocol, cast
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlparse, urlunsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -1024,7 +1024,7 @@ async def _authentication_gate(
                 error_code=await _reauthentication_error_code(auth_request, request, base_url),
                 renderer=renderer,
             )
-        return _login_redirect(request, base_url)
+        return _login_redirect(request, base_url, auth_request.redirect_uri)
     if user is not None:
         step_up = await _mfa_step_up_gate(
             auth_request,
@@ -1213,12 +1213,36 @@ async def _mfa_step_up_gate(
     return _mfa_redirect(request, base_url)
 
 
-def _login_redirect(request: Request, base_url: str) -> RedirectResponse:
-    """Redirige vers ``/login`` en portant l'URL d'autorisation complète en ``next``."""
-    return RedirectResponse(
-        f"/login?next={quote(_authorize_url_from_base(base_url, request))}",
-        status_code=302,
-    )
+def _with_redirect_uri(url: str, redirect_uri: str) -> str:
+    """Porte ``redirect_uri`` en query de ``url`` quand elle n'y figure pas.
+
+    Le middleware CSP dérive l'origine du RP à admettre dans ``form-action``
+    des pages formulaire du paramètre ``redirect_uri`` **visible en query**
+    de ``next`` (issues #403/#443). Dans les flux JAR (``request=``) et PAR
+    (``request_uri=``), la ``redirect_uri`` résolue est cachée : sans injection,
+    le navigateur de la suite de conformance avorte le saut final cross-origin
+    vers le callback (HtmlUnit contrôle la chaîne de redirections d'une
+    soumission contre ``form-action``). L'OP ignore le paramètre supplémentaire
+    à la rejeu : le request object / la charge poussée prime sur la query.
+    """
+    if not redirect_uri:
+        return url
+    parts = urlparse(url)
+    if parse_qs(parts.query).get("redirect_uri"):
+        return url
+    pair = f"redirect_uri={quote(redirect_uri, safe='')}"
+    query = f"{parts.query}&{pair}" if parts.query else pair
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
+
+def _login_redirect(request: Request, base_url: str, redirect_uri: str = "") -> RedirectResponse:
+    """Redirige vers ``/login`` en portant l'URL d'autorisation complète en ``next``.
+
+    ``redirect_uri`` (valeur résolue) est ajoutée en query de ``next`` quand
+    elle n'y figure pas déjà (issue #443) — cf. :func:`_with_redirect_uri`.
+    """
+    next_url = _with_redirect_uri(_authorize_url_from_base(base_url, request), redirect_uri)
+    return RedirectResponse(f"/login?next={quote(next_url)}", status_code=302)
 
 
 #: Descriptions jointes aux codes d'authentification ``prompt=none``
@@ -1284,7 +1308,7 @@ async def _login_or_error(
             client_id=auth_request.client_id,
         )
         return await error_response(error, jarm_signer, issuer=issuer, renderer=renderer)
-    return _login_redirect(http_request, base_url)
+    return _login_redirect(http_request, base_url, auth_request.redirect_uri)
 
 
 async def _registration_gate(
@@ -1345,7 +1369,7 @@ async def _registration_gate(
         session_hash = await session_reauth(request)
         if session_hash == reauth_context(_authorize_url_from_base(base_url, request)):
             return None
-    return _signup_redirect(request, base_url)
+    return _signup_redirect(request, base_url, auth_request.redirect_uri)
 
 
 async def _access_denied_response(
@@ -1385,12 +1409,14 @@ async def _access_denied_response(
     return await error_response(error, jarm_signer, issuer=issuer, renderer=renderer)
 
 
-def _signup_redirect(request: Request, base_url: str) -> RedirectResponse:
-    """Redirige vers ``/signup`` en portant l'URL d'autorisation complète en ``next``."""
-    return RedirectResponse(
-        f"/signup?next={quote(_authorize_url_from_base(base_url, request))}",
-        status_code=302,
-    )
+def _signup_redirect(request: Request, base_url: str, redirect_uri: str = "") -> RedirectResponse:
+    """Redirige vers ``/signup`` en portant l'URL d'autorisation complète en ``next``.
+
+    Même injection de la ``redirect_uri`` résolue en query que
+    :func:`_login_redirect` (issue #443).
+    """
+    next_url = _with_redirect_uri(_authorize_url_from_base(base_url, request), redirect_uri)
+    return RedirectResponse(f"/signup?next={quote(next_url)}", status_code=302)
 
 
 def _authorize_url_from_base(base_url: str, http_request: Request) -> str:

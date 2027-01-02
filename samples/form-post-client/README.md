@@ -18,7 +18,7 @@ Le scénario vérifie :
    callback **nue**, avec les en-têtes `Cache-Control: no-cache, no-store`
    et `Pragma: no-cache` (Form Post §4) ;
 3. la soumission du formulaire — comme le ferait le navigateur via
-   `onload="document.forms[0].submit()"` — arrive au callback RP en
+   `<script nonce="...">document.forms[0].submit()</script>` — arrive au callback RP en
    `application/x-www-form-urlencoded` avec les mêmes paramètres
    (`error` / `state` / `iss`) que les transports `query`/`fragment` ;
 4. `POST /login` (alice) → session authentifiée ;
@@ -47,7 +47,7 @@ de l'endpoint d'autorisation** (code d'autorisation ou erreur redirigeable)
 dans le **corps d'un `POST`** soumis par le user agent vers la
 `redirect_uri`, au lieu d'une query string ou d'un fragment. L'OP renvoie
 une page HTTP 200 contenant un formulaire à champs cachés et
-l'auto-soumission (`onload="document.forms[0].submit()"`), avec repli
+l'auto-soumission (`<script nonce="...">document.forms[0].submit()</script>`), avec repli
 `<noscript>` (un client doit pouvoir traiter la réponse sans script,
 §2) :
 
