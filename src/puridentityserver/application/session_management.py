@@ -71,7 +71,14 @@ class SessionManagementUseCase:
 
 
 def origin_of_url(url: str) -> str:
-    """Origin (RFC 6454 §4) d'une URL : schéma + hôte + port non par défaut."""
+    """Origin (RFC 6454 §4) d'une URL : schéma + hôte + port non par défaut.
+
+    Vide dès qu'il manque le schéma ou l'hôte : une origine RFC 6454
+    exige les deux, et la valeur ``://`` produite par une URL vide ou
+    relative est un jeton CSP invalide (``form-action``) que les moteur
+    stricts (HtmlUnit ≥ 5.10, suite de certification 5.3.7) rejettent en
+    bloquant la soumission de formulaire.
+    """
     parsed = urlparse(url)
     try:
         port = parsed.port
@@ -79,6 +86,8 @@ def origin_of_url(url: str) -> str:
         return ""
     scheme = parsed.scheme
     host = parsed.hostname or ""
+    if not scheme or not host:
+        return ""
     if port is not None and (
         (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
     ):

@@ -111,6 +111,16 @@ def test_origin_of_url_malformed_port_is_empty() -> None:
     assert origin_of_url("https://app.example:not-a-port/cb") == ""
 
 
+def test_origin_of_url_requires_scheme_and_host() -> None:
+    # Une origine RFC 6454 exige schéma + hôte : une URL vide ou relative
+    # doit produire une origine vide, jamais le jeton CSP malformé ``://``
+    # (soumission de formulaire bloquée par les moteurs stricts, suite
+    # de certification 5.3.7 / HtmlUnit >= 5.10).
+    assert origin_of_url("") == ""
+    assert origin_of_url("/callback") == ""
+    assert origin_of_url("app.example/cb") == ""
+
+
 def test_create_session_state_format_and_roundtrip() -> None:
     usecase = SessionManagementUseCase()
     value = usecase.create_session_state(
